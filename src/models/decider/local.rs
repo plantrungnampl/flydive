@@ -1,5 +1,5 @@
 use crate::{
-    control::{Action, ActionBlockStep},
+    control::{Action, ActionBlockStep, vietnamese_risk},
     frame::FrameSignature,
     models::Target,
 };
@@ -342,6 +342,22 @@ fn sensitive(text: &str) -> bool {
         ]
         .iter()
         .any(|word| text.contains(word))
+        || vietnamese_risk(
+            &text,
+            &[
+                "mật khẩu",
+                "định dạng",
+                "tắt máy",
+                "đặt lại",
+                "thiết lập lại",
+                "cài đặt gốc",
+                "phá hủy",
+                "phá huỷ",
+                "bỏ thay đổi",
+                "hủy thay đổi",
+                "huỷ thay đổi",
+            ],
+        )
 }
 
 fn risky(input: &RiskInput) -> bool {

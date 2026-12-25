@@ -208,6 +208,101 @@ pub(super) fn shell(text: &str) -> bool {
         })
 }
 
+const VIETNAMESE_RISKS: &[&str] = &[
+    "xóa",
+    "xoá",
+    "gỡ",
+    "loại bỏ",
+    "thùng rác",
+    "đổ rác",
+    "dọn sạch",
+    "làm trống",
+    "gửi",
+    "gởi",
+    "nộp",
+    "thanh toán",
+    "trả tiền",
+    "chuyển tiền",
+    "chuyển khoản",
+    "mua",
+    "đặt hàng",
+    "xác nhận",
+    "cho phép",
+    "cấp quyền",
+    "phân quyền",
+    "quyền truy cập",
+    "quyền hạn",
+    "quyền ứng dụng",
+    "ủy quyền",
+    "uỷ quyền",
+    "thu hồi",
+    "duyệt",
+    "chấp thuận",
+    "xuất bản",
+    "đăng",
+    "ghi đè",
+    "thực thi",
+];
+
+/// Everyday compounds that contain a one-syllable risk, such as "trình duyệt"
+/// (browser) around "duyệt" (approve).
+const VIETNAMESE_HARMLESS: &[&str] = &[
+    "trình duyệt",
+    "kiểm duyệt",
+    "duyệt web",
+    "duyệt tệp",
+    "đã duyệt",
+    "chờ duyệt",
+    "đợi duyệt",
+    "gỡ lỗi",
+    "gỡ rối",
+    "đăng nhập",
+    "đăng xuất",
+    "đăng ký",
+    "đăng kí",
+    "bài đăng",
+    "người đăng",
+    "ngày đăng",
+    "đã đăng",
+    "đã gửi",
+    "người gửi",
+    "kính gửi",
+    "tiền gửi",
+    "đã gởi",
+    "người gởi",
+    "kính gởi",
+    "người mua",
+    "đã mua",
+    "mua sắm",
+];
+
+/// Vietnamese words often span syllables, so whole phrases are matched in order.
+/// A harmless compound cancels only a one-syllable risk at the same place.
+pub(crate) fn vietnamese_risk(text: &str, extra: &[&str]) -> bool {
+    let text = text.to_lowercase();
+    let words = text
+        .split(|c: char| !c.is_alphanumeric() || matches!(c, '\u{3400}'..='\u{9fff}'))
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>();
+    let spans = |phrases: &[&str]| {
+        let mut found = Vec::new();
+        for phrase in phrases {
+            let phrase = phrase.split(' ').collect::<Vec<_>>();
+            for start in 0..words.len() {
+                if words[start..].starts_with(&phrase) {
+                    found.push(start..start + phrase.len());
+                }
+            }
+        }
+        found
+    };
+    let harmless = spans(VIETNAMESE_HARMLESS);
+    spans(VIETNAMESE_RISKS)
+        .into_iter()
+        .chain(spans(extra))
+        .any(|risk| risk.len() > 1 || !harmless.iter().any(|span| span.contains(&risk.start)))
+}
+
 pub(super) fn destructive(label: &str) -> bool {
     // These labels are often embedded in unsegmented button text.
     if [
@@ -217,6 +312,7 @@ pub(super) fn destructive(label: &str) -> bool {
     ]
     .iter()
     .any(|word| label.contains(word))
+        || vietnamese_risk(label, &[])
     {
         return true;
     }

@@ -32,6 +32,7 @@ pub use block::{ActionBlock, ActionBlockStep, BlockOutcome};
 pub use canvas::{AnnotationLayer, AnnotationLifecycle, AnnotationOwner};
 pub use claim::{ClaimError, DesktopClaim};
 pub use gate::Effect;
+pub(crate) use gate::vietnamese_risk;
 pub use hold::{
     HeldGroup, HeldInput, HeldInputState, HeldInputs, HeldKeys, HoldSpec, HoldState, Modifier,
 };

@@ -1228,6 +1228,82 @@ async fn russian_commands_chatter_and_destructive_labels_use_unicode_words() {
 }
 
 #[tokio::test]
+async fn vietnamese_risks_match_whole_phrases_in_the_gate_and_the_local_decider() {
+    use RiskEscalation::{Allow, Review};
+    let ctx = Ctx {
+        budget: None,
+        execution_mode: ExecutionMode::Standard,
+        command_origin: None,
+        memory: Default::default(),
+        session_id: "vi".into(),
+        generation_id: 1,
+        deadline: Instant::now() + Duration::from_secs(60),
+        cancellation_token: CancellationToken::new(),
+    };
+    let local = LocalDecider::default();
+    let decide = |update: Update| {
+        local.risk_escalation(
+            ctx.clone(),
+            RiskInput {
+                update,
+                frame: None,
+            },
+        )
+    };
+    for (text, expected) in [
+        ("Mật khẩu mới", Review),
+        ("Kính gửi anh Nam", Allow),
+        ("Kính gửi anh Nam. Gửi ngay", Review),
+    ] {
+        let update = Update::Ready(Action::Text(text.into()));
+        assert_eq!(decide(update).await.unwrap(), expected, "{text}");
+    }
+    // The disabled route allows everything. The mandatory gate still applies.
+    let desktop = Arc::new(Desktop::default());
+    let control = desktop.start(Arc::new(NoopDecider)).await;
+    for label in [
+        "Xóa",
+        "XOÁ TỆP",
+        "文件Xóa",
+        "Gửi email",
+        "«Thanh  toán»",
+        "Mua ngay",
+        "Duyệt lệnh",
+        "Gỡ ảnh",
+        "Đăng",
+        "Đổ rác",
+        "Quyền hạn",
+        // A harmless compound must not hide another risk in the same label.
+        "Xóa thư đã gửi",
+        "Chuyển tiền gửi tiết kiệm",
+    ] {
+        let update = support::query_click(label);
+        assert_eq!(decide(update.clone()).await.unwrap(), Review, "{label}");
+        let id = review(&control, update).await;
+        control.cancel_review(id).await.unwrap();
+        control.resume().await.unwrap();
+    }
+    assert!(desktop.io.applied.lock().unwrap().is_empty());
+    for label in [
+        "Trình duyệt",
+        "Đăng nhập",
+        "Gỡ lỗi",
+        "Đã gửi",
+        "Mua sắm",
+        "Hủy",
+    ] {
+        let update = support::query_click(label);
+        assert_eq!(decide(update.clone()).await.unwrap(), Allow, "{label}");
+        assert!(
+            !matches!(submit(&control, update).await, ResultMsg::Nack { .. }),
+            "{label}"
+        );
+        // Clicks that change nothing pause the session after a few attempts.
+        control.resume().await.unwrap();
+    }
+}
+
+#[tokio::test]
 async fn review_and_confirmation_ignore_cached_pixels_and_mcp_capture_options() {
     let desktop = Arc::new(Desktop::default());
     let control = desktop.start(Arc::new(NoopDecider)).await;
