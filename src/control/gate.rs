@@ -693,7 +693,7 @@ fn caret_fits(before: &Observation, after: &Observation, roi: Rect, allow_retina
 
 // A maximized Windows window can extend past the monitor by its invisible
 // resize border. Only use the visible frame if both captures agree on it.
-fn visible_enter_frame(
+fn visible_frame(
     before: &Observation,
     after: &Observation,
     evidence: impl Fn(&Observation) -> Option<(WindowIdentity, WindowGeometry)>,
@@ -775,11 +775,6 @@ pub(super) fn recheck(
             _ => Err(ReviewRejection::TargetChanged),
         }
     };
-    let plain_enter = match &pin.step {
-        ResolvedStep::Key { chord } => matches!(chord.as_slice(), [key]
-            if matches!(key.to_ascii_lowercase().as_str(), "enter" | "return" | "kp_enter")),
-        _ => false,
-    };
     let allow_retina = match &pin.step {
         ResolvedStep::Move(target)
         | ResolvedStep::Click { target, .. }
@@ -794,7 +789,9 @@ pub(super) fn recheck(
         }
         // Without a spatial pin, the wider caret exception is specific to
         // plain Enter. It must not extend to destructive key combinations.
-        _ => plain_enter,
+        ResolvedStep::Key { chord } => matches!(chord.as_slice(), [key]
+            if matches!(key.to_ascii_lowercase().as_str(), "enter" | "return" | "kp_enter")),
+        _ => false,
     };
     // Quartz projects a spanning window using one display's scale, which
     // can omit content on the far side. Use the full capture when uncertain.
@@ -805,12 +802,10 @@ pub(super) fn recheck(
         .filter(|r| {
             display_scale(before, *r).is_some() && crate::frame::frame_roi(before, *r).is_some()
         })
-        .or_else(|| {
-            if plain_enter {
-                visible_enter_frame(before, after, evidence)
-            } else {
-                None
-            }
+        .or_else(|| match pin.step {
+            // Opening a URL still requires the whole capture to stay unchanged.
+            ResolvedStep::OpenUrl(_) => None,
+            _ => visible_frame(before, after, evidence),
         })
         .unwrap_or(before.bounds);
     match frames.compare_roi(before, after, roi) {
@@ -1005,18 +1000,77 @@ mod tests {
     }
 
     #[test]
-    fn maximized_enter_does_not_narrow_modified_keys_or_text() {
+    fn maximized_actions_check_only_the_visible_frame() {
         let (before, after, mut pin, geometry) = maximized();
+        let target = ResolvedTarget {
+            point: (12, 12),
+            bounds: Some(Rect {
+                x: 10,
+                y: 10,
+                width: 4,
+                height: 4,
+            }),
+        };
+        let mut inside = after.clone();
+        Arc::make_mut(&mut inside.frame).put_pixel(63, 55, image::Rgba([255; 4]));
         for step in [
+            ResolvedStep::StillExport,
+            ResolvedStep::Move(target),
+            ResolvedStep::Click {
+                target,
+                button: MouseButton::Left,
+                count: 1,
+            },
+            ResolvedStep::Drag {
+                from: target,
+                to: target,
+            },
+            ResolvedStep::Scroll { target, delta: 1 },
             ResolvedStep::Key {
                 chord: vec!["Ctrl".into(), "Enter".into()],
             },
             ResolvedStep::Text("x".into()),
+            ResolvedStep::Wait(Duration::from_millis(1)),
+            ResolvedStep::LaunchApp("editor".into()),
+            ResolvedStep::FocusWindow("editor".into()),
         ] {
             pin.step = step;
-            let result = recheck(&before, &after, &pin, |f| Some((foreground(f), geometry)));
-            assert!(matches!(result, Err(ReviewRejection::TargetChanged)));
+            let check = |after| recheck(&before, after, &pin, |f| Some((foreground(f), geometry)));
+            assert_eq!(check(&after), Ok(()), "{:?}", pin.step);
+            assert!(
+                matches!(check(&inside), Err(ReviewRejection::TargetChanged)),
+                "{:?}",
+                pin.step
+            );
         }
+    }
+
+    #[test]
+    fn maximized_window_does_not_hide_a_changed_target_on_another_display() {
+        let (before, after, mut pin, geometry) = maximized();
+        pin.step = ResolvedStep::Click {
+            target: ResolvedTarget {
+                point: (100, 10),
+                bounds: Some(Rect {
+                    x: 98,
+                    y: 8,
+                    width: 4,
+                    height: 4,
+                }),
+            },
+            button: MouseButton::Left,
+            count: 1,
+        };
+        let result = recheck(&before, &after, &pin, |f| Some((foreground(f), geometry)));
+        assert!(matches!(result, Err(ReviewRejection::TargetChanged)));
+    }
+
+    #[test]
+    fn maximized_open_url_still_checks_the_full_capture() {
+        let (before, after, mut pin, geometry) = maximized();
+        pin.step = ResolvedStep::OpenUrl("https://example.com/".into());
+        let result = recheck(&before, &after, &pin, |f| Some((foreground(f), geometry)));
+        assert!(matches!(result, Err(ReviewRejection::TargetChanged)));
     }
 
     #[test]
