@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
-use image::{RgbImage, RgbaImage, codecs::jpeg::JpegEncoder, imageops::FilterType};
+use image::{DynamicImage, RgbImage, RgbaImage, codecs::jpeg::JpegEncoder, imageops::FilterType};
 use serde_json::Value;
 
 use crate::{control::ResultMsg, models::ModelError};
@@ -79,20 +79,25 @@ fn rgba_to_rgb(frame: &RgbaImage) -> RgbImage {
         .expect("rgb buffer length matches image dimensions")
 }
 
+// `imageops::resize` is generic, so it would compile at this crate's level.
+// Unoptimized builds then spend most of a short model deadline in it.
+fn resize(rgb: RgbImage, width: u32, height: u32) -> RgbImage {
+    DynamicImage::ImageRgb8(rgb)
+        .resize_exact(width, height, FilterType::Triangle)
+        .into_rgb8()
+}
+
 async fn encode(frame: Arc<RgbaImage>, limit: u32, max_bytes: usize) -> Result<String, ModelError> {
     tokio::task::spawn_blocking(move || {
         let (width, height) = frame.dimensions();
         if width == 0 || height == 0 {
             return Err(ModelError::Protocol("Empty screen capture".into()));
         }
-        let mut rgb = if width.max(height) > limit {
+        let mut rgb = rgba_to_rgb(&frame);
+        if width.max(height) > limit {
             let (new_w, new_h) = fit_dimensions(width, height, limit);
-            let resized =
-                image::imageops::resize(frame.as_ref(), new_w, new_h, FilterType::Triangle);
-            rgba_to_rgb(&resized)
-        } else {
-            rgba_to_rgb(frame.as_ref())
-        };
+            rgb = resize(rgb, new_w, new_h);
+        }
         let mut bytes = Vec::with_capacity(64 * 1024);
         loop {
             bytes.clear();
@@ -102,12 +107,8 @@ async fn encode(frame: Arc<RgbaImage>, limit: u32, max_bytes: usize) -> Result<S
             if bytes.len().div_ceil(3) * 4 <= max_bytes {
                 return Ok(STANDARD.encode(&bytes));
             }
-            rgb = image::imageops::resize(
-                &rgb,
-                (rgb.width() * 3 / 4).max(1),
-                (rgb.height() * 3 / 4).max(1),
-                FilterType::Triangle,
-            );
+            let (new_w, new_h) = (rgb.width() * 3 / 4, rgb.height() * 3 / 4);
+            rgb = resize(rgb, new_w.max(1), new_h.max(1));
         }
     })
     .await
@@ -135,7 +136,6 @@ pub(in crate::models) fn pcm(encoded: &str) -> Result<crate::models::Pcm, ModelE
 #[cfg(test)]
 mod tests {
     use super::*;
-    use image::DynamicImage;
 
     #[tokio::test]
     async fn jpeg_encoding_matches_dynamic_image_reference_for_shared_frames() {
