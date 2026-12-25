@@ -1,6 +1,6 @@
-# DeskDive Governance
+# FlyDive Governance
 
-DeskDive is currently maintained by its creator on a primary Linux X11 workstation. The project uses a **two-track contribution model with a strict merge bar**: small, focused bug fixes, localized platform fixes, targeted performance or diagnostics fixes, tests, and docs are merged directly (keep no more than 3 open PRs at a time per contributor). Larger features, new backends, core trait or safety-gate changes, `src/control/`/`src/session.rs`/`src/mcp.rs`/IPC changes, new dependencies, and cross-platform refactors are queued by default (`queued-for-consolidation`) for cohesive architectural consolidation in an upcoming release, with full `Co-authored-by` and release-notes attribution when absorbed. Maintainers retain an `accepted` exception for pre-aligned or verified platform contributions. Merge standards for local safety gates, the ~13.5-17.0 MiB single-binary footprint (<= 21 MiB ceiling), `MIT OR Apache-2.0` licensing, and automated and real-hardware verification stay strict.
+FlyDive is an independent fork of [DeskDive](https://github.com/lymvista/DeskDive), maintained by `@plantrungnampl`. The project uses a **two-track contribution model with a strict merge bar**: small, focused bug fixes, localized platform fixes, targeted performance or diagnostics fixes, tests, and docs are merged directly (keep no more than 3 open PRs at a time per contributor). Larger features, new backends, core trait or safety-gate changes, `src/control/`/`src/session.rs`/`src/mcp.rs`/IPC changes, new dependencies, and cross-platform refactors are queued by default (`queued-for-consolidation`) for cohesive architectural consolidation in an upcoming release, with full `Co-authored-by` and release-notes attribution when absorbed. Maintainers retain an `accepted` exception for pre-aligned or verified platform contributions. Merge standards for local safety gates, the ~13.5-17.0 MiB single-binary footprint (<= 21 MiB ceiling), `MIT OR Apache-2.0` licensing, and automated and real-hardware verification stay strict.
 
 ## Where collaborators help most
 
@@ -8,12 +8,12 @@ Because one workstation cannot cover every desktop stack, real-hardware help and
 
 - **macOS**: ScreenCaptureKit multi-display capture, Retina / HiDPI HUD scaling, and Accessibility or input handling on macOS 14+.
 - **Linux Wayland**: Hyprland, KDE Plasma, GNOME / portal capture, `wlr-layer-shell` HUD surfaces, and Wayland input backends (`--features wayland`).
-- **Windows**: Multi-monitor DPI and active-monitor capture, WASAPI audio and headset microphones, Win32 input injection, and `deskdive doctor` checks.
+- **Windows**: Multi-monitor DPI and active-monitor capture, WASAPI audio and headset microphones, Win32 input injection, and `flydive doctor` checks.
 - **Model routing and local inference**: OpenAI-compatible and Responses adapters, Ollama and local vision/motor pipelines, and real-world latency or protocol testing.
 
 ## Testing and reviews count as core contributions
 
-Checking out an open PR on your own machine, running `deskdive doctor --json` and desktop checks, and posting concrete before/after observations in the PR thread is just as valuable as writing Rust code. Verified real-hardware reports directly unblock merges across macOS, Wayland compositors, and multi-monitor Windows setups.
+Checking out an open PR on your own machine, running `flydive doctor --json` and desktop checks, and posting concrete before/after observations in the PR thread is just as valuable as writing Rust code. Verified real-hardware reports directly unblock merges across macOS, Wayland compositors, and multi-monitor Windows setups.
 
 ## Contributor roles
 
@@ -31,4 +31,4 @@ Granted via GitHub's native `Triage` repository role:
 
 ## How to get involved
 
-Leave a short note in [GitHub Discussions](https://github.com/lymvista/DeskDive/discussions), mention your platform setup and interest directly in an issue or PR comment, or message `lymvista` on X at [@ylfogo](https://x.com/ylfogo).
+Leave a short note in [GitHub Discussions](https://github.com/plantrungnampl/flydive/discussions), or mention your platform setup and interest directly in an issue or PR comment.

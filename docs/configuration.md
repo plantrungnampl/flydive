@@ -1,17 +1,17 @@
-# Configuration Guide (`deskdive.toml` v1)
+# Configuration Guide (`flydive.toml` v1)
 
-DeskDive stores configuration in `~/.config/deskdive/deskdive.toml` (or pass `--config <FILE>` on any command). Secrets never belong in `deskdive.toml`.
+FlyDive stores configuration in `~/.config/flydive/flydive.toml` (or pass `--config <FILE>` on any command). Secrets never belong in `flydive.toml`.
 
-See the annotated template in [`deskdive.example.toml`](../deskdive.example.toml).
+See the annotated template in [`flydive.example.toml`](../flydive.example.toml).
 
 ## Why five roles (and why you only need one model)
 
-DeskDive separates desktop automation into five independent roles under `[routing]`:
+FlyDive separates desktop automation into five independent roles under `[routing]`:
 
 | Role | What it does | Built-in default (no model needed) |
 | --- | --- | --- |
 | `speech` | Turns voice into text or forwards realtime audio | `"disabled"` (or `"passthrough"` for realtime voice and screen models) |
-| `brain` | Reads the goal and screenshot, plans the next step | **Required for standalone `deskdive run`** |
+| `brain` | Reads the goal and screenshot, plans the next step | **Required for standalone `flydive run`** |
 | `decide` | Fast yes/no/choice guardrails (addressability, risk checks) | `"local"` (built-in deterministic rules) |
 | `motor` | Translates a target into pointer coordinates | `"direct"` (direct coordinates, zero CUDA) |
 | `verify` | Checks whether an action changed the expected screen/window state | `"os"` (instant OS predicate checks, zero CUDA) |
@@ -56,18 +56,18 @@ Generic and local provider kinds do **not** silently inject hardcoded legacy mod
 - `cerebras`
 - `sglang-omni`, `openai-grounding`
 
-If `model` is omitted on these kinds, DeskDive returns a configuration error. Official single-protocol endpoints keep aligned defaults: `deepseek-chat` -> `deepseek-chat`, `gemini-live` -> `gemini-4-live`, and `qwen-omni-realtime` -> `qwen3.8-omni-flash-realtime`.
+If `model` is omitted on these kinds, FlyDive returns a configuration error. Official single-protocol endpoints keep aligned defaults: `deepseek-chat` -> `deepseek-chat`, `gemini-live` -> `gemini-4-live`, and `qwen-omni-realtime` -> `qwen3.8-omni-flash-realtime`.
 
 ## Storing API keys privately
 
-Use environment variables (`DEEPSEEK_API_KEY`, `GEMINI_API_KEY`, `DASHSCOPE_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`) or DeskDive's owner-only credentials store (`~/.config/deskdive/env`, `chmod 600`):
+Use environment variables (`DEEPSEEK_API_KEY`, `GEMINI_API_KEY`, `DASHSCOPE_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`) or FlyDive's owner-only credentials store (`~/.config/flydive/env`, `chmod 600`):
 
 ```sh
 # Preferred: reads one secret from stdin (never appears in process argv)
-printf '%s\n' "$DEEPSEEK_API_KEY" | deskdive credential set work
+printf '%s\n' "$DEEPSEEK_API_KEY" | flydive credential set work
 
 # Inspect stored key names (values are never printed)
-deskdive credential list
+flydive credential list
 ```
 
 Local loopback endpoints (`127.0.0.1`, `localhost`) skip API keys unless you explicitly set `api_key_env` or `credential_name`.
@@ -107,7 +107,7 @@ Under `[control]`, optional voice settings govern local speech segmentation and 
 - If multiple entries match, the longest wake word wins and the matched prefix plus trailing separators are stripped before execution. Spoken `stop` / `cancel` cues during an active or reviewing turn still work with or without a wake word.
 
 **Local transcription requirement:**
-- When `wake_enabled = true`, DeskDive refuses to stream raw microphone PCM to remote speech endpoints (`"Wake words require local transcription"`). Pair `wake_enabled = true` with a loopback HTTP transcriber (`127.0.0.1`, `::1`, or `localhost`, such as `whisper.cpp`, `faster-whisper`, or `LocalAI` using `kind = "openai-transcribe"`).
+- When `wake_enabled = true`, FlyDive refuses to stream raw microphone PCM to remote speech endpoints (`"Wake words require local transcription"`). Pair `wake_enabled = true` with a loopback HTTP transcriber (`127.0.0.1`, `::1`, or `localhost`, such as `whisper.cpp`, `faster-whisper`, or `LocalAI` using `kind = "openai-transcribe"`).
 - If `[control.speech_eot]` is also configured with `wake_enabled = true`, its `endpoint` must likewise resolve to a loopback host (`127.0.0.1`, `::1`, or `localhost`).
 
 Under `[ui]`:
@@ -183,8 +183,8 @@ enabled = false
 - `[policy]` and `[policy.external]`: restrict individual proposed effects without blocking key release or cleanup. See [`host-protocol.md`](./host-protocol.md) for `PolicyDecision` and refusal codes.
 - `[surface]` / `[surface.external]`: binds either the native desktop or one exclusive external surface adapter (`allow_control = false` and `allow_text = false` by default).
 - `[frame_tap]`: default-off local sharing of clean excluded frames only. Automatically revokes when capture exclusion is unverified, a protected field or review is active, or the session pauses/stops.
-- `[session_events]`: enables the bounded Schema `1` ring buffer read via `deskdive events --jsonl --after <sequence>`. See [`session-events.md`](./session-events.md).
-- `[logging]`: configures redacted operational logs across `level` (default `"warn"`, supports per-domain overrides such as `"warn,control=debug"`), `format` (`"text"` or `"jsonl"`), `max_file_bytes` (default `2097152`, `0` disables file writes, nonzero range `4096` to `16777216`), and optional `file`. Read rotated daemon logs with `deskdive daemon logs`. Global CLI flags (`--log`, `--log-format`, `--log-file`) override individual fields.
+- `[session_events]`: enables the bounded Schema `1` ring buffer read via `flydive events --jsonl --after <sequence>`. See [`session-events.md`](./session-events.md).
+- `[logging]`: configures redacted operational logs across `level` (default `"warn"`, supports per-domain overrides such as `"warn,control=debug"`), `format` (`"text"` or `"jsonl"`), `max_file_bytes` (default `2097152`, `0` disables file writes, nonzero range `4096` to `16777216`), and optional `file`. Read rotated daemon logs with `flydive daemon logs`. Global CLI flags (`--log`, `--log-format`, `--log-file`) override individual fields.
 - `[companion]`: gates companion prompts, fail-closed `VoiceGateHint`, and `PointerHint` cues. Physical takeover and F8 always supersede companion hints.
 - `[voice_output]`: optional `/v1/audio/speech` PCM synthesis for committed final replies (suppressed when the Brain itself emits audio).
 
@@ -220,10 +220,10 @@ Existing `v0.3` configs (`[profiles.*]` + string `[routing]`) continue to load a
 
 ```sh
 # Preview the exact unified diff without modifying anything
-deskdive config migrate
+flydive config migrate
 
 # Apply the migration after saving a private backup
-deskdive config migrate --apply
+flydive config migrate --apply
 ```
 
-Run `deskdive config show --json` afterwards to verify the resolved providers and role bindings.
+Run `flydive config show --json` afterwards to verify the resolved providers and role bindings.

@@ -1,12 +1,12 @@
 #[path = "control_support.rs"]
 pub mod support;
 
-use deskdive::models::{
+use flydive::models::{
     Brain, BrainEvent, BrainInput, Ctx, Input, ModelBundle, NoopDecider, Output, brain::Usage,
 };
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use deskdive::{control::*, desktop::InputKind};
+use flydive::{control::*, desktop::InputKind};
 use std::{sync::Arc, time::Duration};
 use support::{Harness, config, envelope, query_click};
 use tokio::time::timeout;

@@ -6,12 +6,12 @@ body:
   - type: markdown
     attributes:
       value: |
-        DeskDive is primary-tested on Linux X11. Real hardware field reports on Windows, macOS, and Wayland compositors help verify scaling, audio, and safety takeover across devices. Please strip private text, usernames, and credentials before submitting.
+        FlyDive is primary-tested on Linux X11. Real hardware field reports on Windows, macOS, and Wayland compositors help verify scaling, audio, and safety takeover across devices. Please strip private text, usernames, and credentials before submitting.
   - type: input
     id: env
     attributes:
-      label: OS build, compositor/window manager, and DeskDive version
-      placeholder: "Windows 11 24H2 (x64) / DeskDive v0.5.0"
+      label: OS build, compositor/window manager, and FlyDive version
+      placeholder: "Windows 11 24H2 (x64) / FlyDive v0.5.0"
     validations:
       required: true
   - type: input
@@ -32,7 +32,7 @@ body:
       label: Checklist of behaviors observed
       description: Note what worked, what failed, and whether target windows ran elevated/sandboxed.
       value: |
-        - [ ] `deskdive doctor --json` passed display/audio checks
+        - [ ] `flydive doctor --json` passed display/audio checks
         - [ ] Overlay Pill appears without stealing focus and hides from captures
         - [ ] Pointer click / drag / keyboard input lands accurately on all monitors
         - [ ] Moving the physical mouse or pressing a key pauses automation (`Paused`)

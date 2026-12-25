@@ -1,4 +1,4 @@
-/* DeskDive (deskdive.dev) — Concept A+ Design System
+/* FlyDive — Concept A+ Design System
  * Light Engineering Canvas + High-Contrast Dark Instrument Anchors
  */
 
@@ -912,7 +912,7 @@ td strong {
   white-space: nowrap;
 }
 
-/* Band 4: Deep Instrument Night Band (Inside DeskDive) */
+/* Band 4: Deep Instrument Night Band (Inside FlyDive) */
 .band-dark {
   background: var(--bg-night);
   color: var(--ink-chalk);

@@ -82,7 +82,7 @@ mod unix {
     async fn explicit_arguments_and_no_inherited_secrets() {
         // Run the test binary in a child with a synthetic key so this test never
         // mutates the multithreaded test runner's environment.
-        const KEY: &str = "DESKDIVE_TEST_PROVIDER_SECRET";
+        const KEY: &str = "FLYDIVE_TEST_PROVIDER_SECRET";
         if std::env::var_os(KEY).is_none() {
             let status = Command::new(std::env::current_exe().unwrap())
                 .env_clear()
@@ -96,7 +96,7 @@ mod unix {
             assert!(status.success());
             return;
         }
-        let mut config = shell(r#"printf '%s\n' "${DESKDIVE_TEST_PROVIDER_SECRET-unset} $1""#);
+        let mut config = shell(r#"printf '%s\n' "${FLYDIVE_TEST_PROVIDER_SECRET-unset} $1""#);
         config.args.extend(["sh".into(), "$(echo expanded)".into()]);
         assert_eq!(
             launch(config).await.receive().await.unwrap(),

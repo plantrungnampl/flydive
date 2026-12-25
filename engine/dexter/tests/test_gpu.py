@@ -56,7 +56,7 @@ def worker(gpu_env, model_dir):
     cmd = [
         sys.executable,
         "-m",
-        "deskdive_dexter",
+        "flydive_dexter",
         "--model-dir",
         model_dir,
         "--device",

@@ -1,20 +1,20 @@
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-$version = if ($env:DESKDIVE_VERSION) { $env:DESKDIVE_VERSION } else { 'latest' }
-$repo = 'https://github.com/lymvista/DeskDive'
-$base = if ($env:DESKDIVE_BASE_URL) {
-    $env:DESKDIVE_BASE_URL.TrimEnd('/')
+$version = if ($env:FLYDIVE_VERSION) { $env:FLYDIVE_VERSION } else { 'latest' }
+$repo = 'https://github.com/plantrungnampl/flydive'
+$base = if ($env:FLYDIVE_BASE_URL) {
+    $env:FLYDIVE_BASE_URL.TrimEnd('/')
 } elseif ($version -eq 'latest') {
     "$repo/releases/latest/download"
 } else {
     "$repo/releases/download/$version"
 }
-$bin = if ($env:DESKDIVE_INSTALL_DIR) {
-    $env:DESKDIVE_INSTALL_DIR
+$bin = if ($env:FLYDIVE_INSTALL_DIR) {
+    $env:FLYDIVE_INSTALL_DIR
 } else {
-    Join-Path $env:LOCALAPPDATA 'DeskDive\bin'
+    Join-Path $env:LOCALAPPDATA 'FlyDive\bin'
 }
-$asset = 'deskdive-x86_64-pc-windows-msvc.zip'
+$asset = 'flydive-x86_64-pc-windows-msvc.zip'
 $bin = [IO.Directory]::CreateDirectory($bin).FullName
 $stage = [IO.Directory]::CreateDirectory((Join-Path $bin ([IO.Path]::GetRandomFileName()))).FullName
 try {
@@ -33,11 +33,11 @@ try {
 
     $unpacked = Join-Path $stage 'unpacked'
     Expand-Archive -LiteralPath $archive -DestinationPath $unpacked
-    $files = @(Get-ChildItem -LiteralPath $unpacked -Recurse -File -Filter 'deskdive.exe')
+    $files = @(Get-ChildItem -LiteralPath $unpacked -Recurse -File -Filter 'flydive.exe')
     if ($files.Count -ne 1 -or $files[0].Length -eq 0) {
-        throw "Expected one deskdive.exe in $asset."
+        throw "Expected one flydive.exe in $asset."
     }
-    $destination = Join-Path $bin 'deskdive.exe'
+    $destination = Join-Path $bin 'flydive.exe'
     if ([IO.File]::Exists($destination)) {
         [IO.File]::Replace($files[0].FullName, $destination, (Join-Path $stage 'previous.exe'))
     } else {
@@ -52,4 +52,4 @@ if (($userPath -split ';') -notcontains $bin) {
     Write-Warning 'The install directory is not on your user PATH. For this session, run:'
     Write-Output ('$env:Path = ''' + $bin.Replace("'", "''") + ';'' + $env:Path')
 }
-Write-Output 'Next step: deskdive doctor'
+Write-Output 'Next step: flydive doctor'

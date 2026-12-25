@@ -19,14 +19,14 @@ fn main() {
             .clone()
             .file(fixture)
             .cargo_metadata(false)
-            .compile("deskdive_capture_fixture");
+            .compile("flydive_capture_fixture");
         let recorder = "src/recording/macos_recorder.m";
         println!("cargo:rerun-if-changed={recorder}");
-        build.clone().file(recorder).compile("deskdive_recorder");
+        build.clone().file(recorder).compile("flydive_recorder");
         let input = "src/overlay/macos/input.m";
         println!("cargo:rerun-if-changed={input}");
-        build.clone().file(input).compile("deskdive_input");
-        build.file(file).compile("deskdive_capture");
+        build.clone().file(input).compile("flydive_input");
+        build.file(file).compile("flydive_capture");
         for framework in [
             "AVFoundation",
             "VideoToolbox",
@@ -70,8 +70,8 @@ fn embed_windows_version_info() {
         let str_ver = format!("{major}.{minor}.{patch}.0");
 
         let out_dir = PathBuf::from(std::env::var_os("OUT_DIR").expect("missing OUT_DIR"));
-        let rc_path = out_dir.join("deskdive.rc");
-        let res_path = out_dir.join("deskdive.res");
+        let rc_path = out_dir.join("flydive.rc");
+        let res_path = out_dir.join("flydive.res");
 
         let rc_source = format!(
             "1 VERSIONINFO\n\
@@ -87,12 +87,12 @@ BEGIN\n\
   BEGIN\n\
     BLOCK \"040904B0\"\n\
     BEGIN\n\
-      VALUE \"FileDescription\", \"DeskDive\\0\"\n\
+      VALUE \"FileDescription\", \"FlyDive\\0\"\n\
       VALUE \"FileVersion\", \"{str_ver}\\0\"\n\
-      VALUE \"InternalName\", \"deskdive\\0\"\n\
+      VALUE \"InternalName\", \"flydive\\0\"\n\
       VALUE \"LegalCopyright\", \"DeskDive contributors (MIT OR Apache-2.0)\\0\"\n\
-      VALUE \"OriginalFilename\", \"deskdive.exe\\0\"\n\
-      VALUE \"ProductName\", \"DeskDive\\0\"\n\
+      VALUE \"OriginalFilename\", \"flydive.exe\\0\"\n\
+      VALUE \"ProductName\", \"FlyDive\\0\"\n\
       VALUE \"ProductVersion\", \"{str_ver}\\0\"\n\
     END\n\
   END\n\
@@ -124,6 +124,6 @@ END\n"
             );
         }
 
-        println!("cargo:rustc-link-arg-bin=deskdive={}", res_path.display());
+        println!("cargo:rustc-link-arg-bin=flydive={}", res_path.display());
     }
 }

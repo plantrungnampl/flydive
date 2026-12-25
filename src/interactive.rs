@@ -3,7 +3,7 @@ use std::{
     io::{self, BufRead, IsTerminal, Write},
 };
 
-use deskdive::{
+use flydive::{
     control::{
         CommandOutcome, ControlError, ControlHandle, FailureDetail, SessionEvent, SessionState,
     },
@@ -20,7 +20,7 @@ use super::Error;
 fn console() -> io::Result<mpsc::Receiver<io::Result<String>>> {
     let (tx, rx) = mpsc::channel(8);
     std::thread::Builder::new()
-        .name("deskdive-stdin".into())
+        .name("flydive-stdin".into())
         .spawn(move || {
             for line in io::stdin().lock().lines() {
                 let failed = line.is_err();
@@ -40,7 +40,7 @@ fn status_line(line: impl Display) {
 
 fn show(
     state: SessionState,
-    cause: Option<deskdive::control::PauseCause>,
+    cause: Option<flydive::control::PauseCause>,
     error_pause: bool,
     locale: Locale,
 ) {
@@ -180,7 +180,7 @@ pub async fn run(
                         failed = true;
                         status_line("Use /reconnect if the monitor disconnected, /resume after a pause, or finish the current review.");
                     }
-                    Err(ControlError::Model(deskdive::models::ModelError::Unavailable(reason))) if interactive => {
+                    Err(ControlError::Model(flydive::models::ModelError::Unavailable(reason))) if interactive => {
                         failed = true;
                         status_line(reason);
                     }

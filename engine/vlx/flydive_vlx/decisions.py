@@ -1,4 +1,4 @@
-"""Typed DeskDive decisions for the shared local model."""
+"""Typed FlyDive decisions for the shared local model."""
 
 from typing import Annotated, ClassVar, Literal, Protocol, runtime_checkable
 

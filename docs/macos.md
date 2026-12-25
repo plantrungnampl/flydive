@@ -1,16 +1,16 @@
 # macOS Setup and Display Capture
 
-DeskDive ships prebuilt archives for macOS Apple Silicon (`aarch64-apple-darwin`, `14,140,840 B` / `13.486 MiB` stripped in `v0.5.0` local Apple M4 build) and Intel (`x86_64-apple-darwin`, built by Release CI) alongside source builds via `cargo`. All targets sit under the `21 MiB` (`22,020,096 B`) stripped binary ceiling.
+FlyDive ships prebuilt archives for macOS Apple Silicon (`aarch64-apple-darwin`, `14,140,840 B` / `13.486 MiB` stripped in `v0.5.0` local Apple M4 build) and Intel (`x86_64-apple-darwin`, built by Release CI) alongside source builds via `cargo`. All targets sit under the `21 MiB` (`22,020,096 B`) stripped binary ceiling.
 
 ## First launch and permissions
 
-- **Gatekeeper on downloaded binaries**: If macOS warns on the downloaded `deskdive` binary because it is not notarized yet, inspect it in System Settings -> Privacy & Security (Open Anyway) or clear the quarantine attribute after verifying `SHA256SUMS`:
+- **Gatekeeper on downloaded binaries**: If macOS warns on the downloaded `flydive` binary because it is not notarized yet, inspect it in System Settings -> Privacy & Security (Open Anyway) or clear the quarantine attribute after verifying `SHA256SUMS`:
   ```sh
-  xattr -d com.apple.quarantine "$(command -v deskdive)"
+  xattr -d com.apple.quarantine "$(command -v flydive)"
   ```
-- **Screen Recording and Accessibility**: macOS prompts separately for Screen Recording (display capture) and Accessibility (pointer and keyboard control). After enabling DeskDive in System Settings -> Privacy & Security, quit and reopen your terminal or coding agent host so the updated permissions apply.
-- **Notch, safe-area HUD, and menu bar tray**: DeskDive reads `NSScreen.safeAreaInsets` and AppKit `visibleFrame` automatically to keep the pill, popover, and bottom-right companion inside the usable display area. Add extra top padding with `--hud-top-offset <PX>`. Left-clicking the monochrome template `NSStatusBar` icon opens Quick Controls; right-clicking opens the native menu.
-- **Headless runs (`--headless` / `--hud auto`)**: `deskdive run --headless`, `deskdive mcp --headless`, and `deskdive mcp --print-config` skip AppKit initialization when you do not need the floating HUD.
+- **Screen Recording and Accessibility**: macOS prompts separately for Screen Recording (display capture) and Accessibility (pointer and keyboard control). After enabling FlyDive in System Settings -> Privacy & Security, quit and reopen your terminal or coding agent host so the updated permissions apply.
+- **Notch, safe-area HUD, and menu bar tray**: FlyDive reads `NSScreen.safeAreaInsets` and AppKit `visibleFrame` automatically to keep the pill, popover, and bottom-right companion inside the usable display area. Add extra top padding with `--hud-top-offset <PX>`. Left-clicking the monochrome template `NSStatusBar` icon opens Quick Controls; right-clicking opens the native menu.
+- **Headless runs (`--headless` / `--hud auto`)**: `flydive run --headless`, `flydive mcp --headless`, and `flydive mcp --print-config` skip AppKit initialization when you do not need the floating HUD.
 
 ## Display capture (`ScreenCaptureKit` and Quartz fallback)
 
@@ -26,7 +26,7 @@ DeskDive ships prebuilt archives for macOS Apple Silicon (`aarch64-apple-darwin`
 
 ## Focused text-entry checks and IME
 
-- **AX focus evidence**: DeskDive distinguishes unsupported attributes (`-25205`) from `kAXErrorNoValue` (`-25212`) across both the system-wide and foreground-application focus queries. Secure input, secure fields, conflicting focus, timeouts, `-25205`, and mixed results always block text entry while keeping key and button releases unblocked.
+- **AX focus evidence**: FlyDive distinguishes unsupported attributes (`-25205`) from `kAXErrorNoValue` (`-25212`) across both the system-wide and foreground-application focus queries. Secure input, secure fields, conflicting focus, timeouts, `-25205`, and mixed results always block text entry while keeping key and button releases unblocked.
 - **UnknownFocus confirmation**: By default (`[control] unknown_text_focus = "block"`), ambiguous focus blocks typing, printable keys, and paste. Opting into `"confirm"` offers a named single-operation local confirmation card only when both queries return `-25212` for the same stable foreground application and window, rechecking focus before each character and dismissing idle reviews on focus drift or protection.
 - **Inline IME composition**: `NSTextInputClient` preedit, underline, selection range, replacement range, UTF-16 surrogate pairs, single commit, Escape cancellation, and hide/restore preservation use dual-architecture (`x86_64` `objc_msgSend_stret`, `arm64` `objc_msgSend`) calling conventions.
 

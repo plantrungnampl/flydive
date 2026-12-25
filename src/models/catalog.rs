@@ -936,9 +936,7 @@ fn default_env_var(
             Some("ANTHROPIC_API_KEY")
         }
         (EnginePresetId::Cerebras, _) => Some("CEREBRAS_API_KEY"),
-        (EnginePresetId::Aggregate, _) | (_, WireProtocol::Aggregate) => {
-            Some("DESKDIVE_ROUTER_KEY")
-        }
+        (EnginePresetId::Aggregate, _) | (_, WireProtocol::Aggregate) => Some("FLYDIVE_ROUTER_KEY"),
         (EnginePresetId::OpenCodeSystemOne, _) => Some("OPENCODE_API_KEY"),
         (
             _,

@@ -1,6 +1,6 @@
 use std::process::Command;
 
-const BIN: &str = env!("CARGO_BIN_EXE_deskdive");
+const BIN: &str = env!("CARGO_BIN_EXE_flydive");
 
 #[test]
 fn help_describes_all_four_commands_and_their_options() {
@@ -43,11 +43,11 @@ fn help_describes_all_four_commands_and_their_options() {
             (2..=3).contains(
                 &examples
                     .lines()
-                    .filter(|s| s.trim().starts_with("deskdive "))
+                    .filter(|s| s.trim().starts_with("flydive "))
                     .count()
             )
         );
-        assert!(help.contains("https://deskdive.dev/"));
+        assert!(help.contains("https://github.com/plantrungnampl/flydive"));
         assert!(!help.contains("--demo"));
         for option in options {
             assert!(usage.contains(option), "Missing {option} in {args:?}");
@@ -70,13 +70,13 @@ fn dev_trace_conflicts_with_json_on_either_side_of_run() {
 fn dev_trace_is_not_a_global_daemon_or_mcp_option() {
     use clap::{Parser, error::ErrorKind};
     for args in [
-        &["deskdive", "--dev", "mcp"][..],
-        &["deskdive", "mcp", "--dev"],
-        &["deskdive", "daemon", "run", "--dev"],
-        &["deskdive", "doctor", "--json", "--dev"],
+        &["flydive", "--dev", "mcp"][..],
+        &["flydive", "mcp", "--dev"],
+        &["flydive", "daemon", "run", "--dev"],
+        &["flydive", "doctor", "--json", "--dev"],
     ] {
         assert!(
-            matches!(deskdive::cli::Cli::try_parse_from(args),
+            matches!(flydive::cli::Cli::try_parse_from(args),
             Err(err) if err.kind() == ErrorKind::UnknownArgument),
             "{args:?}"
         );
@@ -89,7 +89,7 @@ fn printed_mcp_config_preserves_headless_without_starting_a_session() {
         .args(["mcp", "--headless", "--print-config"])
         .env_remove("DISPLAY")
         .env_remove("WAYLAND_DISPLAY")
-        .env("DESKDIVE_SESSION", "invalid")
+        .env("FLYDIVE_SESSION", "invalid")
         .output()
         .unwrap();
     assert!(
@@ -100,7 +100,7 @@ fn printed_mcp_config_preserves_headless_without_starting_a_session() {
     assert!(output.stderr.is_empty());
     let config: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(
-        config["mcp"]["servers"]["deskdive"]["command"],
+        config["mcp"]["servers"]["flydive"]["command"],
         serde_json::json!([std::fs::canonicalize(BIN).unwrap(), "mcp", "--headless"])
     );
 }
@@ -120,7 +120,7 @@ fn mcp_config_preserves_arguments_and_never_opens_the_host() {
         .env("USERPROFILE", dir.path())
         .env_remove("DISPLAY")
         .env_remove("WAYLAND_DISPLAY")
-        .env_remove("DESKDIVE_SESSION")
+        .env_remove("FLYDIVE_SESSION")
         .env("ANTHROPIC_BASE_URL", "https://private.invalid")
         .output()
         .unwrap();
@@ -129,7 +129,7 @@ fn mcp_config_preserves_arguments_and_never_opens_the_host() {
     let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(
         result,
-        serde_json::json!({"mcp":{"servers":{"deskdive":{
+        serde_json::json!({"mcp":{"servers":{"flydive":{
             "type":"local","command":[exe.canonicalize().unwrap(), "mcp", "--config", config]
         }}}})
     );
@@ -139,7 +139,7 @@ fn mcp_config_preserves_arguments_and_never_opens_the_host() {
 #[test]
 fn printed_mcp_config_preserves_explicit_hud_overrides() {
     use clap::Parser;
-    use deskdive::{
+    use flydive::{
         cli::Cli,
         config::{HudAnchor, HudStyle},
         i18n::Locale,
@@ -150,7 +150,7 @@ fn printed_mcp_config_preserves_explicit_hud_overrides() {
         .args(["--hud-style", "tray-only", "--skin=-my-skin"])
         .args(["--hud", "auto", "--hud-monitor", "hud-override"])
         .args(["--hud-scale", "1.25", "--print-config"])
-        .env_remove("DESKDIVE_SESSION")
+        .env_remove("FLYDIVE_SESSION")
         .output()
         .unwrap();
     assert!(
@@ -160,7 +160,7 @@ fn printed_mcp_config_preserves_explicit_hud_overrides() {
     );
     let config: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     let command: Vec<String> =
-        serde_json::from_value(config["mcp"]["servers"]["deskdive"]["command"].clone()).unwrap();
+        serde_json::from_value(config["mcp"]["servers"]["flydive"]["command"].clone()).unwrap();
 
     // Parse the generated argv just as the host will, including a dash-prefixed skin ID.
     let cli = Cli::try_parse_from(command).unwrap();
@@ -176,27 +176,27 @@ fn printed_mcp_config_preserves_explicit_hud_overrides() {
 #[test]
 fn hud_monitor_selection_is_independent_of_capture_and_cli_overrides_config() {
     use clap::Parser;
-    use deskdive::{cli::Cli, config::AppConfig};
+    use flydive::{cli::Cli, config::AppConfig};
 
     let mut app = AppConfig::from_toml_str(
         "[control]\nmonitor_id = 'capture'\n[ui]\nhud_monitor = 'hud-config'\n",
     )
     .unwrap();
-    let cli = Cli::try_parse_from(["deskdive", "--hud", "auto", "mcp"]).unwrap();
+    let cli = Cli::try_parse_from(["flydive", "--hud", "auto", "mcp"]).unwrap();
     assert_eq!(
         cli.hud_options(&app).monitor_id.as_deref(),
         Some("hud-config")
     );
     let cli =
-        Cli::try_parse_from(["deskdive", "mcp", "--hud", "auto", "--hud-monitor=other"]).unwrap();
+        Cli::try_parse_from(["flydive", "mcp", "--hud", "auto", "--hud-monitor=other"]).unwrap();
     assert_eq!(cli.hud_options(&app).monitor_id.as_deref(), Some("other"));
     assert_eq!(app.control.monitor_id.as_deref(), Some("capture"));
     app.ui.hud_monitor = None;
-    let cli = Cli::try_parse_from(["deskdive", "mcp"]).unwrap();
+    let cli = Cli::try_parse_from(["flydive", "mcp"]).unwrap();
     assert_eq!(cli.hud_options(&app).monitor_id.as_deref(), Some("capture"));
     for args in [
-        &["deskdive", "--hud", "unknown", "mcp"][..],
-        &["deskdive", "mcp", "--hud-monitor="],
+        &["flydive", "--hud", "unknown", "mcp"][..],
+        &["flydive", "mcp", "--hud-monitor="],
     ] {
         assert!(Cli::try_parse_from(args).is_err(), "{args:?}");
     }
@@ -210,13 +210,13 @@ fn printed_mcp_config_keeps_the_hud_top_offset() {
         .env("HOME", dir.path())
         .env_remove("DISPLAY")
         .env_remove("WAYLAND_DISPLAY")
-        .env_remove("DESKDIVE_SESSION")
+        .env_remove("FLYDIVE_SESSION")
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(0));
     let config: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     let command: Vec<String> =
-        serde_json::from_value(config["mcp"]["servers"]["deskdive"]["command"].clone()).unwrap();
+        serde_json::from_value(config["mcp"]["servers"]["flydive"]["command"].clone()).unwrap();
     assert_eq!(command[1..], ["mcp", "--hud-top-offset", "72"]);
 }
 
@@ -234,13 +234,13 @@ fn printed_mcp_config_keeps_the_chosen_session_and_refuses_to_forget() {
             .env("HOME", dir.path())
             .env_remove("DISPLAY")
             .env_remove("WAYLAND_DISPLAY")
-            .env_remove("DESKDIVE_SESSION")
+            .env_remove("FLYDIVE_SESSION")
             .output()
             .unwrap()
     };
     let command = |output: &std::process::Output| -> Vec<String> {
         let config: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-        serde_json::from_value(config["mcp"]["servers"]["deskdive"]["command"].clone()).unwrap()
+        serde_json::from_value(config["mcp"]["servers"]["flydive"]["command"].clone()).unwrap()
     };
     // Spelled loosely, stored plainly, and before `--config`.
     for (given, stored) in [("WL", "wayland"), ("x11", "x11")] {
@@ -263,7 +263,7 @@ fn printed_mcp_config_keeps_the_chosen_session_and_refuses_to_forget() {
     assert_eq!(command(&print(&[]))[1..], ["mcp"]);
 
     // Forgetting is an action, and printing does not perform it.
-    let saved = dir.path().join(".config/deskdive/session");
+    let saved = dir.path().join(".config/flydive/session");
     std::fs::create_dir_all(saved.parent().unwrap()).unwrap();
     std::fs::write(&saved, "wayland\n").unwrap();
     let output = print(&["--forget-session"]);
@@ -294,7 +294,7 @@ fn usage_and_runtime_errors_have_distinct_exit_codes() {
 #[test]
 fn doctor_probes_endpoint_and_credentials_even_without_a_display() {
     let home = tempfile::tempdir().unwrap();
-    let dir = home.path().join(".config/deskdive");
+    let dir = home.path().join(".config/flydive");
     std::fs::create_dir_all(&dir).unwrap();
     let env_file = dir.join("env");
     std::fs::write(&env_file, "export CUSTOM_TEST_KEY='file-sentinel'\n").unwrap();
@@ -340,8 +340,8 @@ endpoint = "http://{}/v1/private-path"
         .env("USERPROFILE", home.path())
         .env_remove("DISPLAY")
         .env_remove("WAYLAND_DISPLAY")
-        .env_remove("DESKDIVE_SESSION")
-        .env_remove("DESKDIVE_DOCTOR_ALL_ROUTES")
+        .env_remove("FLYDIVE_SESSION")
+        .env_remove("FLYDIVE_DOCTOR_ALL_ROUTES")
         .env_remove("CUSTOM_TEST_KEY")
         .env("DEEPSEEK_API_KEY", "shell-sentinel")
         .env_remove("GEMINI_API_KEY")
@@ -389,7 +389,7 @@ endpoint = "http://{}/v1/private-path"
         .env("USERPROFILE", home.path())
         .env_remove("DISPLAY")
         .env_remove("WAYLAND_DISPLAY")
-        .env_remove("DESKDIVE_SESSION")
+        .env_remove("FLYDIVE_SESSION")
         .env_remove("CUSTOM_TEST_KEY")
         .env("DEEPSEEK_API_KEY", "shell-sentinel")
         .env_remove("GEMINI_API_KEY")
@@ -439,8 +439,8 @@ fn doctor_checks_only_selected_local_workers_and_their_gpu() {
                     .arg(&file)
                     .env_remove("DISPLAY")
                     .env_remove("WAYLAND_DISPLAY")
-                    .env_remove("DESKDIVE_SESSION")
-                    .env_remove("DESKDIVE_DOCTOR_ALL_ROUTES");
+                    .env_remove("FLYDIVE_SESSION")
+                    .env_remove("FLYDIVE_DOCTOR_ALL_ROUTES");
                 if all {
                     cmd.arg("--all-routes");
                 }
@@ -471,7 +471,7 @@ fn doctor_checks_only_selected_local_workers_and_their_gpu() {
 #[cfg(target_os = "linux")]
 #[test]
 fn localized_doctor_uses_the_hud_locale_and_preserves_english_json() {
-    use deskdive::i18n::{I18nCatalog, Locale, MsgKey::*};
+    use flydive::i18n::{I18nCatalog, Locale, MsgKey::*};
     let home = tempfile::tempdir().unwrap();
     let file = home.path().join("offline.toml");
     let run = |args: &[&str]| {
@@ -484,8 +484,8 @@ fn localized_doctor_uses_the_hud_locale_and_preserves_english_json() {
             .env("PATH", home.path())
             .env_remove("DISPLAY")
             .env_remove("WAYLAND_DISPLAY")
-            .env_remove("DESKDIVE_SESSION")
-            .env_remove("DESKDIVE_DOCTOR_ALL_ROUTES")
+            .env_remove("FLYDIVE_SESSION")
+            .env_remove("FLYDIVE_DOCTOR_ALL_ROUTES")
             .output()
             .unwrap();
         assert!(output.status.success(), "{output:?}");
@@ -513,7 +513,7 @@ fn localized_doctor_uses_the_hud_locale_and_preserves_english_json() {
             human.contains(
                 &catalog
                     .text(DoctorFixPrefix)
-                    .replace("{fix}", "xvfb-run -a deskdive doctor")
+                    .replace("{fix}", "xvfb-run -a flydive doctor")
             )
         );
         assert!(run(&["--auth"]).contains(catalog.text(DoctorCheckRealtimeAuth)));
@@ -581,7 +581,7 @@ fn json_doctor_keeps_machine_output_clean_and_suggests_single_line_fixes() {
         .env("HOME", home.path())
         .env_remove("DISPLAY")
         .env_remove("WAYLAND_DISPLAY")
-        .env_remove("DESKDIVE_SESSION")
+        .env_remove("FLYDIVE_SESSION")
         .env("DEEPSEEK_API_KEY", "private-sentinel")
         .env_remove("GEMINI_API_KEY")
         .env("RUST_LOG", "trace")
@@ -624,7 +624,7 @@ fn json_self_check_failure_emits_structured_error_json_and_unavailable_status() 
     let cfg = home.path().join("missing-monitor.toml");
     std::fs::write(
         &cfg,
-        "version = 1\n[routing]\n[control]\nmonitor_id = \"deskdive-missing-monitor\"\n",
+        "version = 1\n[routing]\n[control]\nmonitor_id = \"flydive-missing-monitor\"\n",
     )
     .unwrap();
     let output = Command::new(BIN)
@@ -634,7 +634,7 @@ fn json_self_check_failure_emits_structured_error_json_and_unavailable_status() 
         .env("HOME", home.path())
         .env_remove("DISPLAY")
         .env_remove("WAYLAND_DISPLAY")
-        .env_remove("DESKDIVE_SESSION")
+        .env_remove("FLYDIVE_SESSION")
         .env("NO_COLOR", "1")
         .output()
         .unwrap();
@@ -669,7 +669,7 @@ fn doctor_with(home: &std::path::Path, env: &[(&str, &str)], extra: &[&str]) -> 
         .env("HOME", home)
         .env_remove("DISPLAY")
         .env_remove("WAYLAND_DISPLAY")
-        .env_remove("DESKDIVE_SESSION")
+        .env_remove("FLYDIVE_SESSION")
         .env_remove("XDG_SESSION_TYPE")
         .env_remove("XDG_CURRENT_DESKTOP")
         .env_remove("XDG_DATA_HOME")
@@ -754,7 +754,7 @@ fn doctor_explains_a_display_that_is_set_but_dead() {
 #[test]
 fn a_mistyped_session_override_is_reported_not_ignored_and_never_hangs() {
     let home = tempfile::tempdir().unwrap();
-    let report = doctor_with(home.path(), &[("DESKDIVE_SESSION", "mir")], &[]);
+    let report = doctor_with(home.path(), &[("FLYDIVE_SESSION", "mir")], &[]);
     let session = check(&report, "Display session");
     assert_eq!(session["ok"], false);
     assert!(session["detail"].as_str().unwrap().contains("'mir'"));
@@ -764,7 +764,7 @@ fn a_mistyped_session_override_is_reported_not_ignored_and_never_hangs() {
     let output = Command::new(BIN)
         .args(["run", "--text-only"])
         .env("HOME", home.path())
-        .env("DESKDIVE_SESSION", "mir")
+        .env("FLYDIVE_SESSION", "mir")
         .stdin(std::process::Stdio::null())
         .output()
         .unwrap();
@@ -780,7 +780,7 @@ fn a_mistyped_session_override_is_reported_not_ignored_and_never_hangs() {
 #[test]
 fn the_session_flag_overrides_detection_and_forgetting_removes_the_saved_choice() {
     let home = tempfile::tempdir().unwrap();
-    let saved = home.path().join(".config/deskdive/session");
+    let saved = home.path().join(".config/flydive/session");
     std::fs::create_dir_all(saved.parent().unwrap()).unwrap();
     std::fs::write(&saved, "wayland\n").unwrap();
 
@@ -1056,12 +1056,12 @@ fn kde_wayland_doctor_asks_for_spectacle_instead_of_grim() {
     );
     let entry = check(&report, "KWin desktop entry");
     assert_eq!(entry["ok"], false);
-    assert_eq!(entry["fix"], "deskdive register");
+    assert_eq!(entry["fix"], "flydive register");
     // Diagnostics are read-only and never create or update the desktop entry.
     assert!(
         !home
             .path()
-            .join(".local/share/applications/deskdive.desktop")
+            .join(".local/share/applications/flydive.desktop")
             .exists()
     );
 }
@@ -1085,11 +1085,11 @@ fn register_command_writes_merges_and_requires_overwrite() {
             .env("PATH", bin.path())
             .env_remove("DISPLAY")
             .env_remove("WAYLAND_DISPLAY")
-            .env_remove("DESKDIVE_SESSION")
+            .env_remove("FLYDIVE_SESSION")
             .output()
             .unwrap()
     };
-    let entry = data.join("applications/deskdive.desktop");
+    let entry = data.join("applications/flydive.desktop");
     let exe = std::fs::canonicalize(BIN).unwrap();
     let quoted = format!("\"{}\"", exe.display());
 
@@ -1097,7 +1097,7 @@ fn register_command_writes_merges_and_requires_overwrite() {
     assert!(first.status.success(), "{first:?}");
     let content = std::fs::read_to_string(&entry).unwrap();
     assert!(content.contains("Type=Application\n"), "{content}");
-    assert!(content.contains("Name=DeskDive\n"), "{content}");
+    assert!(content.contains("Name=FlyDive\n"), "{content}");
     assert!(content.contains("NoDisplay=true\n"), "{content}");
     assert!(content.contains(&format!("Exec={quoted}\n")), "{content}");
     assert!(
@@ -1114,13 +1114,13 @@ fn register_command_writes_merges_and_requires_overwrite() {
 
     // Updating preserves user keys, a matching Exec and other KDE interfaces.
     let existing = format!(
-        "[Desktop Entry]\nType=Application\nName=Custom DeskDive\nIcon=custom\nExec={quoted} --profile work\nX-KDE-DBUS-Restricted-Interfaces=org.kde.kwin.Screenshot\nX-KDE-Wayland-Interfaces=org_kde_kwin_fake_input\n"
+        "[Desktop Entry]\nType=Application\nName=Custom FlyDive\nIcon=custom\nExec={quoted} --profile work\nX-KDE-DBUS-Restricted-Interfaces=org.kde.kwin.Screenshot\nX-KDE-Wayland-Interfaces=org_kde_kwin_fake_input\n"
     );
     std::fs::write(&entry, &existing).unwrap();
     let updated = run(&["register", "--overwrite"]);
     assert!(updated.status.success(), "{updated:?}");
     let content = std::fs::read_to_string(&entry).unwrap();
-    assert!(content.contains("Name=Custom DeskDive\n"), "{content}");
+    assert!(content.contains("Name=Custom FlyDive\n"), "{content}");
     assert!(content.contains("Icon=custom\n"), "{content}");
     assert!(
         content.contains(&format!("Exec={quoted} --profile work\n")),
@@ -1138,7 +1138,7 @@ fn register_command_writes_merges_and_requires_overwrite() {
     );
 }
 
-/// Runs `deskdive <args>` on a real pseudo-terminal, so stdin and stderr are
+/// Runs `flydive <args>` on a real pseudo-terminal, so stdin and stderr are
 /// terminals. None when `script` (util-linux) is not installed.
 #[cfg(target_os = "linux")]
 fn on_a_terminal(args: &str, env: &[(&str, &str)]) -> Option<String> {
@@ -1151,7 +1151,7 @@ fn on_a_terminal(args: &str, env: &[(&str, &str)]) -> Option<String> {
         .stderr(Stdio::piped())
         .env_remove("DISPLAY")
         .env_remove("WAYLAND_DISPLAY")
-        .env_remove("DESKDIVE_SESSION")
+        .env_remove("FLYDIVE_SESSION")
         .env_remove("XDG_SESSION_TYPE");
     for (key, value) in env {
         command.env(key, value);
@@ -1185,7 +1185,7 @@ fn mcp_still_starts_on_a_wayland_only_desktop_in_a_build_without_wayland() {
         .env("WAYLAND_DISPLAY", "wayland-test")
         .env("XDG_SESSION_TYPE", "wayland")
         .env_remove("DISPLAY")
-        .env_remove("DESKDIVE_SESSION")
+        .env_remove("FLYDIVE_SESSION")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -1271,7 +1271,7 @@ fn verbose_logging_cannot_enable_dev_trace_or_change_mcp_stdout() {
             .env("RUST_LOG", level)
             .env_remove("DISPLAY")
             .env_remove("WAYLAND_DISPLAY")
-            .env_remove("DESKDIVE_SESSION");
+            .env_remove("FLYDIVE_SESSION");
         let output = mcp_output(command, LIST_TOOLS);
         let stderr = String::from_utf8(output.stderr).unwrap();
         assert!(
@@ -1286,7 +1286,7 @@ fn verbose_logging_cannot_enable_dev_trace_or_change_mcp_stdout() {
         .map(Result::unwrap)
         .collect();
     assert_eq!(frames.len(), 2);
-    assert_eq!(frames[0]["result"]["serverInfo"]["name"], "deskdive");
+    assert_eq!(frames[0]["result"]["serverInfo"]["name"], "flydive");
     assert!(frames[1]["result"]["tools"].is_array());
     assert_eq!(normal, run("trace"));
 }
@@ -1305,7 +1305,7 @@ fn mcp_still_starts_when_the_only_display_is_dead() {
         .env("XDG_RUNTIME_DIR", runtime.path())
         .env("WAYLAND_DISPLAY", "wayland-gone")
         .env_remove("DISPLAY")
-        .env_remove("DESKDIVE_SESSION");
+        .env_remove("FLYDIVE_SESSION");
     let (status, stderr, frames) = serve_mcp(command, LIST_TOOLS);
     assert!(status.success(), "{stderr}");
     assert!(stderr.contains("wayland-gone"), "{stderr}");
@@ -1332,7 +1332,7 @@ fn a_wayland_backend_that_cannot_start_only_stops_mcp_when_it_was_asked_for() {
             .env("WAYLAND_DISPLAY", "wayland-test")
             .env("XDG_SESSION_TYPE", "wayland")
             .env_remove("DISPLAY")
-            .env_remove("DESKDIVE_SESSION")
+            .env_remove("FLYDIVE_SESSION")
             .env_remove("XDG_CURRENT_DESKTOP")
             .env_remove("XDG_DATA_HOME")
             .env_remove("DBUS_SESSION_BUS_ADDRESS")
@@ -1364,7 +1364,7 @@ fn a_wayland_backend_that_cannot_start_only_stops_mcp_when_it_was_asked_for() {
     assert!(stderr.contains(reason), "{stderr}");
 }
 
-/// A nested compositor beside the real X server used to work, because DeskDive
+/// A nested compositor beside the real X server used to work, because FlyDive
 /// simply used `DISPLAY`. With nobody to ask it must still do so.
 #[cfg(target_os = "linux")]
 #[test]
@@ -1382,7 +1382,7 @@ fn an_ambiguous_session_without_anyone_to_ask_still_drives_x11() {
         .env("WAYLAND_DISPLAY", "wayland-test")
         .env("XDG_SESSION_TYPE", "x11")
         .env("DISPLAY", format!(":{}", display.number))
-        .env_remove("DESKDIVE_SESSION")
+        .env_remove("FLYDIVE_SESSION")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -1433,7 +1433,7 @@ fn on_a_terminal_answering(
         .stderr(Stdio::piped())
         .env_remove("DISPLAY")
         .env_remove("WAYLAND_DISPLAY")
-        .env_remove("DESKDIVE_SESSION")
+        .env_remove("FLYDIVE_SESSION")
         .env_remove("XDG_SESSION_TYPE");
     for (key, value) in env {
         command.env(key, value);
@@ -1474,7 +1474,7 @@ fn a_mistyped_session_is_an_error_on_a_terminal_too() {
     let home = tempfile::tempdir().unwrap();
     let env = [
         ("HOME", home.path().to_str().unwrap()),
-        ("DESKDIVE_SESSION", "mir"),
+        ("FLYDIVE_SESSION", "mir"),
     ];
     let Some((code, output)) = on_a_terminal_answering("run --text-only", &env, "1\n\n") else {
         eprintln!("Skipping the terminal check because `script` is unavailable.");
@@ -1517,11 +1517,11 @@ fn picking_wayland_at_the_prompt_in_a_build_without_it_leaves_run_headless_worki
     assert!(output.contains("Which one are you using?"), "{output}");
     assert_eq!(code, Some(0), "{output}");
     assert!(output.contains("--features wayland"), "{output}");
-    let saved = home.path().join(".config/deskdive/session");
+    let saved = home.path().join(".config/flydive/session");
     assert_eq!(std::fs::read_to_string(saved).unwrap(), "wayland\n");
-    // The hint must be something that runs: a bare `deskdive --forget-session`
+    // The hint must be something that runs: a bare `flydive --forget-session`
     // is a usage error because a subcommand is required.
-    assert!(output.contains("deskdive run --forget-session"), "{output}");
+    assert!(output.contains("flydive run --forget-session"), "{output}");
     let bare = Command::new(BIN).arg("--forget-session").output().unwrap();
     assert_eq!(bare.status.code(), Some(2));
     let hinted = Command::new(BIN)
@@ -1679,7 +1679,7 @@ fn isolated_display() -> Option<(Display, Command)> {
                 // The outer desktop may be Wayland, and it would win detection over
                 // this X server. These tests are about X11, so say so.
                 command
-                    .env("DESKDIVE_SESSION", "x11")
+                    .env("FLYDIVE_SESSION", "x11")
                     .env("DISPLAY", format!(":{number}"));
                 return Some((display, command));
             }
@@ -1778,7 +1778,7 @@ fn headless_mcp_can_observe_without_creating_hud_windows() {
     assert_eq!(obs["width"], 80);
     let (conn, _) = x11rb::connect(Some(&format!(":{}", display.number))).unwrap();
     let canvas = conn
-        .intern_atom(true, b"_DESKDIVE_CANVAS")
+        .intern_atom(true, b"_FLYDIVE_CANVAS")
         .unwrap()
         .reply()
         .unwrap();
@@ -1820,7 +1820,7 @@ fn mcp_binary_reserves_every_stdout_line_for_json_rpc() {
         assert_eq!(response["jsonrpc"], "2.0");
         assert_eq!(response["id"], index + 1);
     }
-    assert_eq!(frames[0]["result"]["serverInfo"]["name"], "deskdive");
+    assert_eq!(frames[0]["result"]["serverInfo"]["name"], "flydive");
     assert!(
         frames[1]["result"]["tools"]
             .as_array()
@@ -1850,7 +1850,7 @@ fn bench_writes_real_capture_reports_and_only_runs_gui_when_requested() {
         // A provisioned Xvfb can include a real window manager. Never opt in
         // to actuating on the caller's display based on DISPLAY alone.
         let (_display, mut command, width, display_name) =
-            if let Ok(pid) = std::env::var("DESKDIVE_XVFB_PID") {
+            if let Ok(pid) = std::env::var("FLYDIVE_XVFB_PID") {
                 let pid = pid.parse::<u32>().unwrap();
                 let display = std::env::var("DISPLAY").unwrap();
                 let number = display.strip_prefix(':').unwrap().parse::<u16>().unwrap();
@@ -1864,7 +1864,7 @@ fn bench_writes_real_capture_reports_and_only_runs_gui_when_requested() {
                     "Xvfb"
                 );
                 let mut command = Command::new(BIN);
-                command.env("DESKDIVE_SESSION", "x11");
+                command.env("FLYDIVE_SESSION", "x11");
                 (None, command, 1280, display)
             } else {
                 let Some((display, command)) = isolated_display() else {
@@ -1903,7 +1903,7 @@ fn bench_writes_real_capture_reports_and_only_runs_gui_when_requested() {
                 window,
                 AtomEnum::WM_NAME,
                 AtomEnum::STRING,
-                b"DeskDive benchmark fixture",
+                b"FlyDive benchmark fixture",
             )
             .unwrap()
             .check()
@@ -1941,17 +1941,17 @@ speech = "voice"
 [providers.voice]
 kind = "openai-transcribe"
 model = "whisper-1"
-api_key_env = "DESKDIVE_MISSING_BENCH_KEY"
+api_key_env = "FLYDIVE_MISSING_BENCH_KEY"
 "#,
         )
         .unwrap();
         let _competing_owner = (!gui).then(|| {
-            deskdive::control::DesktopClaim::try_acquire(&dir.path().join(".config/deskdive/run"))
+            flydive::control::DesktopClaim::try_acquire(&dir.path().join(".config/flydive/run"))
                 .unwrap()
         });
         command
             .env("HOME", dir.path())
-            .env_remove("DESKDIVE_MISSING_BENCH_KEY")
+            .env_remove("FLYDIVE_MISSING_BENCH_KEY")
             .arg("--config")
             .arg(config)
             .args(["bench", "--json", "--output"])
@@ -2023,7 +2023,7 @@ async fn standalone_remember_persists_and_exits_at_eof() {
             .env("HOME", home.path())
             .env_remove("DISPLAY")
             .env_remove("WAYLAND_DISPLAY")
-            .env_remove("DESKDIVE_SESSION")
+            .env_remove("FLYDIVE_SESSION")
             .kill_on_drop(true)
             .stdin(Stdio::piped())
             .stderr(Stdio::piped());
@@ -2050,8 +2050,8 @@ async fn standalone_remember_persists_and_exits_at_eof() {
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
-        let saved = std::fs::read_to_string(home.path().join(".config/deskdive/memory/default.md"))
-            .unwrap();
+        let saved =
+            std::fs::read_to_string(home.path().join(".config/flydive/memory/default.md")).unwrap();
         assert_eq!(saved.trim(), "use dark mode");
     }
 }
@@ -2142,7 +2142,7 @@ async fn run_text_prompt(dev: bool) {
         .args(dev.then_some("--dev"))
         .env_remove("DISPLAY")
         .env_remove("WAYLAND_DISPLAY")
-        .env_remove("DESKDIVE_SESSION")
+        .env_remove("FLYDIVE_SESSION")
         .env_remove("MISSING_MIC_KEY")
         .env("RUST_LOG", "trace")
         .env("HOME", home.path())
@@ -2193,7 +2193,7 @@ async fn standalone_run_survives_a_closed_stderr() {
         .arg(file)
         .env_remove("DISPLAY")
         .env_remove("WAYLAND_DISPLAY")
-        .env_remove("DESKDIVE_SESSION")
+        .env_remove("FLYDIVE_SESSION")
         .env_remove("MISSING_MIC_KEY")
         .env("HOME", home.path())
         .stdin(Stdio::piped())
@@ -2258,7 +2258,7 @@ fn mcp_without_a_display_allows_discovery_and_refuses_desktop_actions() {
         .arg("mcp")
         .env_remove("DISPLAY")
         .env_remove("WAYLAND_DISPLAY")
-        .env_remove("DESKDIVE_SESSION")
+        .env_remove("FLYDIVE_SESSION")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -2276,7 +2276,7 @@ fn mcp_without_a_display_allows_discovery_and_refuses_desktop_actions() {
         .map(|line| serde_json::from_str(line).unwrap())
         .collect();
     assert_eq!(frames.len(), 3);
-    assert_eq!(frames[0]["result"]["serverInfo"]["name"], "deskdive");
+    assert_eq!(frames[0]["result"]["serverInfo"]["name"], "flydive");
     for frame in &frames[1..] {
         assert_eq!(frame["error"]["code"], -32000);
     }
@@ -2309,7 +2309,7 @@ fn interactive_quit_is_clean_after_a_reported_command_failure() {
     let number = format!(":{}", display.number);
     let env = [
         ("DISPLAY", number.as_str()),
-        ("DESKDIVE_SESSION", "x11"),
+        ("FLYDIVE_SESSION", "x11"),
         ("HOME", home.path().to_str().unwrap()),
     ];
     let Some((status, output)) =
@@ -2373,7 +2373,7 @@ async fn quit_exits_while_the_input_pipe_is_still_open() {
         .kill_on_drop(true)
         .env_remove("DISPLAY")
         .env_remove("WAYLAND_DISPLAY")
-        .env_remove("DESKDIVE_SESSION")
+        .env_remove("FLYDIVE_SESSION")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -2393,7 +2393,7 @@ fn hud_scale_is_finite_bounded_and_explicit_even_at_one() {
     for value in ["0.5", "1", "3.0", "0", "-1", "NaN", "inf", "3.5"] {
         let output = Command::new(BIN)
             .env_remove("DISPLAY")
-            .env_remove("DESKDIVE_SESSION")
+            .env_remove("FLYDIVE_SESSION")
             .args(["mcp", "--print-config", "--hud-scale", value])
             .output()
             .unwrap();
@@ -2404,7 +2404,7 @@ fn hud_scale_is_finite_bounded_and_explicit_even_at_one() {
         );
         if output.status.success() {
             let config: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-            let cmd = &config["mcp"]["servers"]["deskdive"]["command"];
+            let cmd = &config["mcp"]["servers"]["flydive"]["command"];
             assert_eq!(cmd[2], "--hud-scale");
             assert_eq!(cmd[3], value.parse::<f32>().unwrap().to_string());
         }
@@ -2434,7 +2434,7 @@ fn printed_hud_options_preserve_session_and_config_without_a_display() {
     assert!(output.status.success());
     let config: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(
-        config["mcp"]["servers"]["deskdive"]["command"],
+        config["mcp"]["servers"]["flydive"]["command"],
         serde_json::json!([
             std::fs::canonicalize(BIN).unwrap(),
             "mcp",
@@ -2455,8 +2455,8 @@ fn printed_hud_options_preserve_session_and_config_without_a_display() {
 async fn ipc_command(
     noun: &str,
     args: &[&str],
-    expected: deskdive::daemon::IpcRequest,
-    reply: deskdive::daemon::IpcResponse,
+    expected: flydive::daemon::IpcRequest,
+    reply: flydive::daemon::IpcResponse,
 ) -> std::process::Output {
     ipc_session(noun, args, [(expected, reply)], b"").await
 }
@@ -2465,7 +2465,7 @@ async fn ipc_command(
 async fn ipc_session(
     noun: &str,
     args: &[&str],
-    exchanges: impl IntoIterator<Item = (deskdive::daemon::IpcRequest, deskdive::daemon::IpcResponse)>,
+    exchanges: impl IntoIterator<Item = (flydive::daemon::IpcRequest, flydive::daemon::IpcResponse)>,
     stdin: &[u8],
 ) -> std::process::Output {
     let stderr = std::process::Stdio::piped();
@@ -2476,19 +2476,19 @@ async fn ipc_session(
 async fn ipc_session_with_stderr(
     noun: &str,
     args: &[&str],
-    exchanges: impl IntoIterator<Item = (deskdive::daemon::IpcRequest, deskdive::daemon::IpcResponse)>,
+    exchanges: impl IntoIterator<Item = (flydive::daemon::IpcRequest, flydive::daemon::IpcResponse)>,
     stdin: &[u8],
     stderr: std::process::Stdio,
 ) -> std::process::Output {
-    use deskdive::daemon::{IPC_PROTOCOL_VERSION, ipc::IpcWireRequest};
+    use flydive::daemon::{IPC_PROTOCOL_VERSION, ipc::IpcWireRequest};
     use std::{os::unix::fs::PermissionsExt, process::Stdio};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     let home = tempfile::tempdir_in("/tmp").unwrap();
-    let run = home.path().join(".config/deskdive/run");
+    let run = home.path().join(".config/flydive/run");
     std::fs::create_dir_all(&run).unwrap();
     std::fs::set_permissions(&run, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let endpoint = run.join("deskdive.sock");
+    let endpoint = run.join("flydive.sock");
     let listener = tokio::net::UnixListener::bind(&endpoint).unwrap();
     std::fs::set_permissions(&endpoint, std::fs::Permissions::from_mode(0o600)).unwrap();
     let mut command = tokio::process::Command::new(BIN);
@@ -2529,10 +2529,10 @@ async fn ipc_session_with_stderr(
 #[test]
 fn events_requires_jsonl_and_accepts_a_full_width_cursor() {
     use clap::Parser;
-    use deskdive::cli::{Cli, Command};
+    use flydive::cli::{Cli, Command};
 
     let cli = Cli::try_parse_from([
-        "deskdive",
+        "flydive",
         "events",
         "--jsonl",
         "--after",
@@ -2546,15 +2546,15 @@ fn events_requires_jsonl_and_accepts_a_full_width_cursor() {
             after: u64::MAX
         })
     ));
-    assert!(Cli::try_parse_from(["deskdive", "events"]).is_err());
-    assert!(Cli::try_parse_from(["deskdive", "events", "--json"]).is_err());
-    assert!(Cli::try_parse_from(["deskdive", "events", "--jsonl", "--after=-1"]).is_err());
+    assert!(Cli::try_parse_from(["flydive", "events"]).is_err());
+    assert!(Cli::try_parse_from(["flydive", "events", "--json"]).is_err());
+    assert!(Cli::try_parse_from(["flydive", "events", "--jsonl", "--after=-1"]).is_err());
 }
 
 #[cfg(unix)]
 #[tokio::test]
 async fn events_jsonl_reads_ipc_with_cursor_and_emits_one_fact_per_line() {
-    use deskdive::{
+    use flydive::{
         daemon::{IpcRequest, IpcResponse},
         session_events::{EventStamp, GapFact, SessionEvent, SessionFact},
     };
@@ -2584,7 +2584,7 @@ async fn events_jsonl_reads_ipc_with_cursor_and_emits_one_fact_per_line() {
             },
             session_id: "session".into(),
             fact: SessionFact::AuthorityRevoked {
-                epoch: deskdive::control::ExecutionEpoch(7),
+                epoch: flydive::control::ExecutionEpoch(7),
             },
         },
     ];
@@ -2647,7 +2647,7 @@ fn assert_six_mcp_tools(reply: &serde_json::Value) {
 #[cfg(unix)]
 #[tokio::test]
 async fn attached_mcp_hud_auto_reports_resident_visibility_without_changing_tools() {
-    use deskdive::{
+    use flydive::{
         daemon::{IpcRequest, IpcResponse},
         i18n::{I18nCatalog, Locale, MsgKey},
     };
@@ -2687,7 +2687,7 @@ async fn attached_mcp_hud_auto_reports_resident_visibility_without_changing_tool
 #[cfg(unix)]
 #[tokio::test]
 async fn attached_run_rejects_dev_trace_after_read_only_status() {
-    use deskdive::daemon::{IpcRequest, IpcResponse};
+    use flydive::daemon::{IpcRequest, IpcResponse};
     let status = serde_json::from_value(serde_json::json!({
         "session": {"state":"ready","session_id":"active","generation_id":1,"scene_revision":0,"next_seq":1},
         "instance": {"pid":1,"nonce":uuid::Uuid::new_v4(),"protocol_version":2}
@@ -2712,8 +2712,8 @@ async fn attached_run_rejects_dev_trace_after_read_only_status() {
 #[cfg(unix)]
 #[tokio::test]
 async fn attached_run_survives_a_closed_stderr() {
-    use deskdive::daemon::{IpcRequest, IpcResponse};
-    let status: deskdive::daemon::DaemonStatus = serde_json::from_value(serde_json::json!({
+    use flydive::daemon::{IpcRequest, IpcResponse};
+    let status: flydive::daemon::DaemonStatus = serde_json::from_value(serde_json::json!({
         "session": {"state":"ready","session_id":"active","generation_id":1,"scene_revision":0,"next_seq":1},
         "instance": {"pid":1,"nonce":uuid::Uuid::new_v4(),"protocol_version":2}
     })).unwrap();
@@ -2739,7 +2739,7 @@ async fn attached_run_survives_a_closed_stderr() {
 #[cfg(unix)]
 #[tokio::test]
 async fn uplink_steer_timeout_reports_uncertain_delivery() {
-    use deskdive::daemon::{IpcRequest, IpcResponse, JobRef};
+    use flydive::daemon::{IpcRequest, IpcResponse, JobRef};
     let job_ref = JobRef(uuid::Uuid::new_v4());
     let output = ipc_command(
         "uplink",
@@ -2766,7 +2766,7 @@ async fn uplink_steer_timeout_reports_uncertain_delivery() {
 #[cfg(unix)]
 #[tokio::test]
 async fn uplink_wire_preserves_cursors_and_delivery_in_json_and_translates_human_results() {
-    use deskdive::{
+    use flydive::{
         daemon::{
             IpcRequest, IpcResponse, JobRef, SteerDelivery, SteerReceipt, UplinkProgressEntry,
             UplinkProgressPage,
@@ -2847,7 +2847,7 @@ async fn uplink_wire_preserves_cursors_and_delivery_in_json_and_translates_human
 #[cfg(unix)]
 #[tokio::test]
 async fn record_commands_share_the_ipc_contract_and_localize_only_human_output() {
-    use deskdive::{
+    use flydive::{
         daemon::{IpcRequest, IpcResponse},
         i18n::{I18nCatalog, Locale, MsgKey::*},
         recording::{RecordingState, RecordingStatus},
@@ -2940,7 +2940,7 @@ async fn record_commands_share_the_ipc_contract_and_localize_only_human_output()
 
 mod terminal_contracts {
     use clap::{CommandFactory, Parser};
-    use deskdive::{
+    use flydive::{
         cli::*,
         config::{AppConfig, MemoryStore},
         connect::{ConnectOutcome::*, HostKind},
@@ -2990,7 +2990,7 @@ mod terminal_contracts {
             "bench --output local",
         ] {
             let cli = Cli::try_parse_from(
-                ["deskdive"]
+                ["flydive"]
                     .into_iter()
                     .chain(args.split_whitespace())
                     .chain(["--json", "--locale", "ja"]),
@@ -3006,12 +3006,11 @@ mod terminal_contracts {
             "doctor --all-routes",
         ] {
             assert!(
-                Cli::try_parse_from(["deskdive"].into_iter().chain(args.split_whitespace()))
-                    .is_ok()
+                Cli::try_parse_from(["flydive"].into_iter().chain(args.split_whitespace())).is_ok()
             );
         }
         let cli = Cli::try_parse_from([
-            "deskdive",
+            "flydive",
             "--hud-anchor",
             "top-left",
             "--hud-style",
@@ -3028,7 +3027,7 @@ mod terminal_contracts {
         let hud = cli.hud_options(&AppConfig::default());
         assert_eq!(hud.scale, Some(1.5));
         assert_eq!(hud.top_offset, 21);
-        assert!(Cli::try_parse_from(["deskdive", "--hud-scale", "NaN"]).is_err());
+        assert!(Cli::try_parse_from(["flydive", "--hud-scale", "NaN"]).is_err());
         for (i, o) in [(true, false), (false, true), (false, false)] {
             assert_eq!(decide_bare_launch(i, o), BareLaunchAction::Usage);
         }
@@ -3089,13 +3088,13 @@ mod terminal_contracts {
             let registered = fs::read_to_string(&path).unwrap();
             if host == HostKind::Codex {
                 let cfg = toml::from_str::<toml::Value>(&registered).unwrap();
-                let d = &cfg["mcp_servers"]["deskdive"];
+                let d = &cfg["mcp_servers"]["flydive"];
                 assert_eq!(d["args"][0].as_str(), Some("mcp"));
                 assert_eq!(d["command"].as_str(), Some(program));
             } else if host == HostKind::OpenCode {
                 let cfg: serde_json::Value = serde_json::from_str(&registered).unwrap();
                 assert_eq!(
-                    cfg["mcp"]["servers"]["deskdive"],
+                    cfg["mcp"]["servers"]["flydive"],
                     serde_json::json!({"type":"local","command":[program,"mcp"]})
                 );
                 assert_eq!(cfg["env"]["ANTHROPIC_BASE_URL"], "private");
@@ -3103,7 +3102,7 @@ mod terminal_contracts {
                 let cfg: serde_json::Value = serde_json::from_str(&registered).unwrap();
                 assert!(exe.is_absolute());
                 assert_eq!(
-                    cfg["mcpServers"]["deskdive"],
+                    cfg["mcpServers"]["flydive"],
                     serde_json::json!({"type":"local","command":program,"args":["mcp"],"tools":["*"]})
                 );
                 assert_eq!(
@@ -3114,7 +3113,7 @@ mod terminal_contracts {
             } else {
                 let cfg: serde_json::Value = serde_json::from_str(&registered).unwrap();
                 assert_eq!(
-                    cfg[section]["deskdive"],
+                    cfg[section]["flydive"],
                     serde_json::json!({"command":program,"args":["mcp"]})
                 );
                 assert_eq!(cfg["env"]["ANTHROPIC_BASE_URL"], "private");
@@ -3135,11 +3134,11 @@ mod terminal_contracts {
             assert_eq!(fs::read_to_string(&path).unwrap(), "[");
 
             let custom = if host == HostKind::Codex {
-                "[mcp_servers.deskdive]\ncommand = \"custom\"\nargs = [\"mcp\"]\n".to_owned()
+                "[mcp_servers.flydive]\ncommand = \"custom\"\nargs = [\"mcp\"]\n".to_owned()
             } else if host == HostKind::OpenCode {
-                serde_json::json!({"mcp":{"servers":{"deskdive":{"type":"local","command":["custom","mcp"]}}}}).to_string()
+                serde_json::json!({"mcp":{"servers":{"flydive":{"type":"local","command":["custom","mcp"]}}}}).to_string()
             } else {
-                serde_json::json!({section:{"deskdive":{"command":"custom","args":["mcp"]}}})
+                serde_json::json!({section:{"flydive":{"command":"custom","args":["mcp"]}}})
                     .to_string()
             };
             fs::write(&path, &custom).unwrap();
@@ -3165,7 +3164,7 @@ mod terminal_contracts {
     fn copilot_host_names_parse_to_the_same_host_for_connect_and_disconnect() {
         for name in ["github-copilot", "copilot"] {
             for verb in ["connect", "disconnect"] {
-                let cli = Cli::try_parse_from(["deskdive", verb, name]).unwrap();
+                let cli = Cli::try_parse_from(["flydive", verb, name]).unwrap();
                 match cli.command {
                     Some(Command::Connect { host, .. } | Command::Disconnect { host, .. }) => {
                         assert_eq!(host, HostKind::GithubCopilot, "{verb} {name}");
@@ -3207,7 +3206,7 @@ mod terminal_contracts {
             ),
             (
                 "command",
-                serde_json::json!({"type":"local","command":"/elsewhere/deskdive","args":["mcp"],"tools":["*"]}),
+                serde_json::json!({"type":"local","command":"/elsewhere/flydive","args":["mcp"],"tools":["*"]}),
             ),
             (
                 "standard shape",
@@ -3220,7 +3219,7 @@ mod terminal_contracts {
         ];
         for (label, entry) in variants {
             let raw = format!(
-                "{{ \"mcpServers\" :  {{\"other\":{{\"command\":\"keep\"}},\"deskdive\": {entry} }} }}\n"
+                "{{ \"mcpServers\" :  {{\"other\":{{\"command\":\"keep\"}},\"flydive\": {entry} }} }}\n"
             );
             fs::write(&path, &raw).unwrap();
             assert_eq!(
@@ -3237,7 +3236,7 @@ mod terminal_contracts {
             assert_eq!(fs::read_to_string(&path).unwrap(), raw, "{label}");
         }
         let raw = serde_json::json!({"mcpServers":{
-            "a":{"command":"keep"},"deskdive":managed,"b":{"type":"local","command":"x","args":[],"tools":["read"]}}});
+            "a":{"command":"keep"},"flydive":managed,"b":{"type":"local","command":"x","args":[],"tools":["read"]}}});
         fs::write(&path, raw.to_string()).unwrap();
         assert_eq!(disconnect(HostKind::GithubCopilot), Removed);
         let after: serde_json::Value =
@@ -3249,11 +3248,11 @@ mod terminal_contracts {
     }
 
     #[test]
-    fn standard_hosts_keep_a_deskdive_entry_with_extra_fields() {
+    fn standard_hosts_keep_a_flydive_entry_with_extra_fields() {
         let exe = std::env::current_exe().unwrap();
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("config.json");
-        let raw = serde_json::json!({"mcpServers":{"deskdive":{
+        let raw = serde_json::json!({"mcpServers":{"flydive":{
             "command":exe.to_str().unwrap(),"args":["mcp"],"env":{"K":"v"}}}})
         .to_string();
         fs::write(&path, &raw).unwrap();
@@ -3294,7 +3293,7 @@ mod terminal_contracts {
                 json!({"OPENAI_BASE_URL":"https://example.test/v1","GEMINI_API_KEY":"fixture"});
             original["label"] = json!("保留\u{feff}文本");
             let mut registered = original.clone();
-            registered.pointer_mut(servers).unwrap()["deskdive"] = managed;
+            registered.pointer_mut(servers).unwrap()["flydive"] = managed;
             let change =
                 |add: bool| dispatch_connect(host, add.then_some(exe.as_path()), Some(&path));
 
@@ -3331,7 +3330,7 @@ mod terminal_contracts {
                 }
 
                 let mut custom = original.clone();
-                custom.pointer_mut(servers).unwrap()["deskdive"] = unmanaged.clone();
+                custom.pointer_mut(servers).unwrap()["flydive"] = unmanaged.clone();
                 let raw = format!("{prefix}{custom}");
                 fs::write(&path, &raw).unwrap();
                 assert_eq!(change(true).unwrap(), AlreadyConnected);
@@ -3391,7 +3390,7 @@ mod terminal_contracts {
     #[tokio::test]
     async fn recording_dispatch_and_exit_codes() {
         use ExitStatusCode::{Blocked, Runtime, Unavailable};
-        use deskdive::recording::{RecordingError, RecordingErrorCode::*};
+        use flydive::recording::{RecordingError, RecordingErrorCode::*};
         let ipc = Recorder::default();
         for action in [
             RecordCommand::Start,
@@ -3412,7 +3411,7 @@ mod terminal_contracts {
             (NoFfmpeg, "no_ffmpeg", Unavailable),
             (CleanUnsupported, "clean_unsupported", Unavailable),
             (
-                deskdive::recording::RecordingErrorCode::Unavailable,
+                flydive::recording::RecordingErrorCode::Unavailable,
                 "unavailable",
                 Unavailable,
             ),
@@ -3517,7 +3516,7 @@ mod terminal_contracts {
             "daemon logs",
         ] {
             let mut cli = Cli::try_parse_from(
-                ["deskdive", "--locale", "zh-CN"]
+                ["flydive", "--locale", "zh-CN"]
                     .into_iter()
                     .chain(args.split_whitespace())
                     .chain(["--json"]),
@@ -3647,7 +3646,7 @@ mod terminal_contracts {
             "memory",
         ] {
             let mut cli =
-                Cli::try_parse_from(["deskdive"].into_iter().chain(args.split_whitespace()))
+                Cli::try_parse_from(["flydive"].into_iter().chain(args.split_whitespace()))
                     .unwrap();
             let err =
                 dispatch_management(&mut cli, &AppConfig::default(), &ipc, &ipc, &ledger, &store)
@@ -3658,13 +3657,13 @@ mod terminal_contracts {
         }
 
         // IpcHost::attach must propagate PermissionDenied instead of treating it as daemon-not-running.
-        let attached = deskdive::host::IpcHost::attach(std::sync::Arc::new(DeniedIpc {
+        let attached = flydive::host::IpcHost::attach(std::sync::Arc::new(DeniedIpc {
             os_error: denied_os_error,
         }))
         .await;
         assert!(matches!(
             attached,
-            Err(deskdive::host::HostError::Io(e)) if e.kind() == io::ErrorKind::PermissionDenied
+            Err(flydive::host::HostError::Io(e)) if e.kind() == io::ErrorKind::PermissionDenied
         ));
     }
 }
@@ -3788,7 +3787,7 @@ fn credentials_are_read_from_stdin_and_never_echoed_in_management_output() {
         run(&["credential", "list"])["credentials"],
         serde_json::json!([])
     );
-    assert!(!dir.path().join(".config/deskdive/deskdive.toml").exists());
+    assert!(!dir.path().join(".config/flydive/flydive.toml").exists());
 }
 
 #[cfg(unix)]
@@ -3888,7 +3887,7 @@ fn detached_logging_uses_only_the_child_writer_and_sigterm_drains_it() {
         return;
     };
     let home = tempfile::tempdir().unwrap();
-    let run = home.path().join(".config/deskdive/run");
+    let run = home.path().join(".config/flydive/run");
     let file = run.join("resident.jsonl");
     let foreground = home.path().join("foreground.jsonl");
     let start = cmd
@@ -3941,7 +3940,7 @@ fn detached_logging_uses_only_the_child_writer_and_sigterm_drains_it() {
     assert!(response["logs"].as_array().unwrap().iter().any(|line|
         serde_json::from_str::<serde_json::Value>(line.as_str().unwrap()).unwrap()["fields"]["message"]=="daemon_ready"));
     let until = Instant::now() + Duration::from_secs(5);
-    while run.join("deskdive.sock").exists() {
+    while run.join("flydive.sock").exists() {
         assert!(Instant::now() < until);
         std::thread::sleep(Duration::from_millis(20));
     }
@@ -3989,7 +3988,7 @@ fn detached_logging_uses_only_the_child_writer_and_sigterm_drains_it() {
     let result = child.wait_with_output().unwrap();
     assert_eq!(result.status.code(), Some(143), "{result:?}");
     assert!(result.stdout.is_empty());
-    assert!(!run.join("deskdive.sock").exists());
+    assert!(!run.join("flydive.sock").exists());
     let lock = fs::File::open(foreground.with_extension("jsonl.lock")).unwrap();
     lock.try_lock().unwrap();
 }
@@ -4001,7 +4000,7 @@ async fn tui_interrupt_restores_both_the_wizard_and_live_console() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     for configured in [false, true] {
         let home = tempfile::tempdir().unwrap();
-        let cfg = home.path().join(".config/deskdive/deskdive.toml");
+        let cfg = home.path().join(".config/flydive/flydive.toml");
         if configured {
             std::fs::create_dir_all(cfg.parent().unwrap()).unwrap();
             std::fs::write(cfg, "version=1\n").unwrap();
@@ -4044,7 +4043,7 @@ async fn tui_interrupt_restores_both_the_wizard_and_live_console() {
             assert_eq!(child.wait().await.unwrap().code(), Some(130));
             assert!(output.windows(8).any(|w| w == b"\x1b[?1049l"));
             assert!(
-                std::fs::read_to_string(home.path().join(".config/deskdive/run/tui.log"))
+                std::fs::read_to_string(home.path().join(".config/flydive/run/tui.log"))
                     .unwrap()
                     .contains("logging_started")
             );
@@ -4071,7 +4070,7 @@ fn copilot(
 fn copilot_entry_of(path: &std::path::Path) -> serde_json::Value {
     let config: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
-    config["mcpServers"]["deskdive"].clone()
+    config["mcpServers"]["flydive"].clone()
 }
 
 fn is_empty_dir(path: &std::path::Path) -> bool {
@@ -4205,21 +4204,21 @@ fn relative_copilot_home_is_rejected_and_nothing_is_written() {
 #[cfg(target_os = "linux")]
 #[test]
 fn standalone_mcp_exits_cleanly_and_releases_runtime_lock_on_session_stop() {
-    use deskdive::control::{ClaimError, DesktopClaim};
+    use flydive::control::{ClaimError, DesktopClaim};
     use std::{
         io::{BufRead, BufReader, Write},
         process::Stdio,
         time::{Duration, Instant},
     };
     let dir = tempfile::tempdir().unwrap();
-    let run_dir = dir.path().join(".config").join("deskdive").join("run");
+    let run_dir = dir.path().join(".config").join("flydive").join("run");
     let mut child = Command::new(BIN)
         .args(["mcp", "--headless"])
         .env("HOME", dir.path())
         .env_remove("XDG_RUNTIME_DIR")
         .env_remove("DISPLAY")
         .env_remove("WAYLAND_DISPLAY")
-        .env_remove("DESKDIVE_SESSION")
+        .env_remove("FLYDIVE_SESSION")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -4260,12 +4259,12 @@ fn standalone_mcp_exits_cleanly_and_releases_runtime_lock_on_session_stop() {
         }
         assert!(
             Instant::now() < deadline,
-            "standalone `deskdive mcp` hung after session_stop without stdin EOF"
+            "standalone `flydive mcp` hung after session_stop without stdin EOF"
         );
         std::thread::sleep(Duration::from_millis(20));
     };
     assert_eq!(status.code(), Some(0));
     DesktopClaim::try_acquire(&run_dir)
-        .expect("runtime.lock must be released after standalone `deskdive mcp` exits");
+        .expect("runtime.lock must be released after standalone `flydive mcp` exits");
     drop(stdin);
 }

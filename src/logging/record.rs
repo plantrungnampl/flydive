@@ -50,7 +50,7 @@ impl Record {
         Self {
             time: SystemTime::now(),
             level: Level::WARN,
-            target: "deskdive::logging",
+            target: "flydive::logging",
             name,
             fields,
         }

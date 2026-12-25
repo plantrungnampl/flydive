@@ -32,7 +32,7 @@ fn unified_diff(before: &str, after: &str) -> String {
     let old = before.split_inclusive('\n');
     let new = after.split_inclusive('\n').collect::<Vec<_>>();
     let mut diff = format!(
-        "--- a/deskdive.toml\n+++ b/deskdive.toml\n@@ -1,{} +1,{} @@\n",
+        "--- a/flydive.toml\n+++ b/flydive.toml\n@@ -1,{} +1,{} @@\n",
         before.lines().count(),
         new.len()
     );

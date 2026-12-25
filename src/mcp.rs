@@ -453,7 +453,7 @@ impl Dispatcher<'_> {
                 Ok(json!({
                     "protocolVersion":version,
                     "capabilities":{"tools":{"listChanged":false}},
-                    "serverInfo":{"name":"deskdive","version":env!("CARGO_PKG_VERSION")}
+                    "serverInfo":{"name":"flydive","version":env!("CARGO_PKG_VERSION")}
                 }))
             }
             "ping" => Ok(json!({})),

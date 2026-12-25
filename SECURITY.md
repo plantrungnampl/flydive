@@ -1,17 +1,17 @@
 # Security and Privacy Policy
 
-DeskDive observes desktop screens, optionally listens to microphone input, and dispatches mouse and keyboard actions on your computer under user supervision. Because desktop control carries real local consequences, a bug that lets DeskDive act more broadly than intended or disclose private content is a security issue even when no attacker is involved.
+FlyDive observes desktop screens, optionally listens to microphone input, and dispatches mouse and keyboard actions on your computer under user supervision. Because desktop control carries real local consequences, a bug that lets FlyDive act more broadly than intended or disclose private content is a security issue even when no attacker is involved.
 
 ## Reporting a vulnerability
 
 Report suspected vulnerabilities privately through GitHub Security Advisories:
 
-https://github.com/lymvista/DeskDive/security/advisories/new
+https://github.com/plantrungnampl/flydive/security/advisories/new
 
 Please do not open public issues, pull requests, or discussions for undisclosed security bugs. Include:
 
-- the DeskDive version or commit SHA and your operating system, display server, and architecture,
-- what you configured and ran, what DeskDive did, and what it should have done,
+- the FlyDive version or commit SHA and your operating system, display server, and architecture,
+- what you configured and ran, what FlyDive did, and what it should have done,
 - the smallest reproducible setup using synthetic data rather than personal keys, screenshots, or recordings.
 
 What counts as a security report:
@@ -19,7 +19,7 @@ What counts as a security report:
 - an action executes when it should require local `Confirm`, or continues after physical takeover, `Esc` twice, or `Stop`,
 - an excluded application or protected text field is captured, traversed, or acted on contrary to the documented boundary,
 - an API key, typed text, prompt, screenshot, or window title enters operational logs or leaves for an unintended endpoint,
-- another local user or unauthenticated process can drive DeskDive over its IPC socket or named pipe,
+- another local user or unauthenticated process can drive FlyDive over its IPC socket or named pipe,
 - an installer, checksum verification, or helper invocation runs an unintended executable.
 
 If a model simply chooses a poor step inside allowed boundaries, file a normal bug report instead. If you believe an API key was exposed, revoke it directly at your model provider and never paste live keys into an issue or advisory.
@@ -28,24 +28,24 @@ If a model simply chooses a poor step inside allowed boundaries, file a normal b
 
 These guarantees cover different paths and should never be conflated:
 
-1. **Automatic reporting.** DeskDive has no built-in background analytics or crash-report uploader. It does maintain local usage and session-history JSONL records under `~/.config/deskdive/telemetry/`.
-2. **Operational logs.** DeskDive's operational logs (`src/logging/`) are designed to record structural diagnostics, timing, counts, and error categories without recording prompts, replies, screenshots, microphone audio, clipboard contents, or API keys. This guarantee does not extend to arbitrary interactive stderr messages returned from remote provider error bodies.
+1. **Automatic reporting.** FlyDive has no built-in background analytics or crash-report uploader. It does maintain local usage and session-history JSONL records under `~/.config/flydive/telemetry/`.
+2. **Operational logs.** FlyDive's operational logs (`src/logging/`) are designed to record structural diagnostics, timing, counts, and error categories without recording prompts, replies, screenshots, microphone audio, clipboard contents, or API keys. This guarantee does not extend to arbitrary interactive stderr messages returned from remote provider error bodies.
 3. **Other local storage.** Credentials, optional profile memory, session history, recordings, exported screenshots, and some platform capture intermediates may exist on disk. Disabling operational log files (`max_file_bytes = 0`) does not disable those independent storage paths.
 
 ## What leaves your computer?
 
 ### Launch modes and routing defaults
 
-Ordinary configuration defaults are `speech = "disabled"`, `brain = "disabled"`, `decide = "local"`, `motor = "direct"`, and `verify = "os"`. Separate credential-based auto-selection runs only when launching `deskdive run` without an explicit config file.
+Ordinary configuration defaults are `speech = "disabled"`, `brain = "disabled"`, `decide = "local"`, `motor = "direct"`, and `verify = "os"`. Separate credential-based auto-selection runs only when launching `flydive run` without an explicit config file.
 
 | Mode or command | What can leave the computer | When sharing stops / fallback |
 | --- | --- | --- |
-| `deskdive run` (no config) | Detects available env/file credentials (prefers Gemini Live for voice, DeepSeek for `--text-only`). Selected Brain receives prompts and eligible screen frames. | With no credentials, Brain stays disabled. No automatic failover switches to an unrelated inference provider. |
-| `deskdive run --text-only` | Typed prompts and eligible screen images to the selected Brain. | Disables standalone audio initialization. Caveat: attaching to an already-running voice-enabled daemon does not reconfigure the daemon's active microphone setting. |
+| `flydive run` (no config) | Detects available env/file credentials (prefers Gemini Live for voice, DeepSeek for `--text-only`). Selected Brain receives prompts and eligible screen frames. | With no credentials, Brain stays disabled. No automatic failover switches to an unrelated inference provider. |
+| `flydive run --text-only` | Typed prompts and eligible screen images to the selected Brain. | Disables standalone audio initialization. Caveat: attaching to an already-running voice-enabled daemon does not reconfigure the daemon's active microphone setting. |
 | Explicit config (`[routing]`) | Each of the five roles (`speech`, `brain`, `decide`, `motor`, `verify`) talks only to its bound loopback, LAN, or hosted endpoint. | Validation and binding errors propagate. Note that private LAN hosts (`192.168.x.x`, `.local`) receive data outside this computer; only `127.0.0.1`, `::1`, and `localhost` stay on device. |
-| `deskdive mcp` (standalone) | Disables Brain and Speech. Sends requested observation frames/metadata to the requesting MCP host; configured Decide, Motor, or Verify can still make model calls. | Ends on Stop or stdin EOF. |
-| `deskdive mcp` (attached) | Uses the running daemon's active config and forwards requested observations to the MCP host. | Disconnecting an MCP client does not cancel an already-admitted operation. |
-| `deskdive ui` / bare launch | Local console, config, ledger, and daemon IPC. Setup wizard only contacts providers when you run checks or save and start a session. | Provider probes and daemon startup are separate actions. |
+| `flydive mcp` (standalone) | Disables Brain and Speech. Sends requested observation frames/metadata to the requesting MCP host; configured Decide, Motor, or Verify can still make model calls. | Ends on Stop or stdin EOF. |
+| `flydive mcp` (attached) | Uses the running daemon's active config and forwards requested observations to the MCP host. | Disconnecting an MCP client does not cancel an already-admitted operation. |
+| `flydive ui` / bare launch | Local console, config, ledger, and daemon IPC. Setup wizard only contacts providers when you run checks or save and start a session. | Provider probes and daemon startup are separate actions. |
 | `daemon run` / `daemon start` | Resident session; configured speech can listen immediately on start. Optional Watch and external agents have independent lifetimes. | Session `Stop` leaves the daemon resident; `daemon stop` shuts it down. |
 | `--headless` | Suppresses the HUD. Capture still runs if a display is available. | Local `Confirm` is unavailable, so confirmation-gated actions refuse immediately. |
 | `standard`, `step_confirm`, `dry_run`, `guide` | Execution modes restrict actuation, not necessarily planning or visual inference. | `dry_run` plans without input; `guide` limits actions to annotation and observation. |
@@ -72,22 +72,22 @@ HTTP requests disable redirects, and realtime retries stay on the original confi
 
 ## Where data lives on disk
 
-Let `D` denote `~/.config/deskdive`.
+Let `D` denote `~/.config/flydive`.
 
 | Path | Contents | Access control |
 | --- | --- | --- |
-| `D/deskdive.toml` (or `--config`) | Providers, endpoints, routing, policy, UI settings, Watch config | Managed rewrites use atomic private replacement; initial wizard uses `File::create_new` |
+| `D/flydive.toml` (or `--config`) | Providers, endpoints, routing, policy, UI settings, Watch config | Managed rewrites use atomic private replacement; initial wizard uses `File::create_new` |
 | `D/env`, `.lock`, `.<UUID>.tmp` | Plaintext named API credentials (environment variables take precedence) | Strict private-file read (`0600` Unix / protected current-user Win32 DACL), symlink/reparse rejection, no implicit Windows upgrade on credential read |
 | `D/memory/<profile>.md` | Optional persistent reference text (default `default`, 1,500 chars) | Private directory and upgrading read; drafts survive conflicts for recovery |
 | `D/telemetry/usage-YYYY-MM-DD.jsonl` | UTC time, role, sanitized provider/model ID, token/image counts, retries, estimated cost | Private daily append (`0700`/`0600` Unix, native Win32 DACL) |
 | `D/telemetry/history-YYYY-MM-DD.jsonl` | Session/turn IDs, state, timing, action classes, normalized points, confirmation flags (no prompt text or pixels) | Same private ledger |
-| `D/run/deskdive.sock`, `.controller`, `.tap` (+ `.lock`) | Unix IPC endpoints and daemon nonce metadata (`$XDG_RUNTIME_DIR` or `/tmp/deskdive-<uid>-<hash>/` fallback) | Directory `0700`, socket/lock `0600`, matching UID |
-| `\\.\pipe\deskdive-ipc-<SID>` | Windows local IPC named pipes | Current-user DACL, remote clients rejected, client verifies owner SID |
+| `D/run/flydive.sock`, `.controller`, `.tap` (+ `.lock`) | Unix IPC endpoints and daemon nonce metadata (`$XDG_RUNTIME_DIR` or `/tmp/flydive-<uid>-<hash>/` fallback) | Directory `0700`, socket/lock `0600`, matching UID |
+| `\\.\pipe\flydive-ipc-<SID>` | Windows local IPC named pipes | Current-user DACL, remote clients rejected, client verifies owner SID |
 | `D/run/daemon.log`, `.1`, `.lock` | Bounded operational logs (default `warn`, `2 MiB x 2`, range `4 KiB-16 MiB`; `0` disables log files) | Private upgrading opens, exclusive writer lock, nonblocking 256-slot queue |
 | `D/recordings/*.mp4` (and `.part`/sidecars) | Opt-in screen recordings (HUD inclusion defaults true) | Unix dir requests `0700`; native media writers do not share universal `private_fs` ACL parity or crash-safe temp cleanup |
-| `<screenshots.dir>/deskdive-<UUID>.png` | Explicitly provisioned still export | Private staged file, identity/permission recheck, non-overwriting publish |
+| `<screenshots.dir>/flydive-<UUID>.png` | Explicitly provisioned still export | Private staged file, identity/permission recheck, non-overwriting publish |
 | `D/screencast/screencast-token` | Opt-in Wayland ScreenCast selection restore token | Directory `0700`, file `0600`, single-link, directory-relative `O_NOFOLLOW` |
-| `$XDG_RUNTIME_DIR/deskdive-shot-<UUID>/` | KDE Spectacle full-screen temp capture and isolated config dir | Both directories request `0700`; recursive cleanup on normal drop |
+| `$XDG_RUNTIME_DIR/flydive-shot-<UUID>/` | KDE Spectacle full-screen temp capture and isolated config dir | Both directories request `0700`; recursive cleanup on normal drop |
 | `D/run/runtime.lock`, `surface.lock`, `D/session` | Local ownership locks and remembered Linux session choice | Standard files inside config/runtime dirs |
 | `<bench-output>/{samples.jsonl,summary.json,summary.csv}` | Operator-run benchmark outputs | Standard files in operator-chosen directory |
 
@@ -95,13 +95,13 @@ Windows private file and directory permissions are created and verified directly
 
 ### Memory clearing (`zeroize 1.9.2`)
 
-DeskDive clears selected credential buffers when they are dropped, including stored API-key values (`SecretValue`), credential-file read/rewrite working buffers, temporary HTTP/WebSocket authorization construction strings, HTTP CONNECT request buffers, and SOCKS5 login packets (`src/config/credentials.rs`, `src/models/brain/transport.rs`, `src/models/brain/transport/proxy.rs`).
+FlyDive clears selected credential buffers when they are dropped, including stored API-key values (`SecretValue`), credential-file read/rewrite working buffers, temporary HTTP/WebSocket authorization construction strings, HTTP CONNECT request buffers, and SOCKS5 login packets (`src/config/credentials.rs`, `src/models/brain/transport.rs`, `src/models/brain/transport/proxy.rs`).
 
 This reduces the lifetime of sensitive data in application memory. It does not guarantee removal of every copy from process memory, operating-system environment variables, allocator reallocations, initial stdin/TUI input strings, retained HTTP/Dexter header maps, TLS/kernel buffers, swap, or crash dumps. Persistent memory, transcripts, prompts, screenshots, and PCM buffers have no general zeroization contract.
 
 ## Operational logging design (`src/logging/`)
 
-- Default level is `warn`; non-DeskDive crate targets are suppressed.
+- Default level is `warn`; non-FlyDive crate targets are suppressed.
 - Records are capped at `12` fields, `256 B` per field, `1,024 B` per record, and `4,096 B` per rendered line. Raw byte buffers and arbitrary error objects are omitted.
 - Exit redaction strips URL credentials, queries, and fragments, masks recognized key/token prefixes and auth headers, abbreviates home paths, and escapes control sequences (CRLF/ANSI).
 - After installation, panics emit a fixed `process_panic` event without the panic payload.
@@ -109,7 +109,7 @@ This reduces the lifetime of sensitive data in application memory. It does not g
 
 ## Threat model and OWASP Agentic (`ASI01-ASI10`) safeguards
 
-No LLM-based desktop agent can guarantee complete immunity to indirect prompt steering from web pages, documents, or app UI text. DeskDive limits blast radius in OS and execution-layer code. Test counts in parentheses are direct `#[test]` / `#[tokio::test]` declarations in each source file (including conditional and ignored checks).
+No LLM-based desktop agent can guarantee complete immunity to indirect prompt steering from web pages, documents, or app UI text. FlyDive limits blast radius in OS and execution-layer code. Test counts in parentheses are direct `#[test]` / `#[tokio::test]` declarations in each source file (including conditional and ignored checks).
 
 | OWASP Agentic Category | Implemented controls and honest limits | Primary anchors and tests |
 | --- | --- | --- |
@@ -119,7 +119,7 @@ No LLM-based desktop agent can guarantee complete immunity to indirect prompt st
 | **ASI04 Agentic Supply Chain** | Validated executable presets, bounded local skin loading, installer `SHA256SUMS` verification, and separated signing workflow. External agents remain separate trust decisions. | `src/daemon/uplink.rs`, `scripts/install.sh` · `tests/installer_bad_checksum.rs` (1) |
 | **ASI05 Unexpected Code Execution** | Typed desktop proposals, native target checks, explicit argv arrays (no shell string concatenation), and cleared helper environments (Job Objects on Windows). | `src/subprocess/mod.rs`, `src/control/native.rs` · `tests/supervised_suite.rs` (8) |
 | **ASI06 Memory & Context Poisoning** | Profile-scoped memory, trusted write origins, content checks, revision-checked writes, and reference-only prompt framing. Filters cannot judge semantic trustworthiness. | `src/config/memory.rs`, `src/control/owner/dialogue/turn.rs` · `tests/memory_suite.rs` (19), `tests/reset_session_suite.rs` (6) |
-| **ASI07 Insecure Inter-Agent Comm** | Closed IPC request enum, version checks, bounded frames, daemon nonce validation on extensions. External MCP hosts and agents remain outside DeskDive's control. | `src/daemon/ipc.rs`, `src/surface/local.rs` · `tests/daemon_suite.rs` (45) |
+| **ASI07 Insecure Inter-Agent Comm** | Closed IPC request enum, version checks, bounded frames, daemon nonce validation on extensions. External MCP hosts and agents remain outside FlyDive's control. | `src/daemon/ipc.rs`, `src/surface/local.rs` · `tests/daemon_suite.rs` (45) |
 | **ASI08 Cascading Failures** | Cancellation, deadlines, bounded recovery, session spend limits, and preservation of uncertain action outcomes without blind retry. | `src/models/brain/transport.rs`, `src/control/owner/session.rs` · `tests/fault_matrix_suite.rs` (18, 2 ignored), `tests/host_suite.rs` (37) |
 | **ASI09 Human-Agent Trust Exploitation** | Private `ReviewApproval` type constructible only by control code, verified physical origin, matching presentation ID, refreshed evidence, and deadlines. No MCP confirm tool exists. | `src/control/owner/review.rs`, `src/mcp.rs` · `tests/mcp_suite.rs` (48), `tests/control_suite.rs` (206) |
 | **ASI10 Rogue Agents** | Physical takeover, `Esc` twice (`350 ms` window), HUD `Stop`, epoch revocation, hold release, and late-edge reconciliation. Depends on OS monitor and input backend. | `src/control/owner/intervention.rs`, `src/control/hold.rs` · `tests/authority_suite.rs` (38), `tests/safety_v04_suite.rs` (38) |
@@ -173,17 +173,15 @@ Every pull request diff (including tests, build scripts, workflows, and agent in
 
 ## Official distribution channels, code signing, and audit status
 
-Official DeskDive binaries, install scripts, and `SHA256SUMS` are published only from `https://github.com/lymvista/DeskDive` and indexed at `https://deskdive.dev/`. Always verify downloaded archives against the GitHub Release `SHA256SUMS`.
+Official FlyDive binaries, install scripts, and `SHA256SUMS` are published only from `https://github.com/plantrungnampl/flydive`. Always verify downloaded archives against the GitHub Release `SHA256SUMS`.
 
 ### Current signing and audit status
 
-- **Windows code signing**: Free code signing infrastructure is integrated via [SignPath.io](https://signpath.io/) with certificate issuance by [SignPath Foundation](https://signpath.org/) for Windows release artifacts built from public source via GitHub Actions (`.github/workflows/release.yml`). **The Windows release signing certificate is currently pending issuance from SignPath Foundation**; until issued, verify official Windows builds via `SHA256SUMS`.
+- **Windows code signing**: FlyDive builds are not signed. `.github/workflows/release.yml` still carries the SignPath settings of the DeskDive project, which FlyDive cannot use; replace or remove them before the first release. Verify Windows builds via `SHA256SUMS`.
 - **macOS code signing**: macOS binaries are currently unsigned and not notarized. Clear quarantine with `xattr -d com.apple.quarantine` after verifying `SHA256SUMS`, or build from source.
-- **Third-party security audit**: DeskDive has not yet completed a paid independent third-party penetration test. All source code, dependency lockfiles, threat-model documentation, and regression suites are open for public audit.
+- **Third-party security audit**: FlyDive has not yet completed a paid independent third-party penetration test. All source code, dependency lockfiles, threat-model documentation, and regression suites are open for public audit.
 
-### SignPath roles and privacy statement
+### Review roles and privacy statement
 
-- **Committers and Reviewers**: `@lymvista` (all external pull requests are reviewed before merge).
-- **Approvers**: `@lymvista` (every release signing request requires manual approval).
-- All signing and source repository accounts require multi-factor authentication (MFA). Only release artifacts built directly from public source in this repository via `.github/workflows/release.yml` are submitted for signing.
+- **Committers and Reviewers**: `@plantrungnampl` (all external pull requests are reviewed before merge).
 - This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it.

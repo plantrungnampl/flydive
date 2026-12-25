@@ -1,5 +1,5 @@
 //! A truthful test sharing indicator, with no native presentation or input.
-use deskdive::{
+use flydive::{
     overlay::{
         CaptureStrategy, FrameTapState, Overlay, OverlayError, OverlayEvent, PresentationSlot,
         Scene,

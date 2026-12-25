@@ -863,7 +863,7 @@ impl Session {
             // Realtime already received the execution result. Keep the delivery
             // failure local rather than issuing a duplicate function output.
             tracing::warn!(
-                target: "deskdive::models::exchange::interactive",
+                target: "flydive::models::exchange::interactive",
                 frame_delivery = %json!(code),
                 "Post-action screen unavailable"
             );

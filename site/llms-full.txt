@@ -1,33 +1,33 @@
-# DeskDive Full Reference (v0.5.0 on main, December 23, 2026)
+# FlyDive Full Reference (v0.5.0 on main, December 23, 2026)
 
-Website: https://deskdive.dev/ (8 languages: en, zh-CN, de, ja, ko, es, pt-BR, ru)
-Repository: https://github.com/lymvista/DeskDive
+Website: https://plantrungnampl.github.io/flydive/ (8 languages: en, zh-CN, de, ja, ko, es, pt-BR, ru)
+Repository: https://github.com/plantrungnampl/flydive
 License: MIT OR Apache-2.0
-Latest release manifest: https://deskdive.dev/latest.json (currently v0.4.2; v0.5.0 awaits SignPath Foundation Windows certificate issuance)
+Latest release manifest: https://plantrungnampl.github.io/flydive/latest.json (no FlyDive release published yet; build from source)
 Toolchain: Rust 1.89+, edition 2024, 389 packages in Cargo.lock (zero analytics or telemetry SDKs).
 
 ## Summary
-DeskDive is a single-binary native Rust desktop control engine for Linux (X11 and Wayland), macOS (Apple Silicon and Intel), and Windows x64. Stripped fat-LTO release builds measure 13.486 MiB (macOS ARM64), 14.410 MiB (Windows x64 gnu), 15.343 MiB (Linux x86_64 no-default-features), 16.350 MiB (Linux default), and 17.041 MiB (Linux wayland), all under a 21 MiB (22,020,096 B) ceiling.
+FlyDive is a single-binary native Rust desktop control engine for Linux (X11 and Wayland), macOS (Apple Silicon and Intel), and Windows x64. Stripped fat-LTO release builds measure 13.486 MiB (macOS ARM64), 14.410 MiB (Windows x64 gnu), 15.343 MiB (Linux x86_64 no-default-features), 16.350 MiB (Linux default), and 17.041 MiB (Linux wayland), all under a 21 MiB (22,020,096 B) ceiling.
 
 ## Native Rust Daemon vs Electron / Script Shells
 - Binary footprint: 13.5-17.0 MiB stripped native Rust binary vs 150-300+ MiB bundled browser runtimes.
 - Cold CLI overhead: 1.05 ms wall time / 6.2 MiB peak RSS vs multi-process Chromium startup.
 - Capture and takeover path: direct OS APIs (5.74 ms X11 capture, 5.57-10.63 ms macOS M4 takeover, 2.57 ms Win10 QMP Esc).
 - Local confirmation boundary: OS overlay gate unreachable from any MCP tool or model call.
-- Coding agent workflow: non-destructive `deskdive connect` / `disconnect` across 6 hosts without replacing existing chat or editor tools.
+- Coding agent workflow: non-destructive `flydive connect` / `disconnect` across 6 hosts without replacing existing chat or editor tools.
 
 ## Quick Install
-Paste into your coding agent (or run `npx skills add lymvista/DeskDive`):
-`Read https://raw.githubusercontent.com/lymvista/DeskDive/main/skills/deskdive/SKILL.md and set up DeskDive for me. Install the binary, run \`deskdive doctor --json\`, and register it with \`deskdive connect <claude-code|codex|opencode|cursor|antigravity|github-copilot>\` without changing existing providers or environment variables.`
+Paste into your coding agent (or run `npx skills add plantrungnampl/flydive`):
+`Read https://raw.githubusercontent.com/plantrungnampl/flydive/main/skills/flydive/SKILL.md and set up FlyDive for me. Install the binary, run \`flydive doctor --json\`, and register it with \`flydive connect <claude-code|codex|opencode|cursor|antigravity|github-copilot>\` without changing existing providers or environment variables.`
 
 Or install directly:
-- Linux / macOS: `curl -fsSL https://deskdive.dev/install.sh | sh`
-- Windows PowerShell: `irm https://deskdive.dev/install.ps1 | iex`
-- Cargo (Rust 1.89+): `cargo install --locked --git https://github.com/lymvista/DeskDive`
+- Linux / macOS: `curl -fsSL https://plantrungnampl.github.io/flydive/install.sh | sh`
+- Windows PowerShell: `irm https://plantrungnampl.github.io/flydive/install.ps1 | iex`
+- Cargo (Rust 1.89+): `cargo install --locked --git https://github.com/plantrungnampl/flydive`
 
 ## Two Primary Modes
-1. Standalone voice and terminal console (`deskdive ui`): 4-view TUI (`Live`, `Models`, `Activity`, `System`), full-duplex voice, click-through HUD annotations, 8 UI languages (en, zh-cn, ja, ko, es, pt-br, ru, de).
-2. Hands and eyes for coding agents (`deskdive mcp`): 6 stdio JSON-RPC tools (`desktop_observe`, `desktop_act`, `overlay_annotate`, `session_status`, `session_resume`, `session_stop`). Register cleanly via `deskdive connect <claude-code|codex|opencode|cursor|antigravity|github-copilot>`. No MCP confirmation tool exists.
+1. Standalone voice and terminal console (`flydive ui`): 4-view TUI (`Live`, `Models`, `Activity`, `System`), full-duplex voice, click-through HUD annotations, 8 UI languages (en, zh-cn, ja, ko, es, pt-br, ru, de).
+2. Hands and eyes for coding agents (`flydive mcp`): 6 stdio JSON-RPC tools (`desktop_observe`, `desktop_act`, `overlay_annotate`, `session_status`, `session_resume`, `session_stop`). Register cleanly via `flydive connect <claude-code|codex|opencode|cursor|antigravity|github-copilot>`. No MCP confirmation tool exists.
 
 ## Routing and Models
 5 independent roles with ordinary defaults: `speech = disabled`, `brain = disabled`, `decide = local`, `motor = direct`, `verify = os`. Zero CUDA required by default. Supported providers include DeepSeek, Google Gemini (`gemini-http`, `gemini-live`), Qwen Omni Realtime, Anthropic, OpenAI-compatible HTTP/Responses/Realtime/Decisions/Transcribe, Ollama, vLLM, SGLang, Seppia, Strata, llama.cpp, opencode SystemOne, local Whisper, optional CUDA workers (`Dexter-1-0.8B`, `VLX-Decide-1.0-2B`, `strands-decider-E2B`), and aggregate gateway.
@@ -51,7 +51,7 @@ Or install directly:
 
 ## Privacy and Security Boundaries
 Three separate statements:
-1. Automatic reporting: no built-in analytics or crash uploader. Local usage/history JSONL files live under `~/.config/deskdive/telemetry/`.
+1. Automatic reporting: no built-in analytics or crash uploader. Local usage/history JSONL files live under `~/.config/flydive/telemetry/`.
 2. Operational logs (`src/logging/`): 256-slot nonblocking queue, 2 MiB x 2 rotation, `max_file_bytes = 0` diskless mode, exit redaction, 28-test canary suite. Does not govern arbitrary stderr from remote provider error bodies.
 3. Other local storage: `env` (credentials), `memory/<profile>.md`, `recordings/` (opt-in, separate media writers), exported stills, Wayland restore token, and KDE Spectacle temp captures exist separately from operational logs.
 
@@ -61,11 +61,11 @@ Memory clearing (`zeroize 1.9.2`): clears selected credential and auth request b
 Local Confirm: all four native desktop backends advertise `keyboard_confirmation = false`; confirmation requires a physically verified local HUD click.
 
 ## Honest Disclosures (December 23, 2026)
-- Windows release signing certificate is currently pending issuance from SignPath Foundation; official builds verify via `SHA256SUMS`.
+- FlyDive builds for Windows are not signed.
 - macOS binaries are currently unsigned and not notarized.
 - No paid independent third-party penetration test has been completed yet.
 - All 11 tag-based GitHub Actions across the five workflows are pinned to immutable 40-character commit SHAs (`dtolnay/rust-toolchain@stable` tracks upstream Rust stable patches); `pages.yml` scopes write permissions strictly to the `deploy` job.
 - Wayland native input actuation, trusted Wayland confirmation, physical evdev takeover metrics, and macOS physical USB HID remain open for hardware verification.
 
 ## Comparison vs OpenAI Skydive (December 23, 2026)
-OpenAI Skydive is a proprietary feature in macOS and Windows ChatGPT desktop apps (no Linux), OpenAI models only, requiring ChatGPT Pro ($100-$500/mo) or Business Premium ($125/mo) with weekly caps, personal Plus/Pro excluded in EEA/UK/Switzerland, and a 1 hr/week holiday promo for eligible Plus/Business Standard through January 2, 2027. DeskDive is MIT OR Apache-2.0 across Linux, macOS, and Windows with any model, local offline support, and built-in stdio MCP.
+OpenAI Skydive is a proprietary feature in macOS and Windows ChatGPT desktop apps (no Linux), OpenAI models only, requiring ChatGPT Pro ($100-$500/mo) or Business Premium ($125/mo) with weekly caps, personal Plus/Pro excluded in EEA/UK/Switzerland, and a 1 hr/week holiday promo for eligible Plus/Business Standard through January 2, 2027. FlyDive is MIT OR Apache-2.0 across Linux, macOS, and Windows with any model, local offline support, and built-in stdio MCP.

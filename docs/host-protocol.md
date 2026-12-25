@@ -1,6 +1,6 @@
 # Host Protocol, ExternalSurface, and Companion Reference
 
-DeskDive's IPC v2 protocol connects persistent external clients (such as MCP hosts or local orchestrators), headless runners, companion UIs, and exclusive `ExternalSurface` adapters to the single-writer `Owner`.
+FlyDive's IPC v2 protocol connects persistent external clients (such as MCP hosts or local orchestrators), headless runners, companion UIs, and exclusive `ExternalSurface` adapters to the single-writer `Owner`.
 
 ## 1. Persistent client lifecycle and `ExternalRequest`
 

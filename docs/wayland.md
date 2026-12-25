@@ -1,26 +1,26 @@
 # Linux Wayland and X11 Guide
 
-On Linux, DeskDive detects your display server automatically and verifies that it answers, so a Wayland desktop that also exposes XWayland is recognized accurately. Run `deskdive doctor --json` to inspect the active backend and fix commands.
+On Linux, FlyDive detects your display server automatically and verifies that it answers, so a Wayland desktop that also exposes XWayland is recognized accurately. Run `flydive doctor --json` to inspect the active backend and fix commands.
 
 ## Wayland is built into official Linux releases
 
 Official Linux release archives (`x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu`, `GLIBC 2.39` baseline on Ubuntu 24.04) are compiled with `--features wayland`. When building from source, pass the feature flag explicitly:
 
 ```sh
-cargo install --locked --features wayland --git https://github.com/lymvista/DeskDive
+cargo install --locked --features wayland --git https://github.com/plantrungnampl/flydive
 ```
 
 If you build with `--no-default-features` (without `tray` or `wayland`), zero `zbus` / D-Bus crates are linked in.
 
 ## Session selection
 
-In ambiguous cases (such as nested compositors), an interactive terminal asks once and remembers your choice. In non-interactive contexts (pipes or `deskdive mcp`), DeskDive follows the declared session automatically.
+In ambiguous cases (such as nested compositors), an interactive terminal asks once and remembers your choice. In non-interactive contexts (pipes or `flydive mcp`), FlyDive follows the declared session automatically.
 
 ```sh
-deskdive run --session wayland                  # choose explicitly (also: --session x11)
-DESKDIVE_SESSION=x11 deskdive run               # override from environment
-deskdive run --forget-session                   # clear a remembered choice
-deskdive mcp --print-config --session wayland   # keep --session in the printed MCP command
+flydive run --session wayland                  # choose explicitly (also: --session x11)
+FLYDIVE_SESSION=x11 flydive run               # override from environment
+flydive run --forget-session                   # clear a remembered choice
+flydive mcp --print-config --session wayland   # keep --session in the printed MCP command
 ```
 
 ## Compositor matrix (`v0.5.0`)
@@ -34,7 +34,7 @@ Verified offline in container sessions invoked explicitly with `--session waylan
 | **GNOME Shell 46.0** | `xdg-desktop-portal` ScreenCast (opened lazily when capture is requested) | `protocol_version: 2`, `hud_visible: false`, `confirmation_available: false` | No `wlr-layer-shell` overlay on GNOME; input injection `ok: false`; Frame Tap sharing is not available when `hud_visible` is `false` |
 | **Hyprland (wlroots)** | `grim` with `hyprctl` output geometry and focused-window metadata (observation only) | `wlr-layer-shell` | Nested llvmpipe container lacks a usable output; physical-GPU reports welcome |
 
-On Linux without `ffmpeg` on `PATH`, `deskdive record start --json` returns `error: "no_ffmpeg"` with an explicit install hint.
+On Linux without `ffmpeg` on `PATH`, `flydive record start --json` returns `error: "no_ffmpeg"` with an explicit install hint.
 
 ## App-exclusion coverage, AT-SPI2, and Hold disclosure
 
@@ -49,7 +49,7 @@ On Linux without `ffmpeg` on `PATH`, `deskdive record start --json` returns `err
 
 ## KDE Plasma registration
 
-Run `deskdive register` once (or `deskdive register --overwrite` to update an existing entry while keeping unrelated keys) so KWin authorizes `ScreenShot2` in `~/.local/share/applications/deskdive.desktop`. `deskdive doctor` checks whether the entry is present without modifying it.
+Run `flydive register` once (or `flydive register --overwrite` to update an existing entry while keeping unrelated keys) so KWin authorizes `ScreenShot2` in `~/.local/share/applications/flydive.desktop`. `flydive doctor` checks whether the entry is present without modifying it.
 
 ## Stage 3 and Stage 4 gating on native Wayland
 

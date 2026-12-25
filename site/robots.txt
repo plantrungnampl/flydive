@@ -19,4 +19,4 @@ Allow: /
 User-agent: *
 Allow: /
 
-Sitemap: https://deskdive.dev/sitemap.xml
+Sitemap: https://plantrungnampl.github.io/flydive/sitemap.xml

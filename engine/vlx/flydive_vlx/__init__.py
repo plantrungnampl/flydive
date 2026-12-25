@@ -19,7 +19,7 @@ class Decider(Protocol):
 
 
 def create_app(model: Decider | Assessor) -> FastAPI:
-    app = FastAPI(title="DeskDive SystemOne")
+    app = FastAPI(title="FlyDive SystemOne")
     lock = Lock()
 
     @app.exception_handler(RequestValidationError)

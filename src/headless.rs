@@ -1,5 +1,5 @@
 //! Conversation and MCP discovery without an X server. No simulated screen or input.
-use deskdive::desktop::{
+use flydive::desktop::{
     Capabilities, CaptureRequest, DesktopBackend, DesktopError, InputEvent, Observation, Primitive,
     Receipt,
 };

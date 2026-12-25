@@ -11,7 +11,7 @@ body:
     id: problem
     attributes:
       label: What problem does this solve?
-      description: Describe the real workflow gap and why current DeskDive routing/CLI/MCP flags do not cover it.
+      description: Describe the real workflow gap and why current FlyDive routing/CLI/MCP flags do not cover it.
     validations:
       required: true
   - type: textarea
@@ -19,7 +19,7 @@ body:
     attributes:
       label: Proposed behavior & architectural fit
       description: |
-        DeskDive keeps a single ~10-14 MB native binary behind `DesktopBackend`, `Overlay`, `AudioBackend`, and `Speech`/`Brain`/`Motor`/`Verify` traits without bypassing local `Confirm` safety or physical takeover.
+        FlyDive keeps a single ~10-14 MB native binary behind `DesktopBackend`, `Overlay`, `AudioBackend`, and `Speech`/`Brain`/`Motor`/`Verify` traits without bypassing local `Confirm` safety or physical takeover.
     validations:
       required: true
   - type: textarea

@@ -27,7 +27,7 @@ jobs:
             const sizeLabels = ['size/XS', 'size/S', 'size/M', 'size/L'];
             const ALIGNMENT_LABEL = 'queued-for-consolidation';
             const LEGACY_ALIGNMENT_LABEL = 'needs-design-alignment';
-            const MARKER = '<!-- deskdive-pr-gate -->';
+            const MARKER = '<!-- flydive-pr-gate -->';
             const MIN_PR_NUMBER = 156;
             const MAINTAINER_ASSOCS = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
 
@@ -204,7 +204,7 @@ jobs:
                         MARKER,
                         `This PR was labeled \`${ALIGNMENT_LABEL}\` because it ${reasons.join('; ')}.`,
                         '',
-                        'DeskDive merges small focused PRs directly, while larger or core-area proposals are queued by default for batch architectural consolidation in an upcoming release so contributors do not need to rebase repeatedly. Credit is preserved via `Co-authored-by` trailers, linked issues/PRs, and release notes when work is absorbed.',
+                        'FlyDive merges small focused PRs directly, while larger or core-area proposals are queued by default for batch architectural consolidation in an upcoming release so contributors do not need to rebase repeatedly. Credit is preserved via `Co-authored-by` trailers, linked issues/PRs, and release notes when work is absorbed.',
                         '',
                         '- If this implements an `accepted` Issue, link it in the PR description (for example `Fixes #123`) and this label clears automatically on the next run.',
                         '- If this is a focused fix that happened to touch a shared file, leave a brief note on scope in your own words and a maintainer can add `accepted` to proceed.',

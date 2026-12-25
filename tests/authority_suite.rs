@@ -11,7 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use deskdive::{
+use flydive::{
     config::{AppConfig, EnvFileStore, MemoryStore},
     control::*,
     desktop::*,
@@ -218,7 +218,7 @@ async fn old_confirmation_cannot_spend_the_new_review_grant() {
 
 #[tokio::test(start_paused = true)]
 async fn client_managed_review_keeps_its_pin_and_deadline_after_the_caller_leaves() {
-    use deskdive::host::{Host, LocalHost, PostAction, SubmissionOutcome, SubmitOptions};
+    use flydive::host::{Host, LocalHost, PostAction, SubmissionOutcome, SubmitOptions};
     for reason in [ReviewRejection::TargetChanged, ReviewRejection::Expired] {
         let io = Arc::new(Harness::default());
         let owner = io
@@ -318,8 +318,8 @@ struct Monitored {
 impl DesktopBackend for Monitored {
     fn preflight<'a>(
         &'a self,
-        target: &'a deskdive::desktop::TargetBinding,
-    ) -> BoxFuture<'a, deskdive::desktop::CheckResult> {
+        target: &'a flydive::desktop::TargetBinding,
+    ) -> BoxFuture<'a, flydive::desktop::CheckResult> {
         self.desktop.preflight(target)
     }
     fn capabilities(&self) -> Capabilities {
@@ -632,7 +632,7 @@ async fn intervention_capability_and_live_input_monitor_are_independent_prerequi
 }
 
 fn isolated_memory(test: &str) -> Option<(ControlConfig, MemoryStore)> {
-    const CHILD: &str = "DESKDIVE_CONTROL_MEMORY_HOME";
+    const CHILD: &str = "FLYDIVE_CONTROL_MEMORY_HOME";
     if std::env::var_os(CHILD).is_none() {
         let root = tempfile::tempdir().unwrap();
         assert!(
@@ -652,7 +652,7 @@ fn isolated_memory(test: &str) -> Option<(ControlConfig, MemoryStore)> {
     let mut cfg = config();
     cfg.memory.enabled = true;
     let store = MemoryStore::new(
-        deskdive::config::default_config_dir().unwrap(),
+        flydive::config::default_config_dir().unwrap(),
         &cfg.memory.profile,
     )
     .unwrap();
@@ -866,7 +866,7 @@ timeout_secs = 7
 
 #[tokio::test]
 async fn attached_disabled_brain_rejects_before_contending_for_the_mcp_grant() {
-    use deskdive::{
+    use flydive::{
         daemon::{DaemonServer, IpcRequest, IpcResponse},
         telemetry::JsonlLedger,
     };
@@ -1265,7 +1265,7 @@ async fn external_turn_settles_ready_or_listening_and_records_monitor_local_geom
 
 mod pointer_hints {
     use super::*;
-    use deskdive::{
+    use flydive::{
         host::{
             ClientId, CompanionSignal, ExternalHost, ExternalReply, ExternalRequest, PointerHint,
         },
@@ -1601,7 +1601,7 @@ mod pointer_hints {
 
 mod bounded_hold {
     use super::*;
-    use deskdive::{
+    use flydive::{
         host::{
             ActRequest, Assessment, ClientId, ExternalAction, ExternalHost, ExternalReply,
             ExternalRequest, RequestId, RequestState, SubmissionOutcome,
@@ -1821,7 +1821,7 @@ mod bounded_hold {
     ) -> (
         StepRef,
         DispatchDisposition,
-        deskdive::session_events::HeldInputCounts,
+        flydive::session_events::HeldInputCounts,
     ) {
         let settled = reader
             .read_after(0)
@@ -1846,9 +1846,9 @@ mod bounded_hold {
 
     #[tokio::test(start_paused = true)]
     async fn takeover_during_down_keeps_release_pending_until_the_late_edge_is_released() {
-        use deskdive::logging::{self, LogFormat, LogOverrides, LoggingSettings, ProcessRole};
+        use flydive::logging::{self, LogFormat, LogOverrides, LoggingSettings, ProcessRole};
         const TEST: &str = "bounded_hold::takeover_during_down_keeps_release_pending_until_the_late_edge_is_released";
-        const SINK: &str = "DESKDIVE_TEST_HOLD_LOG";
+        const SINK: &str = "FLYDIVE_TEST_HOLD_LOG";
         let Some(path) = std::env::var_os(SINK) else {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join("hold.jsonl");
@@ -2354,7 +2354,7 @@ mod bounded_hold {
     #[cfg(unix)]
     #[tokio::test]
     async fn physical_takeover_relinquishes_within_bound_during_a_stalled_policy_evaluator() {
-        use deskdive::config::ExternalPolicy;
+        use flydive::config::ExternalPolicy;
 
         let directory = tempfile::tempdir().unwrap();
         let request_file = directory.path().join("policy-request");

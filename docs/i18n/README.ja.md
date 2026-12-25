@@ -1,17 +1,11 @@
 <div align="center">
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="../../assets/deskdive-logo-dark.png">
-  <source media="(prefers-color-scheme: light)" srcset="../../assets/deskdive-logo-light.png">
-  <img alt="DeskDive" src="../../assets/deskdive-logo-light.png" width="300">
-</picture>
-
-# DeskDive
+# FlyDive
 
 **Linux・macOS・Windows 向けのネイティブ Rust 製オープンソース・デスクトップ操作基盤。**
 **任意のモデルに対応。単一 ~10–14 MB バイナリ。即時の物理操作引き継ぎとローカル確認ゲート。**
 
-<sub>v0.3 からのアップグレードは <a href="https://github.com/lymvista/DeskDive/discussions">Discussions の v0.4.0 アップグレード・アーキテクチャ案内</a>をご覧ください。</sub>
+<sub>FlyDive は <a href="https://github.com/lymvista/DeskDive">DeskDive</a> から独立したフォークです。以下の画像と計測値は DeskDive のものです。</sub>
 
 <p>
   <a href="../../README.md">English</a> |
@@ -24,19 +18,18 @@
 </p>
 
 <p>
-  <a href="https://github.com/lymvista/DeskDive/releases/tag/v0.4.2"><img alt="Release v0.4.2" src="https://img.shields.io/badge/release-v0.4.2-D94E28?style=flat-square"></a>
   <a href="../../LICENSE-MIT"><img alt="License: MIT OR Apache-2.0" src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-111214?style=flat-square"></a>
   <img alt="Platforms" src="https://img.shields.io/badge/platform-Linux%20|%20macOS%20|%20Windows-555555?style=flat-square">
-  <a href="../../skills/deskdive/SKILL.md"><img alt="Works with Claude Code, Codex, OpenCode, Cursor" src="https://img.shields.io/badge/works%20with-Claude%20Code%20|%20Codex%20|%20OpenCode%20|%20Cursor-111214?style=flat-square"></a>
+  <a href="../../skills/flydive/SKILL.md"><img alt="Works with Claude Code, Codex, OpenCode, Cursor" src="https://img.shields.io/badge/works%20with-Claude%20Code%20|%20Codex%20|%20OpenCode%20|%20Cursor-111214?style=flat-square"></a>
 </p>
 
-<img alt="Google Chrome と Excalidraw を操作する DeskDive の実機デモ" src="../../assets/deskdive-demo.gif" width="880">
+<img alt="Google Chrome と Excalidraw を操作する FlyDive の実機デモ" src="../../assets/deskdive-demo.gif" width="880">
 
 <sub>X11 実機キャプチャ（Google Chrome + Excalidraw）：HUD をフレームから除外し、高リスク操作を `Confirm action?` で一時停止。`Stop` 応答 `10.74 ms`、`Cancel` 応答 `15.89 ms`。</sub>
 
 </div>
 
-DeskDive は、任意の AI モデル（または普段使いの Coding Agent）に、Electron や CUDA を必要としない高速なローカル画面取得・ポインタ／キーボード操作・クリックスルー HUD を提供します。マウスを動かすかキーを押せば即座に一時停止し、危険なクリックは外部ツールから回避できないローカルの `Confirm` ボタンで止めます。
+FlyDive は、任意の AI モデル（または普段使いの Coding Agent）に、Electron や CUDA を必要としない高速なローカル画面取得・ポインタ／キーボード操作・クリックスルー HUD を提供します。マウスを動かすかキーを押せば即座に一時停止し、危険なクリックは外部ツールから回避できないローカルの `Confirm` ボタンで止めます。
 
 ---
 
@@ -44,43 +37,43 @@ DeskDive は、任意の AI モデル（または普段使いの Coding Agent）
 
 ### Coding Agent から導入・接続する
 
-Claude Code、Codex、OpenCode、Cursor に以下を貼り付けてください（`npx skills add lymvista/DeskDive` でも導入できます）。
+Claude Code、Codex、OpenCode、Cursor に以下を貼り付けてください（`npx skills add plantrungnampl/flydive` でも導入できます）。
 
 ```text
-Read https://raw.githubusercontent.com/lymvista/DeskDive/main/skills/deskdive/SKILL.md and set up DeskDive for me. Install the binary, run `deskdive doctor --json`, and register it with `deskdive connect <claude-code|codex|opencode|cursor|antigravity|github-copilot>` without changing existing providers or environment variables.
+Read https://raw.githubusercontent.com/plantrungnampl/flydive/main/skills/flydive/SKILL.md and set up FlyDive for me. Install the binary, run `flydive doctor --json`, and register it with `flydive connect <claude-code|codex|opencode|cursor|antigravity|github-copilot>` without changing existing providers or environment variables.
 ```
 
 ### 直接インストール
 
 ```sh
 # Linux / macOS（Linux 版は Wayland 機能を同梱）
-curl -fsSL https://raw.githubusercontent.com/lymvista/DeskDive/main/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/plantrungnampl/flydive/main/scripts/install.sh | sh
 
 # ソースビルド（Rust 1.89+、Linux では --features wayland を指定可能）
-cargo install --locked --git https://github.com/lymvista/DeskDive
+cargo install --locked --git https://github.com/plantrungnampl/flydive
 ```
 
 ```powershell
 # Windows（PowerShell）
-irm https://raw.githubusercontent.com/lymvista/DeskDive/main/scripts/install.ps1 | iex
+irm https://raw.githubusercontent.com/plantrungnampl/flydive/main/scripts/install.ps1 | iex
 ```
 
-公式のビルド済みバイナリと `SHA256SUMS` は [GitHub Releases](https://github.com/lymvista/DeskDive/releases) のみで公開され、[lymvista.github.io/DeskDive](https://lymvista.github.io/DeskDive/) に掲載されています。サードパーティのダウンロードサイトやコミュニティ管理のパッケージは非公式であり、古いリリースを指している場合があります。実行前に公式リリースの `SHA256SUMS` と照合してください。
+FlyDive のビルド済みバイナリはまだ公開されていません。[GitHub Releases](https://github.com/plantrungnampl/flydive/releases) で公開されるまで、インストールスクリプトと以下のダウンロードリンクは使えないため、ソースからビルドしてください。公開後は `SHA256SUMS` で検証してください。
 
 <details>
-<summary>v0.4.2 バイナリ直リンクと各プラットフォームの初回設定</summary>
+<summary>バイナリ直リンクと各プラットフォームの初回設定</summary>
 
 | プラットフォーム | アーカイブ（`SHA256SUMS` 同梱） | Target triple |
 | --- | --- | --- |
-| Windows x64 | [`deskdive-x86_64-pc-windows-msvc.zip`](https://github.com/lymvista/DeskDive/releases/download/v0.4.2/deskdive-x86_64-pc-windows-msvc.zip) | `x86_64-pc-windows-msvc` |
-| macOS Apple Silicon | [`deskdive-aarch64-apple-darwin.tar.gz`](https://github.com/lymvista/DeskDive/releases/download/v0.4.2/deskdive-aarch64-apple-darwin.tar.gz) | `aarch64-apple-darwin` |
-| macOS Intel | [`deskdive-x86_64-apple-darwin.tar.gz`](https://github.com/lymvista/DeskDive/releases/download/v0.4.2/deskdive-x86_64-apple-darwin.tar.gz) | `x86_64-apple-darwin` |
-| Linux x86_64 | [`deskdive-x86_64-unknown-linux-gnu.tar.gz`](https://github.com/lymvista/DeskDive/releases/download/v0.4.2/deskdive-x86_64-unknown-linux-gnu.tar.gz) | `x86_64-unknown-linux-gnu` |
-| Linux ARM64 | [`deskdive-aarch64-unknown-linux-gnu.tar.gz`](https://github.com/lymvista/DeskDive/releases/download/v0.4.2/deskdive-aarch64-unknown-linux-gnu.tar.gz) | `aarch64-unknown-linux-gnu` |
+| Windows x64 | [`flydive-x86_64-pc-windows-msvc.zip`](https://github.com/plantrungnampl/flydive/releases/latest/download/flydive-x86_64-pc-windows-msvc.zip) | `x86_64-pc-windows-msvc` |
+| macOS Apple Silicon | [`flydive-aarch64-apple-darwin.tar.gz`](https://github.com/plantrungnampl/flydive/releases/latest/download/flydive-aarch64-apple-darwin.tar.gz) | `aarch64-apple-darwin` |
+| macOS Intel | [`flydive-x86_64-apple-darwin.tar.gz`](https://github.com/plantrungnampl/flydive/releases/latest/download/flydive-x86_64-apple-darwin.tar.gz) | `x86_64-apple-darwin` |
+| Linux x86_64 | [`flydive-x86_64-unknown-linux-gnu.tar.gz`](https://github.com/plantrungnampl/flydive/releases/latest/download/flydive-x86_64-unknown-linux-gnu.tar.gz) | `x86_64-unknown-linux-gnu` |
+| Linux ARM64 | [`flydive-aarch64-unknown-linux-gnu.tar.gz`](https://github.com/plantrungnampl/flydive/releases/latest/download/flydive-aarch64-unknown-linux-gnu.tar.gz) | `aarch64-unknown-linux-gnu` |
 
-- **Windows**: Authenticode 署名前のため、[`SHA256SUMS`](https://github.com/lymvista/DeskDive/releases/download/v0.4.2/SHA256SUMS) を確認のうえ SmartScreen が表示された場合は「詳細情報 -> 実行」を選択してください。
-- **macOS**: 検証後に `xattr -d com.apple.quarantine "$(command -v deskdive)"` を実行し、画面収録とアクセシビリティを許可してください。詳細は [docs/macos.md](../macos.md)。
-- **Linux X11 / Wayland**: `--features wayland` を含み、Ubuntu 24.04（`GLIBC 2.39`）基準です。KDE Plasma は初回に `deskdive register` を実行してください。詳細は [docs/wayland.md](../wayland.md)。
+- **Windows**: Authenticode 署名前のため、[`SHA256SUMS`](https://github.com/plantrungnampl/flydive/releases/latest/download/SHA256SUMS) を確認のうえ SmartScreen が表示された場合は「詳細情報 -> 実行」を選択してください。
+- **macOS**: 検証後に `xattr -d com.apple.quarantine "$(command -v flydive)"` を実行し、画面収録とアクセシビリティを許可してください。詳細は [docs/macos.md](../macos.md)。
+- **Linux X11 / Wayland**: `--features wayland` を含み、Ubuntu 24.04（`GLIBC 2.39`）基準です。KDE Plasma は初回に `flydive register` を実行してください。詳細は [docs/wayland.md](../wayland.md)。
 
 </details>
 
@@ -90,9 +83,9 @@ irm https://raw.githubusercontent.com/lymvista/DeskDive/main/scripts/install.ps1
 
 | 用途 | 開始コマンド | できること |
 | --- | --- | --- |
-| **単体デスクトップアシスタント** | `deskdive ui`<br>`deskdive run --text-only` | 3 ステップの初回ウィザード、8 言語 UI（ドイツ語・ロシア語対応）、4 画面コンソール（Live / Models / Activity / System）、任意のローカル画面録画に対応。 |
-| **Coding Agent への MCP 接続** | `deskdive connect claude-code`<br><sub>他: `codex`、`opencode`、`cursor`、`antigravity`、`github-copilot`</sub> | `deskdive mcp` の 6 ツール（`desktop_observe`、`desktop_act`、`overlay_annotate`、`session_status`、`session_resume`、`session_stop`）を非破壊で登録。 |
-| **スクリプト CLI・ローカル ACP** | `deskdive doctor --json`<br>`deskdive uplink list` | 19 コマンド（`record` を含む、すべて `--json` 対応）と、`qwen`、`gemini`、`claude-agent-acp`、`codex-acp`、`qodercli` などのローカル ACP 連携。 |
+| **単体デスクトップアシスタント** | `flydive ui`<br>`flydive run --text-only` | 3 ステップの初回ウィザード、8 言語 UI（ドイツ語・ロシア語対応）、4 画面コンソール（Live / Models / Activity / System）、任意のローカル画面録画に対応。 |
+| **Coding Agent への MCP 接続** | `flydive connect claude-code`<br><sub>他: `codex`、`opencode`、`cursor`、`antigravity`、`github-copilot`</sub> | `flydive mcp` の 6 ツール（`desktop_observe`、`desktop_act`、`overlay_annotate`、`session_status`、`session_resume`、`session_stop`）を非破壊で登録。 |
+| **スクリプト CLI・ローカル ACP** | `flydive doctor --json`<br>`flydive uplink list` | 19 コマンド（`record` を含む、すべて `--json` 対応）と、`qwen`、`gemini`、`claude-agent-acp`、`codex-acp`、`qodercli` などのローカル ACP 連携。 |
 
 詳細は [docs/cli-and-tui.md](../cli-and-tui.md) と [docs/configuration.md](../configuration.md) を参照してください。
 
@@ -100,9 +93,9 @@ irm https://raw.githubusercontent.com/lymvista/DeskDive/main/scripts/install.ps1
 
 ## アーキテクチャ概要
 
-![DeskDive v0.4 の 4 層アーキテクチャ](../../assets/deskdive-how-it-works.png)
+![FlyDive v0.4 の 4 層アーキテクチャ](../../assets/deskdive-how-it-works.png)
 
-DeskDive は、入口層（`ui` / `cli` / `mcp` / `uplink` / ネイティブ HUD）、単一ライター常駐デーモンとローカル安全ゲート、5 ロール推論ルーター（`Speech` / `Brain` / `Decide` / `Motor` / `Verify`、`Brain` のみ必須）、統一された 4 プラットフォームバックエンド（`X11` / `Wayland` / `macOS` / `Windows`）の 4 層で構成されています。詳しくは [docs/architecture.md](../architecture.md) と [v0.4.0 設計ノート](https://lymvista.github.io/DeskDive/notes/v0-4-architecture/ja/)をご覧ください。
+FlyDive は、入口層（`ui` / `cli` / `mcp` / `uplink` / ネイティブ HUD）、単一ライター常駐デーモンとローカル安全ゲート、5 ロール推論ルーター（`Speech` / `Brain` / `Decide` / `Motor` / `Verify`、`Brain` のみ必須）、統一された 4 プラットフォームバックエンド（`X11` / `Wayland` / `macOS` / `Windows`）の 4 層で構成されています。詳しくは [docs/architecture.md](../architecture.md) と [v0.4.0 設計ノート](https://lymvista.github.io/DeskDive/notes/v0-4-architecture/ja/)をご覧ください。
 
 ---
 
@@ -115,11 +108,11 @@ DeskDive は、入口層（`ui` / `cli` / `mcp` / `uplink` / ネイティブ HUD
 
 ---
 
-## DeskDive vs OpenAI Skydive
+## FlyDive vs OpenAI Skydive
 
-![DeskDive v0.4 と OpenAI Skydive の比較](../../assets/deskdive-benchmarks.png)
+![FlyDive v0.4 と OpenAI Skydive の比較](../../assets/deskdive-benchmarks.png)
 
-| 項目 | DeskDive | OpenAI Skydive |
+| 項目 | FlyDive | OpenAI Skydive |
 | --- | --- | --- |
 | **ライセンス** | `MIT OR Apache-2.0` | プロプライエタリ |
 | **モデル** | 5 ロール構成で任意モデル | OpenAI モデルのみ |
@@ -147,5 +140,5 @@ DeskDive は、入口層（`ui` / `cli` / `mcp` / `uplink` / ネイティブ HUD
 ## ドキュメントとコミュニティ
 
 - **ガイド**: [アーキテクチャ](../architecture.md) · [設定（`v1`・`v0.3` 移行）](../configuration.md) · [CLI・TUI・ACP](../cli-and-tui.md) · [ベンチマークと制限](../benchmarks.md) · [macOS](../macos.md) · [Wayland / X11](../wayland.md)
-- **Web・AI インデックス**: [Website](https://lymvista.github.io/DeskDive/) · [v0.4.0 設計ノート（7 言語）](https://lymvista.github.io/DeskDive/notes/v0-4-architecture/ja/) · [`llms.txt`](https://lymvista.github.io/DeskDive/llms.txt) · [`SKILL.md`](../../skills/deskdive/SKILL.md)
-- **コミュニティ**: [Discussions](https://github.com/lymvista/DeskDive/discussions) · [CONTRIBUTING.md](../../CONTRIBUTING.md) · [GOVERNANCE.md](../../GOVERNANCE.md) · [CODE_OF_CONDUCT.md](../../CODE_OF_CONDUCT.md) · [ACCESSIBILITY.md](../../ACCESSIBILITY.md) · [SECURITY.md](../../SECURITY.md) · [コード署名ポリシー](../../SECURITY.md#code-signing-policy) · [NOTICE](../../NOTICE) · [`MIT`](../../LICENSE-MIT) OR [`Apache-2.0`](../../LICENSE-APACHE)
+- **Web・AI インデックス**: [v0.4.0 設計ノート（7 言語）](https://lymvista.github.io/DeskDive/notes/v0-4-architecture/ja/) · [`llms.txt`](../../llms.txt) · [`SKILL.md`](../../skills/flydive/SKILL.md)
+- **コミュニティ**: [Discussions](https://github.com/plantrungnampl/flydive/discussions) · [CONTRIBUTING.md](../../CONTRIBUTING.md) · [GOVERNANCE.md](../../GOVERNANCE.md) · [CODE_OF_CONDUCT.md](../../CODE_OF_CONDUCT.md) · [ACCESSIBILITY.md](../../ACCESSIBILITY.md) · [SECURITY.md](../../SECURITY.md) · [コード署名ポリシー](../../SECURITY.md#code-signing-policy) · [NOTICE](../../NOTICE) · [`MIT`](../../LICENSE-MIT) OR [`Apache-2.0`](../../LICENSE-APACHE)

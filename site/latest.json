@@ -1,11 +1,10 @@
 {
   "schema": 1,
-  "latest_release": "v0.4.2",
+  "latest_release": null,
   "main_version": "0.5.0",
   "updated_at": "2026-12-23",
-  "release_url": "https://github.com/lymvista/DeskDive/releases/tag/v0.4.2",
-  "checksums_url": "https://github.com/lymvista/DeskDive/releases/download/v0.4.2/SHA256SUMS",
-  "install_sh": "https://deskdive.dev/install.sh",
-  "install_ps1": "https://deskdive.dev/install.ps1",
-  "notes": "Signed v0.5.0 release awaits SignPath Foundation Windows certificate issuance."
+  "release_url": "https://github.com/plantrungnampl/flydive/releases",
+  "install_sh": "https://plantrungnampl.github.io/flydive/install.sh",
+  "install_ps1": "https://plantrungnampl.github.io/flydive/install.ps1",
+  "notes": "FlyDive has not published a release yet; build from source."
 }
