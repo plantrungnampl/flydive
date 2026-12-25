@@ -593,6 +593,8 @@ pub struct Evidence {
     pub observation_id: u64,
     pub verdict: Verdict,
     pub elapsed: Duration,
+    /// When the input finished. None when nothing had to be sent.
+    pub completed_at: Option<Instant>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

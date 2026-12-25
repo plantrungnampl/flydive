@@ -19,7 +19,7 @@ use super::{
 use crate::{
     config::{EpochSnapshot, ProviderCacheConfig},
     context::BudgetAction,
-    control::{Evidence, ResultMsg},
+    control::{BlockOutcome, Evidence, ResultMsg},
     models::{
         Brain, BrainEvent, BrainInput, CapabilityRole, Ctx, Input, ModelError, Output,
         ProfileConfig, Verdict,
@@ -28,6 +28,7 @@ use crate::{
             chat::Call,
             history::{
                 EpochRotationReason, HttpEpoch, SessionMemory, declarations_for_mode, load_memory,
+                sends_no_input,
             },
             media, ollama,
             tools::{self, FinishOnSuccess, Scene},
@@ -226,6 +227,8 @@ struct Transcript {
     pending: Vec<Call>,
     finish_rule: FinishOnSuccess,
     results: Vec<Value>,
+    /// When the last desktop input finished, if known.
+    acted_at: Option<Instant>,
     scene: Scene,
     seq: u64,
     generation: Option<u64>,
@@ -320,6 +323,7 @@ impl Transcript {
             self.pending.clear();
             self.finish_rule = FinishOnSuccess::Never;
             self.results.clear();
+            self.acted_at = None;
             self.generation = Some(generation);
             self.scene = Scene::default();
         }
@@ -437,6 +441,17 @@ impl Transcript {
         self.completed = self.messages.len();
     }
 
+    /// Without this, a model reads an unchanged early frame as a failed action.
+    fn screenshot_age(&self, captured_at: Instant) -> Option<String> {
+        Some(match captured_at.checked_duration_since(self.acted_at?) {
+            Some(age) => format!(
+                "Screenshot taken {:.2} s after your last action finished.",
+                age.as_secs_f64()
+            ),
+            None => "Screenshot taken before your last action finished.".into(),
+        })
+    }
+
     fn tool_results(
         &mut self,
         codec: &impl Codec,
@@ -448,6 +463,24 @@ impl Transcript {
             .get(self.results.len())
             .filter(|call| call.id == id)
             .ok_or_else(|| ModelError::Protocol("Unexpected tool result".into()))?;
+        if !sends_no_input(&next.name) {
+            match result {
+                ResultMsg::Executed { receipt, .. }
+                | ResultMsg::AppliedUnverified { receipt, .. } => {
+                    self.acted_at = Some(receipt.completed_at);
+                }
+                ResultMsg::Verified(evidence) => {
+                    self.acted_at = evidence.completed_at.or(self.acted_at);
+                }
+                // Input may have landed at an unknown time: a failure can follow
+                // a partial click, and blocks do not time their last step.
+                ResultMsg::Failed(_)
+                | ResultMsg::Block(BlockOutcome::Completed { .. } | BlockOutcome::Aborted { .. }) => {
+                    self.acted_at = None
+                }
+                _ => {}
+            }
+        }
         let finish = self.pending.len() == 1
             && matches!(
                 (self.finish_rule, result),
@@ -827,6 +860,15 @@ impl<C: Codec> Brain for Client<C> {
                 };
                 if let Some((o, revision)) = screen.take() {
                     history.epoch.offer(&o, revision, &mut turn.scene);
+                    if matches!(item, BrainInput::ToolResult { .. })
+                        && let Some(age) = history.screenshot_age(o.captured_at)
+                    {
+                        // Like the frame, the age never enters replay.
+                        turn.live = Some(match turn.live.take() {
+                            Some(live) => format!("{live}\n{age}"),
+                            None => age,
+                        });
+                    }
                     turn.image =
                         Some(media::jpeg(o.frame, client.config.vision.vision_max_edge).await?);
                 }

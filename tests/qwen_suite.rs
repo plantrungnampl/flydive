@@ -1180,6 +1180,7 @@ async fn dashscope_text_turn_sends_the_screen_before_each_response() {
                     reason: "Saved".into(),
                 },
                 elapsed: Duration::ZERO,
+                completed_at: None,
             }),
         })
         .unwrap();
@@ -1353,6 +1354,7 @@ async fn barge_in_retires_the_click_continuation_even_if_speech_stops_later() {
                 reason: "saved".into(),
             },
             elapsed: Duration::ZERO,
+            completed_at: None,
         }),
     };
     client.input.unbounded_send(result.clone()).unwrap();

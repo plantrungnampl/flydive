@@ -1470,6 +1470,7 @@ async fn standard_click_continuation_waits_for_new_or_unchanged_post_action_fram
                         reason: "applied".into(),
                     },
                     elapsed: Duration::ZERO,
+                    completed_at: None,
                 }),
             })
             .unwrap();

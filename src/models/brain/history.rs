@@ -23,6 +23,11 @@ pub(in crate::models) fn guide_tool(name: &str) -> bool {
     )
 }
 
+/// These report `Executed` without sending any desktop input.
+pub(in crate::models) fn sends_no_input(name: &str) -> bool {
+    guide_tool(name) || matches!(name, "observe" | "wait" | "stop")
+}
+
 pub(in crate::models) fn tool_allowed(
     name: &str,
     mode: ExecutionMode,

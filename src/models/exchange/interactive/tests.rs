@@ -591,6 +591,7 @@ impl Client {
                         reason: String::new(),
                     },
                     elapsed: Duration::ZERO,
+                    completed_at: None,
                 }),
             })
             .unwrap();

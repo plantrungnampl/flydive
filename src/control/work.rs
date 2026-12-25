@@ -679,6 +679,7 @@ impl Work {
                     reason: "Window already focused".into(),
                 },
                 elapsed: started_at.elapsed(),
+                completed_at: None,
             })
         }))
     }
@@ -1147,6 +1148,7 @@ impl Work {
             observation_id,
             verdict,
             elapsed: started_at.elapsed(),
+            completed_at: Some(receipt.completed_at),
         }))
     }
 }

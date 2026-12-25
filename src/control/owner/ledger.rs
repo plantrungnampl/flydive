@@ -479,6 +479,7 @@ mod tests {
                         reason: "unclear".into(),
                     },
                     elapsed: Duration::ZERO,
+                    completed_at: None,
                 })
             };
             owner.settle_attempt(&Ok(result));

@@ -3154,6 +3154,112 @@ async fn chat_finishes_one_executed_action_and_replays_the_real_result() {
 }
 
 #[tokio::test]
+async fn chat_reports_screenshot_age_from_the_last_real_input() {
+    use flydive::{control::Evidence, models::Verdict};
+    let base = Instant::now();
+    let at = |ms| base + Duration::from_millis(ms);
+    let shot = |id, ms| {
+        let BrainInput::Observation {
+            mut observation,
+            scene_revision,
+        } = frame(id, 8, 8)
+        else {
+            unreachable!()
+        };
+        observation.captured_at = at(ms);
+        BrainInput::Observation {
+            observation,
+            scene_revision,
+        }
+    };
+    let executed_at = |ms| {
+        let mut result = executed();
+        let ResultMsg::Executed { receipt, .. } = &mut result else {
+            unreachable!()
+        };
+        receipt.completed_at = at(ms);
+        result
+    };
+    // Each step answers one tool call, then offers a frame. The age must count
+    // from input: inspecting and waiting also report Executed.
+    let steps = [
+        ("inspect", json!({}), executed_at(1_000), 900, None),
+        (
+            "text",
+            json!({"text":"a"}),
+            ResultMsg::Verified(Evidence {
+                observation_id: 3,
+                verdict: Verdict::Confirmed {
+                    reason: String::new(),
+                },
+                elapsed: Duration::from_secs(1),
+                completed_at: Some(at(2_000)),
+            }),
+            2_150,
+            Some("Screenshot taken 0.15 s after your last action finished."),
+        ),
+        (
+            "wait",
+            json!({"ms":1}),
+            executed_at(3_000),
+            3_200,
+            Some("Screenshot taken 1.20 s after your last action finished."),
+        ),
+        // A failed action can still have sent some input, so no age is known.
+        (
+            "text",
+            json!({"text":"x"}),
+            ResultMsg::Failed("stale_target".into()),
+            3_300,
+            None,
+        ),
+        (
+            "text",
+            json!({"text":"b"}),
+            executed_at(4_000),
+            3_900,
+            Some("Screenshot taken before your last action finished."),
+        ),
+    ];
+    let listener = bind().await;
+    let model = brain::build(&profile(&listener, "openai-compat"), None).unwrap();
+    let mut inputs = vec![shot(1, 0), BrainInput::Text("start".into())];
+    let mut script = vec![];
+    for (i, (name, args, result, taken, line)) in steps.into_iter().enumerate() {
+        let id = format!("t{i}");
+        inputs.extend([feedback(&id, result), shot(i as u64 + 2, taken)]);
+        script.push((chat_tool(&id, name, &args.to_string()), line));
+    }
+    inputs.extend([BrainInput::Text("next".into()), shot(9, 9_000)]);
+    let server = tokio::spawn(async move {
+        let mut request = Request::read(&listener).await;
+        assert!(!request.json().to_string().contains("Screenshot taken"));
+        for (call, line) in script {
+            request.chat(&[call], "tool_calls").await;
+            request = Request::read(&listener).await;
+            let body = request.json();
+            let content = body["messages"].as_array().unwrap().last().unwrap()["content"].clone();
+            let content = content.as_array().unwrap();
+            assert_eq!(content.last().unwrap()["type"], "image_url");
+            assert_eq!(content.len(), 1 + usize::from(line.is_some()));
+            assert_eq!(content[0]["text"].as_str(), line);
+            // Ages of replaced frames never stay in the transcript.
+            assert_eq!(
+                body.to_string().matches("Screenshot taken").count(),
+                usize::from(line.is_some())
+            );
+        }
+        request.chat(&[json!({"content":"done"})], "stop").await;
+        let next = Request::read(&listener).await;
+        let body = next.json().to_string();
+        assert!(body.contains("image_url") && !body.contains("Screenshot taken"));
+        next.chat(&[json!({"content":"ok"})], "stop").await;
+    });
+    run(&*model, inputs).await;
+    server.await.unwrap();
+}
+
+#[tokio::test]
 async fn only_the_requested_success_kind_can_finish_a_single_action() {
     use flydive::{control::Evidence, models::Verdict};
     let verified = |verdict| {
@@ -3161,6 +3267,7 @@ async fn only_the_requested_success_kind_can_finish_a_single_action() {
             observation_id: 43,
             verdict,
             elapsed: Duration::ZERO,
+            completed_at: None,
         })
     };
     let click = json!({"target":"OK","finish_on_success":true});
@@ -5578,6 +5685,7 @@ async fn http_fold_retains_distinct_nonconfirmed_verification_dispositions() {
                                 observation_id: 42,
                                 verdict,
                                 elapsed: Duration::ZERO,
+                                completed_at: None,
                             }),
                         ),
                     ])

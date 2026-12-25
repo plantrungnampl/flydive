@@ -1741,14 +1741,15 @@ async fn confirmed_semantic_send_is_grounded_once_then_verified_against_the_fres
     let control = io.start().await;
     let id = review(&control, semantic("send", "Send message")).await;
     let result = click_confirm(&io, &control, id).await.unwrap();
-    assert!(matches!(
-        result,
-        ResultMsg::Verified(Evidence {
-            observation_id: 4,
-            verdict: Verdict::Confirmed { .. },
-            ..
-        })
-    ));
+    let ResultMsg::Verified(Evidence {
+        observation_id: 4,
+        verdict: Verdict::Confirmed { .. },
+        completed_at: Some(completed_at),
+        ..
+    }) = result
+    else {
+        panic!("unexpected result {result:?}")
+    };
     let applied = io.applied.lock().unwrap();
     let [
         (
@@ -1779,6 +1780,7 @@ async fn confirmed_semantic_send_is_grounded_once_then_verified_against_the_fres
     assert_eq!(checks.len(), 1);
     assert_eq!(checks[0].before.observation_id, 3);
     assert_eq!(checks[0].after.observation_id, 4);
+    assert!(completed_at <= checks[0].after.captured_at);
     assert_eq!(checks[0].expected_effect, "Done");
     assert_eq!(
         checks[0].target_roi,

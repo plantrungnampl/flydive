@@ -88,6 +88,7 @@ pub(super) async fn reconcile_foreground(
     };
 
     let mut activated = false;
+    let mut completed_at = receipt.completed_at;
     loop {
         let frame = work.capture_raw(work.capture_request.clone(), None).await?;
         // Let the owner process takeover queued during capture or HUD restore
@@ -105,6 +106,7 @@ pub(super) async fn reconcile_foreground(
                 observation_id,
                 verdict,
                 elapsed: receipt.started_at.elapsed(),
+                completed_at: Some(completed_at),
             });
         }
         if activated {
@@ -116,6 +118,7 @@ pub(super) async fn reconcile_foreground(
                 );
             }
             activated = true;
+            completed_at = Instant::now();
         }
     }
 }

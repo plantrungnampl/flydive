@@ -344,7 +344,7 @@ enum PostAction {
 
 impl PostAction {
     fn for_result(name: &str, result: &ResultMsg, before: Option<u64>) -> Option<Self> {
-        if history::guide_tool(name) || matches!(name, "observe" | "wait" | "stop") {
+        if history::sends_no_input(name) {
             return None;
         }
         match result {

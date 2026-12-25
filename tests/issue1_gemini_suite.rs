@@ -899,6 +899,7 @@ async fn live_tool_response_waits_for_the_clean_post_action_image() {
                     reason: "saved".into(),
                 },
                 elapsed: Duration::ZERO,
+                completed_at: None,
             }),
         })
         .unwrap();
