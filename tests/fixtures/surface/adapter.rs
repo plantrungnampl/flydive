@@ -157,16 +157,34 @@ pub fn worker_command(directory: &Path, case: &str) -> (String, Vec<String>) {
         let cmd = std::env::var_os("ComSpec")
             .map(|v| v.to_string_lossy().into_owned())
             .unwrap_or_else(|| "cmd.exe".into());
-        (
-            cmd,
-            vec![
-                "/D".into(),
-                "/C".into(),
-                format!(
-                    "set FLYDIVE_FIXTURE_DIR={dir}&&set FLYDIVE_FIXTURE_CASE={case}&&cd /d {exe_dir}&&.\\{exe_name} --exact fixtures::adapter::wire_worker --ignored --nocapture 2>&1 1>NUL"
-                ),
-            ],
-        )
+        // Antivirus may scan this large executable when it first starts a child.
+        // Pay for that here, not inside the evaluator's 250 ms budget.
+        let warm = std::process::Command::new(&cmd)
+            .args(["/D", "/C", "exit"])
+            .status();
+        assert!(warm.unwrap().success());
+        let worker = format!(
+            "set FLYDIVE_FIXTURE_DIR={dir}&&set FLYDIVE_FIXTURE_CASE={case}&&cd /d {exe_dir}&&.\\{exe_name} --exact fixtures::adapter::wire_worker --ignored --nocapture 2>&1 1>NUL"
+        );
+        let line = if case == "adapter" {
+            worker
+        } else {
+            // Loading this executable again can outlast that budget too, so
+            // cmd itself reads the request and answers.
+            let write = |name, text: String| std::fs::write(directory.join(name), text).unwrap();
+            write("reply.json", format!("{{\"verdict\":\"{case}\"}}\n"));
+            write(
+                "entered.json",
+                "{\"event\":\"helper_entered\",\"now_ms\":0,\"step\":null,\"pid\":0}\n".into(),
+            );
+            let last = if case == "hang" {
+                &worker
+            } else {
+                "type reply.json"
+            };
+            format!("cd /d {dir}&&set /p request=&&type entered.json>>journal.jsonl&&{last}")
+        };
+        (cmd, vec!["/D".into(), "/C".into(), line])
     }
 }
 

@@ -748,7 +748,33 @@ fn legitimate_diagnostics_survive() {
     assert_eq!(f["authorization_required"], false);
 }
 
+/// These runs use the real desktop. Someone at the machine takes over by
+/// design, so repeat a run only when its own log proves that happened.
 async fn provider(dev: bool, success: bool) -> (Output, String) {
+    const ATTEMPTS: usize = 5;
+    for _ in 0..ATTEMPTS {
+        let (out, log, work) = provider_run(dev, success).await;
+        let taken_over = records(&log).iter().any(|r| {
+            r["fields"]["backend"] == "win32_low_level_hook"
+                && r["fields"]["source"] == "physical"
+                && r["fields"]["active_control"] == true
+        });
+        if !taken_over {
+            match work {
+                Some(Ok(())) => return (out, log),
+                Some(Err(panic)) => std::panic::resume_unwind(panic),
+                None => panic!("child exited before the provider replied: {out:?}"),
+            }
+        }
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    }
+    panic!("physical mouse or keyboard input interrupted all {ATTEMPTS} runs");
+}
+
+async fn provider_run(
+    dev: bool,
+    success: bool,
+) -> (Output, String, Option<std::thread::Result<()>>) {
     #[cfg(target_os = "macos")]
     let _capture_guard = {
         use flydive::desktop::{DesktopBackend, MacDesktop};
@@ -822,12 +848,20 @@ endpoint="http://{}/PRIVATE_CANARY/v1"
     };
     let mut process = tokio::process::Command::from(cmd);
     let output = process.kill_on_drop(true).output();
-    let (out, ()) = tokio::time::timeout(Duration::from_secs(10), async {
-        tokio::join!(output, work)
+    let work = futures::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(work));
+    let (out, work) = tokio::time::timeout(Duration::from_secs(10), async {
+        let (mut output, mut work) = (std::pin::pin!(output), std::pin::pin!(work));
+        tokio::select! {
+            out = &mut output => {
+                let grace = Duration::from_secs(1);
+                (out, tokio::time::timeout(grace, &mut work).await.ok())
+            }
+            served = &mut work => (output.await, Some(served)),
+        }
     })
     .await
     .unwrap();
-    (out.unwrap(), fs::read_to_string(log).unwrap())
+    (out.unwrap(), fs::read_to_string(log).unwrap(), work)
 }
 
 #[tokio::test]

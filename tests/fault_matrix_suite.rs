@@ -13,8 +13,13 @@ use fault::{
     http::{self, Fault},
     process::{self, Home},
 };
+use futures::FutureExt;
 use serde_json::{Value, json};
-use std::fs;
+use std::{
+    fs,
+    panic::{AssertUnwindSafe, resume_unwind},
+};
+use tokio::net::TcpListener;
 
 #[tokio::test]
 async fn f01_f07_http_status_is_visible_and_redacted() {
@@ -69,31 +74,53 @@ async fn drive(
     server: impl std::future::Future<Output = ()>,
 ) -> process::Report {
     let mut prompt = std::pin::pin!(prompt);
-    let mut server = std::pin::pin!(server);
-    tokio::select! {
+    let mut server = std::pin::pin!(AssertUnwindSafe(server).catch_unwind());
+    let (out, served) = tokio::select! {
         out = &mut prompt => {
-            if tokio::time::timeout(std::time::Duration::from_secs(2), &mut server)
-                .await
-                .is_err()
-            {
+            let grace = std::time::Duration::from_secs(2);
+            let Ok(served) = tokio::time::timeout(grace, &mut server).await else {
                 panic!(
                     "child exited before loopback peer completed: code={} stdout={:?} stderr={:?}",
                     out.code, out.stdout, out.stderr
                 );
-            }
-            out
+            };
+            (out, served)
         }
-        () = &mut server => prompt.await,
+        // A broken connection fails the peer first. Let the child finish, so
+        // its log can still say why it hung up.
+        served = &mut server => (prompt.await, served),
+    };
+    if let Err(panic) = served {
+        eprintln!("peer failed; child stderr={:?}", out.stderr);
+        resume_unwind(panic);
     }
+    out
+}
+
+/// Repeat a run only when its own log proves that a person interrupted it.
+async fn undisturbed(
+    run: impl AsyncFn(&Home, &TcpListener) -> process::Report,
+) -> (Home, TcpListener, process::Report) {
+    const ATTEMPTS: usize = 5;
+    for _ in 0..ATTEMPTS {
+        let (home, peer) = (Home::new(), fault::listen().await);
+        let out = AssertUnwindSafe(run(&home, &peer)).catch_unwind().await;
+        if !home.taken_over() {
+            return (home, peer, out.unwrap_or_else(|e| resume_unwind(e)));
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    }
+    panic!("physical mouse or keyboard input interrupted all {ATTEMPTS} runs");
 }
 
 async fn standalone(fault: Fault) {
     #[cfg(target_os = "macos")]
     let _capture_guard = process::macos_capture_guard().await;
-    let home = Home::new();
-    let peer = fault::listen().await;
-    home.configure(&http::config(&peer));
-    let out = drive(home.prompt(), fault.serve(&peer)).await;
+    let (home, peer, out) = undisturbed(async |home, peer| {
+        home.configure(&http::config(peer));
+        drive(home.prompt(), fault.serve(peer)).await
+    })
+    .await;
     no_requests(peer);
     if matches!(fault, Fault::Mixed) {
         out.exit(0);
@@ -294,15 +321,15 @@ async fn f13_f17_invalid_config_fails_before_startup() {
 async fn f14_zero_session_budget_blocks_before_upload() {
     #[cfg(target_os = "macos")]
     let _capture_guard = process::macos_capture_guard().await;
-    let listener = fault::listen().await;
-    let home = Home::new();
-    home.configure(&format!(
-        "{}\n[control]\nmax_session_micro_usd=0",
-        http::config(&listener)
-    ));
-    home.prompt()
-        .await
-        .failure("Session spending limit reached");
+    let (home, listener, out) = undisturbed(async |home, listener| {
+        home.configure(&format!(
+            "{}\n[control]\nmax_session_micro_usd=0",
+            http::config(listener)
+        ));
+        home.prompt().await
+    })
+    .await;
+    out.failure("Session spending limit reached");
     home.failure_records(1, "Brain", "Unavailable", None);
     #[cfg(target_os = "linux")]
     {
@@ -556,15 +583,16 @@ async fn f12_realtime_timeout_and_midstream_drop() {
     for drop_stream in [false, true] {
         #[cfg(target_os = "macos")]
         let _capture_guard = process::macos_capture_guard().await;
-        let listener = fault::listen().await;
-        let home = Home::new();
-        home.configure(&fault::realtime::config(
-            &listener,
-            768,
-            if drop_stream { 5 } else { 2 },
-        ));
-        let peer = fault::realtime::failure(&listener, drop_stream);
-        let out = drive(home.prompt(), fault::bounded(peer)).await;
+        let (home, listener, out) = undisturbed(async |home, listener| {
+            home.configure(&fault::realtime::config(
+                listener,
+                768,
+                if drop_stream { 5 } else { 2 },
+            ));
+            let peer = fault::realtime::failure(listener, drop_stream);
+            drive(home.prompt(), fault::bounded(peer)).await
+        })
+        .await;
         let reason = if drop_stream { "WebSocket" } else { "deadline" };
         out.failure(reason);
         let kind = if drop_stream { "Transport" } else { "Deadline" };

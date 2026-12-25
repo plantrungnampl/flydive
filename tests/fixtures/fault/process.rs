@@ -124,6 +124,22 @@ impl Home {
         records
     }
 
+    /// These runs use the real desktop. Someone at the machine takes over by
+    /// design, which the Windows hook records as physical input.
+    pub fn taken_over(&self) -> bool {
+        fs::read_dir(&self.logs).unwrap().any(|file| {
+            fs::read_to_string(file.unwrap().path())
+                .unwrap_or_default()
+                .lines()
+                .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+                .any(|r| {
+                    r["fields"]["backend"] == "win32_low_level_hook"
+                        && r["fields"]["source"] == "physical"
+                        && r["fields"]["active_control"] == true
+                })
+        })
+    }
+
     pub fn failure_records(&self, count: usize, stage: &str, kind: &str, code: Option<u16>) {
         let log = self.logs();
         let failures: Vec<_> = log
