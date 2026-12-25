@@ -45,6 +45,13 @@ pub(super) fn font_system() -> FontSystem {
                 break;
             }
         }
+        // Matching a new weight reads every face. Map the files once here, or
+        // each clone reopens all of them for each weight it draws.
+        let ids: Vec<_> = db.faces().map(|f| f.id).collect();
+        for id in ids {
+            // SAFETY: shaping already maps fonts read-only through this call.
+            unsafe { db.make_shared_face_data(id) };
+        }
         (locale, db)
     });
     FontSystem::new_with_locale_and_db(locale.clone(), db.clone())
@@ -1674,6 +1681,17 @@ mod tests {
             assert_eq!(layout.editor, rest.editor);
             assert_eq!(layout.stop, rest.stop);
         }
+    }
+
+    #[test]
+    fn cloned_font_systems_never_reopen_font_files() {
+        use cosmic_text::fontdb::Source;
+        let fonts = font_system();
+        let unread = fonts
+            .db()
+            .faces()
+            .find(|f| matches!(&f.source, Source::File(path) if std::fs::File::open(path).is_ok()));
+        assert!(unread.is_none(), "{unread:?}");
     }
 
     #[test]
