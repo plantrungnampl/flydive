@@ -216,7 +216,7 @@ impl RefusalCode {
                 "FlyDive stopped this step because it has no recent picture of the screen. Wait a moment, inspect the screen, then go on."
             }
             Self::InputUnavailable => {
-                "FlyDive did not send this input. It may first need a fresh look at the screen, so inspect the screen once, then choose the target again from the new screenshot. If it is refused again, do not repeat it. Tell the user what is left to do."
+                "FlyDive cannot send this input now, for example because an earlier key or button is still held. Wait a moment, inspect the screen, then try once more. If it is refused again, do not repeat it. Tell the user what is left to do."
             }
             Self::EntryEvidenceRequired => {
                 "FlyDive stopped this step because it could not confirm that the focused field is safe to type in. Click the field you mean, then try once more. If it is refused again, do not enter the text any other way. Ask the user to type it."
