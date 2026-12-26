@@ -66,7 +66,7 @@ Run the machine-readable diagnostic report first:
 flydive doctor --json
 ```
 
-If any check fails, review the single-line `fix` guidance in that entry with the user (for example, granting macOS Screen Recording and Accessibility permissions, installing Linux audio tools, or storing API keys locally without placing secrets in git or CLI flags).
+If any check fails, review the single-line `fix` guidance in that entry with the user (for example, granting macOS Screen Recording, Accessibility and Input Monitoring permissions, installing Linux audio tools, or storing API keys locally without placing secrets in git or CLI flags).
 
 ## 3. Connect FlyDive to a coding agent (non-destructive)
 

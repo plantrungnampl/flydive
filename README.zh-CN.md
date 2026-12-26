@@ -72,7 +72,7 @@ FlyDive 尚未发布预编译包。在 [GitHub Releases](https://github.com/plan
 | Linux ARM64 | [`flydive-aarch64-unknown-linux-gnu.tar.gz`](https://github.com/plantrungnampl/flydive/releases/latest/download/flydive-aarch64-unknown-linux-gnu.tar.gz) | `aarch64-unknown-linux-gnu` |
 
 - **Windows**：二进制尚未做 Authenticode 签名。校验 [`SHA256SUMS`](https://github.com/plantrungnampl/flydive/releases/latest/download/SHA256SUMS) 后，如出现 SmartScreen 提示，可点击「更多信息 -> 仍要运行」。
-- **macOS**：校验后执行 `xattr -d com.apple.quarantine "$(command -v flydive)"`，再授予「录屏」和「辅助功能」权限。详见 [docs/macos.md](docs/macos.md)。
+- **macOS**：校验后执行 `xattr -d com.apple.quarantine "$(command -v flydive)"`，再授予「录屏」、「辅助功能」和「输入监控」权限。详见 [docs/macos.md](docs/macos.md)。
 - **Linux X11 / Wayland**：发行包已启用 `--features wayland`，构建基线为 `GLIBC 2.39`（Ubuntu 24.04）。KDE Plasma 用户需先执行一次 `flydive register`。详见 [docs/wayland.md](docs/wayland.md)。
 
 </details>
@@ -137,7 +137,7 @@ FlyDive 分为四层：交互入口层（`ui`、`cli`、`mcp`、`uplink`、原�
 | --- | --- | --- | --- |
 | **Linux X11** | `13.8 MiB` | `5.74 ms` 1080p 截屏、`10.74 ms` Stop 响应、`24.83 ms` Dexter 指针 | 完整支持抓屏、输入、HUD 与本地确认；GPU Worker 为可选项 |
 | **Linux Wayland** | `13.8 MiB` | KWin `ScreenShot2` `21.24 ms`，Sway 动态缩放 `1.0 <-> 1.5` | 发行包已内置；未验证硬件指针来源的合成器保持 fail-closed（可用 `--session x11` 走 XWayland） |
-| **macOS Apple Silicon** | `10.2 MiB` | Apple M4 五类场景让权 `5.57–10.63 ms p50` | 首次运行清除隔离属性并授予录屏与辅助功能权限 |
+| **macOS Apple Silicon** | `10.2 MiB` | Apple M4 五类场景让权 `5.57–10.63 ms p50` | 首次运行清除隔离属性并授予录屏、辅助功能与输入监控权限 |
 | **Windows 10/11** | `11.4 MiB` | 100%/150% DPI 分层 HUD、托盘重启恢复、`~872 ms` 从 TUI 启动后台 | 多屏同时混合 DPI 支持规划在 `v0.4.x` |
 
 完整测试方法、Decider 评测和已知限制见 [docs/benchmarks.md](docs/benchmarks.md)。

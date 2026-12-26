@@ -72,7 +72,7 @@ O FlyDive ainda não tem binários pré-compilados. Até que apareçam em [GitHu
 | Linux ARM64 | [`flydive-aarch64-unknown-linux-gnu.tar.gz`](https://github.com/plantrungnampl/flydive/releases/latest/download/flydive-aarch64-unknown-linux-gnu.tar.gz) | `aarch64-unknown-linux-gnu` |
 
 - **Windows**: Ainda sem assinatura Authenticode; valide [`SHA256SUMS`](https://github.com/plantrungnampl/flydive/releases/latest/download/SHA256SUMS) e clique em **Mais informações -> Executar assim mesmo** se o SmartScreen aparecer.
-- **macOS**: Remova a quarentena (`xattr -d com.apple.quarantine "$(command -v flydive)"`) e libere Gravação de Tela e Acessibilidade. Veja [docs/macos.md](../macos.md).
+- **macOS**: Remova a quarentena (`xattr -d com.apple.quarantine "$(command -v flydive)"`) e libere Gravação de Tela, Acessibilidade e Monitoramento de Entrada. Veja [docs/macos.md](../macos.md).
 - **Linux X11 / Wayland**: Inclui `--features wayland` com base `GLIBC 2.39` (Ubuntu 24.04). No KDE Plasma execute `flydive register` uma vez. Veja [docs/wayland.md](../wayland.md).
 
 </details>
