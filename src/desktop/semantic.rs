@@ -139,6 +139,10 @@ pub trait SemanticProvider: Send + Sync {
     fn focused_input(&self) -> BoxFuture<'_, Result<Option<FocusedInput>, DesktopError>> {
         Box::pin(async { Ok(None) })
     }
+    /// The name of the control at a physical pixel, never of a text field.
+    fn label_at(&self, _: (i32, i32)) -> BoxFuture<'_, Result<Option<String>, DesktopError>> {
+        Box::pin(async { Ok(None) })
+    }
 }
 
 /// Use the native application identifier, never the window title or a substring.
@@ -344,6 +348,7 @@ pub struct SemanticCoordinator {
     entry: Capacity,
     /// A slow position query must never hold back the password check.
     position: Capacity,
+    label: Capacity,
 }
 
 impl SemanticCoordinator {
@@ -353,6 +358,7 @@ impl SemanticCoordinator {
             traversal: Capacity::default(),
             entry: Capacity::default(),
             position: Capacity::default(),
+            label: Capacity::default(),
         }
     }
 
@@ -427,6 +433,13 @@ impl SemanticProvider for SemanticCoordinator {
         Box::pin(
             self.position
                 .run(2 * STATELESS_TIMEOUT, || self.provider.focused_input()),
+        )
+    }
+
+    fn label_at(&self, point: (i32, i32)) -> BoxFuture<'_, Result<Option<String>, DesktopError>> {
+        Box::pin(
+            self.label
+                .run(2 * STATELESS_TIMEOUT, move || self.provider.label_at(point)),
         )
     }
 }

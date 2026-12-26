@@ -10131,3 +10131,69 @@ mod m1 {
         assert!(d.recorded().is_empty());
     }
 }
+
+/// Every way to end a click or a drag on a point of the screenshot.
+fn by_point() -> [Update; 4] {
+    let point = || Target::Point(NormPoint { x: 0.25, y: 0.75 });
+    let click = |target, count| {
+        Update::Ready(Action::Click {
+            target,
+            button: MouseButton::Left,
+            count,
+        })
+    };
+    [
+        click(point(), 1),
+        click(point(), 2),
+        click(
+            Target::Query(r#"{"bounds":{"x":139,"y":369,"width":2,"height":2}}"#.into()),
+            1,
+        ),
+        Update::Ready(Action::Drag {
+            from: Target::Point(NormPoint { x: 0.5, y: 0.5 }),
+            to: point(),
+        }),
+    ]
+}
+
+#[tokio::test]
+async fn a_click_by_point_asks_when_the_control_has_a_risky_name() {
+    for label in ["Xóa", "Gửi", "Delete"] {
+        for update in by_point() {
+            let io = Arc::new(Harness::default());
+            *io.label.lock().unwrap() = Some(label.into());
+            let control = io.start().await;
+            control.observe(CaptureRequest::default()).await.unwrap();
+            let id = review(&control, update.clone()).await;
+            assert!(io.applied.lock().unwrap().is_empty());
+            // The name decides about the end of the gesture only.
+            let points = io.labelled.lock().unwrap().clone();
+            assert_eq!(points.len(), 1);
+            assert!((139..=141).contains(&points[0].0), "{update:?} {points:?}");
+            assert!((369..=371).contains(&points[0].1), "{update:?} {points:?}");
+            io.confirm(id);
+            until_logged(&io, "apply").await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_click_by_point_runs_on_a_harmless_or_unknown_control() {
+    // An empty name stands for a lookup that failed.
+    for label in [Some("Mở"), Some("Save"), Some(""), None] {
+        for update in by_point() {
+            let io = Arc::new(Harness::default());
+            *io.label.lock().unwrap() = label.map(Into::into);
+            let control = io.start().await;
+            control.observe(CaptureRequest::default()).await.unwrap();
+            let result = submit(&control, update.clone()).await;
+            assert!(
+                !matches!(result, Ok(ResultMsg::Nack { .. })),
+                "{label:?} {update:?} {result:?}"
+            );
+            assert_eq!(control.status().await.unwrap().review_id, None);
+            assert!(!io.applied.lock().unwrap().is_empty(), "{result:?}");
+            assert_eq!(io.labelled.lock().unwrap().len(), 1);
+        }
+    }
+}

@@ -169,6 +169,12 @@ pub(super) trait Driver: Clone + Send + Sync + 'static {
     ) -> impl Future<Output = Result<TextEntryEvidence, DesktopError>> + Send {
         async { Ok(TextEntryEvidence::Unavailable) }
     }
+    fn label_at(
+        &self,
+        _point: (i32, i32),
+    ) -> impl Future<Output = Result<Option<String>, DesktopError>> + Send {
+        async { Ok(None) }
+    }
     fn focused_input(&self) -> impl Future<Output = Option<FocusedInput>> + Send {
         async { None }
     }
@@ -966,6 +972,9 @@ impl<D: Driver> DesktopBackend for D {
 
     fn text_entry_evidence(&self) -> BoxFuture<'_, Result<TextEntryEvidence, DesktopError>> {
         Box::pin(Driver::text_entry_evidence(self))
+    }
+    fn label_at(&self, point: (i32, i32)) -> BoxFuture<'_, Result<Option<String>, DesktopError>> {
+        Box::pin(Driver::label_at(self, point))
     }
     fn focused_input(&self) -> BoxFuture<'_, Option<FocusedInput>> {
         Box::pin(Driver::focused_input(self))

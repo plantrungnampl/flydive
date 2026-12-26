@@ -80,6 +80,9 @@ pub struct Harness {
     pub window: AtomicU64,
     pub entry: Option<TextEntryEvidence>,
     pub focused: Option<FocusedInput>,
+    /// The accessible name under every point. Empty makes the lookup fail.
+    pub label: Mutex<Option<String>>,
+    pub labelled: Mutex<Vec<(i32, i32)>>,
     pub fail_capture: AtomicBool,
     /// Returned once by the next action instead of applying it.
     pub fail_apply: Mutex<Option<DesktopError>>,
@@ -199,6 +202,17 @@ pub fn envelope(status: &ControlStatus) -> Envelope {
 impl DesktopBackend for Harness {
     fn focused_input(&self) -> BoxFuture<'_, Option<FocusedInput>> {
         Box::pin(std::future::ready(self.focused))
+    }
+
+    fn label_at(&self, point: (i32, i32)) -> BoxFuture<'_, Result<Option<String>, DesktopError>> {
+        self.labelled.lock().unwrap().push(point);
+        let label = self.label.lock().unwrap().clone();
+        Box::pin(async move {
+            match label {
+                Some(label) if label.is_empty() => Err(DesktopError::Backend("label".into())),
+                label => Ok(label),
+            }
+        })
     }
 
     fn text_entry_evidence(&self) -> BoxFuture<'_, Result<TextEntryEvidence, DesktopError>> {

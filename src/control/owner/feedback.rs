@@ -266,6 +266,10 @@ impl DesktopBackend for ActionFeedback {
         self.desktop.text_entry_evidence()
     }
 
+    fn label_at(&self, point: (i32, i32)) -> BoxFuture<'_, Result<Option<String>, DesktopError>> {
+        self.desktop.label_at(point)
+    }
+
     fn binding(&self) -> SurfaceBinding {
         self.desktop.binding()
     }

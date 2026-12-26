@@ -49,6 +49,7 @@ struct Limits {
 enum Query {
     FocusedEntry,
     FocusedInput,
+    LabelAt(i32, i32),
     Snapshot {
         binding: SurfaceBindingRef,
         topology_revision: u64,
@@ -65,6 +66,7 @@ enum Reply {
         protected: bool,
     },
     Input(Option<FocusedInput>),
+    Label(Option<String>),
     Snapshot(SemanticSnapshot),
     Unavailable(EntryReason),
 }
@@ -123,8 +125,10 @@ impl Client {
         let started = Instant::now();
         let (kind, timeout) = match &query {
             Query::FocusedEntry => (HelperKind::SemanticEntry, STATELESS_TIMEOUT),
-            // It only places a label, so a slow helper start may take longer.
-            Query::FocusedInput => (HelperKind::SemanticEntry, 2 * STATELESS_TIMEOUT),
+            // A slow helper start may take longer. Neither holds back a password check.
+            Query::FocusedInput | Query::LabelAt(..) => {
+                (HelperKind::SemanticEntry, 2 * STATELESS_TIMEOUT)
+            }
             Query::Snapshot { limits, .. } => (HelperKind::SemanticSnapshot, limits.timeout),
         };
         let mut config = HelperConfig::new(kind, self.executable.clone(), MAX_REQUEST, MAX_REPLY);
@@ -197,6 +201,19 @@ impl SemanticProvider for Client {
             }
         })
     }
+
+    fn label_at(&self, (x, y): (i32, i32)) -> BoxFuture<'_, Result<Option<String>, DesktopError>> {
+        Box::pin(async move {
+            match self.query(Query::LabelAt(x, y)).await? {
+                (_, Reply::Label(label)) => Ok(label),
+                // The reason is a fixed code. It names no window or control.
+                (_, Reply::Unavailable(reason)) => {
+                    Err(DesktopError::Unavailable(format!("UIA label: {reason:?}")))
+                }
+                _ => Err(transport_error(HelperError::Io)),
+            }
+        })
+    }
 }
 
 /// Call before CLI parsing, settings or runtime startup. Return the exit code
@@ -265,7 +282,7 @@ mod native {
     use super::*;
     use crate::desktop::win32;
     use windows::Win32::{
-        Foundation::{E_ACCESSDENIED, HWND},
+        Foundation::{E_ACCESSDENIED, HWND, POINT},
         System::{
             Com::{
                 CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
@@ -275,9 +292,10 @@ mod native {
         },
         UI::Accessibility::{
             CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationTreeWalker,
-            UIA_ComboBoxControlTypeId, UIA_DocumentControlTypeId, UIA_E_NOTSUPPORTED,
-            UIA_EditControlTypeId, UIA_HasKeyboardFocusPropertyId, UIA_IsPasswordPropertyId,
-            UIA_PROPERTY_ID,
+            UIA_ButtonControlTypeId, UIA_ComboBoxControlTypeId, UIA_DocumentControlTypeId,
+            UIA_E_NOTSUPPORTED, UIA_EditControlTypeId, UIA_HasKeyboardFocusPropertyId,
+            UIA_HyperlinkControlTypeId, UIA_IsPasswordPropertyId, UIA_MenuItemControlTypeId,
+            UIA_PROPERTY_ID, UIA_SplitButtonControlTypeId,
         },
     };
 
@@ -312,6 +330,7 @@ mod native {
         let reply = match request {
             Query::FocusedEntry => focused_entry(&uia),
             Query::FocusedInput => focused_input(&uia),
+            Query::LabelAt(x, y) => label_at(&uia, POINT { x, y }),
             Query::Snapshot {
                 binding,
                 topology_revision,
@@ -430,6 +449,58 @@ mod native {
                 protected,
             },
         )))
+    }
+
+    /// The name of the element at the point and of the button that contains it:
+    /// the point often hits the icon or the text inside a button.
+    fn label_at(uia: &IUIAutomation, point: POINT) -> Result<Reply, EntryReason> {
+        const PARENTS: usize = 4;
+        /// Longer text is content, such as a paragraph or a row of a mail list.
+        const LABEL_UNITS: usize = 60;
+        const BUTTON_UNITS: usize = 1024;
+        // Without this, a scaled display hits another control.
+        let _pixels = win32::gdi::PhysicalPixels::enter().map_err(|_| EntryReason::QueryFailed)?;
+        let mut element = unsafe { uia.ElementFromPoint(point) }.map_err(reason)?;
+        let walker = unsafe { uia.RawViewWalker() }.map_err(reason)?;
+        let mut names = Vec::new();
+        for level in 0..=PARENTS {
+            let kind = unsafe { element.CurrentControlType() }.map_err(reason)?;
+            // Their names can hold what the person typed.
+            if [
+                UIA_EditControlTypeId,
+                UIA_DocumentControlTypeId,
+                UIA_ComboBoxControlTypeId,
+            ]
+            .contains(&kind)
+            {
+                break;
+            }
+            let button = [
+                UIA_ButtonControlTypeId,
+                UIA_SplitButtonControlTypeId,
+                UIA_MenuItemControlTypeId,
+                UIA_HyperlinkControlTypeId,
+            ]
+            .contains(&kind);
+            if (button || level == 0)
+                && !boolean(uia, &element, UIA_IsPasswordPropertyId, || true).unwrap_or_default()
+            {
+                let name = unsafe { element.CurrentName() }.map_err(reason)?;
+                if !name.is_empty() && (button || name.len() <= LABEL_UNITS) {
+                    names.push(String::from_utf16_lossy(
+                        &name[..name.len().min(BUTTON_UNITS)],
+                    ));
+                }
+            }
+            if button {
+                break;
+            }
+            match unsafe { walker.GetParentElement(&element) } {
+                Ok(parent) => element = parent,
+                Err(_) => break,
+            }
+        }
+        Ok(Reply::Label((!names.is_empty()).then(|| names.join("\n"))))
     }
 
     fn focused_entry(uia: &IUIAutomation) -> Result<Reply, EntryReason> {

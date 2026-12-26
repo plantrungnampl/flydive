@@ -305,6 +305,11 @@ pub trait DesktopBackend: Send + Sync {
     fn text_entry_evidence(&self) -> BoxFuture<'_, Result<TextEntryEvidence, DesktopError>> {
         Box::pin(async { Ok(TextEntryEvidence::Unavailable) })
     }
+    /// The accessible name of the control at a physical pixel. None when it
+    /// has none, or when the platform cannot tell. Never log it.
+    fn label_at(&self, _point: (i32, i32)) -> BoxFuture<'_, Result<Option<String>, DesktopError>> {
+        Box::pin(async { Ok(None) })
+    }
     /// Where the focused text field is, never what it holds. None when unknown.
     fn focused_input(&self) -> BoxFuture<'_, Option<FocusedInput>> {
         Box::pin(async { None })

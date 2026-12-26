@@ -1,9 +1,9 @@
 use super::{Action, ControlError, Duration, Reason, Target, Update, Work, gate};
 use crate::control::ExecutionMode;
-use crate::desktop::TextEntryEvidence;
+use crate::desktop::{DesktopError, TextEntryEvidence};
 use crate::models::{
     ModelError, RiskEscalation, RiskInput,
-    motor::{is_explicit, is_explicit_query},
+    motor::{is_explicit, is_explicit_query, resolve_explicit},
 };
 
 /// Points and pixel bounds refer to the frame the model saw. Descriptive
@@ -62,6 +62,20 @@ pub(super) struct SafetyAdmission {
     pub review_id: u64,
     pub repeated: bool,
     pub visual_context: bool,
+}
+
+/// Where a click or a drag given by coordinates ends.
+fn end_point(update: &Update) -> Option<Target> {
+    let target = match update {
+        Update::Ready(Action::Click { target, .. } | Action::Drag { to: target, .. }) => {
+            target.clone()
+        }
+        Update::SemanticAction { intent, target, .. } if intent.eq_ignore_ascii_case("click") => {
+            Target::Query(target.clone())
+        }
+        _ => return None,
+    };
+    (!matches!(target, Target::Node(_)) && is_explicit(&target)).then_some(target)
 }
 
 // A risk check needs fresh evidence without replacing a caller's observation.
@@ -142,6 +156,38 @@ impl SafetyAdmission {
         }
     }
 
+    /// Coordinates say nothing about the control they hit, so ask the system
+    /// for its name. A failed lookup changes nothing. Never log the name.
+    async fn risky_label(&self, update: &Update, work: &mut Work) -> Result<bool, ControlError> {
+        let Some(target) = end_point(update) else {
+            return Ok(false);
+        };
+        if work.binding.kind != crate::surface::SurfaceKind::Native {
+            return Ok(false);
+        }
+        let screen = match &work.last {
+            Some(frame) => frame.bounds,
+            None => work.capture(work.capture_request.clone()).await?.bounds,
+        };
+        let Ok(Some((point, _))) = resolve_explicit(&target, screen) else {
+            return Ok(false);
+        };
+        let Ok(pixel) = point.to_pixel(screen) else {
+            return Ok(false);
+        };
+        let code = match work.wait(work.desktop.label_at(pixel)).await {
+            Ok(Some(label)) => return Ok(gate::destructive(&label)),
+            Ok(None) => "no_name",
+            Err(ControlError::Desktop(DesktopError::Cancelled)) => {
+                return Err(DesktopError::Cancelled.into());
+            }
+            Err(ControlError::Desktop(_)) => "lookup_failed",
+            Err(error) => return Err(error),
+        };
+        tracing::info!(target: "flydive::control", code, "click_label_unknown");
+        Ok(false)
+    }
+
     async fn safety(
         &self,
         update: &Update,
@@ -210,7 +256,7 @@ impl SafetyAdmission {
         } else if gate::single_backspace(update) {
             !gate::editable(&work.capture(work.capture_request.clone()).await?)
         } else {
-            gate::requires_review(update)
+            gate::requires_review(update) || self.risky_label(update, work).await?
         };
         // A decider never receives an opportunity to waive the mandatory floor.
         if !floor {
