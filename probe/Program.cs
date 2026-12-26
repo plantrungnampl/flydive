@@ -92,22 +92,11 @@ static class P{
  static void Two(){var w=new Post(false);
   var ui=new Thread(()=>{sink=new WF.Form{Text="SINK",StartPosition=WF.FormStartPosition.Manual,Left=700,Top=400,Width=300,Height=340,AllowDrop=true,TopMost=true};sink.DragEnter+=(s,e)=>{lock(drops)drops.Add("enter");e.Effect=e.AllowedEffect;};sink.DragDrop+=(s,e)=>{lock(drops)drops.Add("DROP");};
    shield=new WF.Form{FormBorderStyle=WF.FormBorderStyle.None,StartPosition=WF.FormStartPosition.Manual,Left=868,Top=668,Width=64,Height=64,Opacity=0.01,TopMost=true,ShowInTaskbar=false};sink.Show();WF.Application.Run();});ui.SetApartmentState(ApartmentState.STA);ui.Start();ui.IsBackground=true;
-  string D(){lock(drops){var t=string.Join(",",drops);drops.Clear();return t;}}
+  string D(){lock(drops){string t=string.Join(",",drops);drops.Clear();return t;}}
   Browser(new Uri(Path.GetFullPath("probe/page.html")).AbsoluteUri,"a");var h=WaitWin(x=>{var t=Txt(x);return Cls(x).StartsWith("Chrome_Widget")&&(t=="page"||t.StartsWith("L"));});Thread.Sleep(2500);Fg(h);
   var o=new PT();foreach(var c in Kids(h))if(Cls(c)=="Chrome_RenderWidgetHostHWND"){ClientToScreen(c,ref o);break;}SetCursorPos(900,700);Thread.Sleep(200);Seen();
   void R(string n,string extra=""){Thread.Sleep(600);Log($"{n} cursor[{Seen()}] {extra} drops[{D()}] :: {Txt(h)}");}
   Log("=== chrome2");
-  Dbl(o.x+100,o.y+100);R("dblclk-msg");
-  // real cursor over the same page, resting, then moving
-  SetCursorPos(o.x+250,o.y+30);Thread.Sleep(300);Seen();Drag(w,o.x+40,o.y+200,o.x+240,o.y+260);R("drag, real cursor resting on page");
-  var j=new Thread(()=>{for(int i=0;i<20;i++){SetCursorPos(o.x+250-i,o.y+30);Thread.Sleep(15);}});j.Start();Drag(w,o.x+40,o.y+200,o.x+240,o.y+260);j.Join();R("drag, real cursor moving");
-  SetCursorPos(900,700);Thread.Sleep(300);Seen();
-  Click(w,o.x+380,o.y+90);Thread.Sleep(600);var sel=Act(o.x+360,o.y+120);Click(w,o.x+360,o.y+125);R("select",sel);
-  Drag(w,o.x+350,o.y+30,o.x+100,o.y+100);R("link drag");
-  Drag(w,o.x+350,o.y+160,o.x+100,o.y+100);R("box drag");
-  shield.Invoke((Action)(()=>shield.Show()));Fg(h);Thread.Sleep(300);
-  Drag(w,o.x+350,o.y+30,o.x+100,o.y+100);R("link drag+shield");Drag(w,o.x+350,o.y+160,o.x+100,o.y+100);R("box drag+shield");Click(w,o.x+100,o.y+100);R("click after");
-  shield.Invoke((Action)(()=>shield.Hide()));
   Log("=== winforms2");Process.Start(Environment.ProcessPath,"wf");var f=WaitWin(x=>Txt(x).StartsWith("WF"));Thread.Sleep(1200);
   Log("chrome refront: "+SetForegroundWindow(h)+" "+(GetForegroundWindow()==h));Log("wf front: "+SetForegroundWindow(f)+" "+(GetForegroundWindow()==f));Fg(f);h=f;ClientToScreen(f,ref o);o=new PT();ClientToScreen(f,ref o);Seen();
   Log(Act(o.x+100,o.y+100));Dbl(o.x+100,o.y+100);R("dblclk-msg");
@@ -115,6 +104,11 @@ static class P{
   Click(w,o.x+380,o.y+120,1);Thread.Sleep(500);var m=WaitWin(x=>Cls(x)=="#32768");RC r;GetWindowRect(m,out r);Log($"menu {r.l},{r.t},{r.r},{r.b} "+Act(r.l+30,r.b-15));Click(w,r.l+30,r.b-15);Thread.Sleep(400);Log("menu still open: "+IsWindowVisible(m));keybd_event(0x1b,0,0,IntPtr.Zero);keybd_event(0x1b,0,2,IntPtr.Zero);R("menu");Click(w,o.x+380,o.y+120);R("sel after menu");
   Log("=== settings");Process.Start(new ProcessStartInfo("ms-settings:"){UseShellExecute=true});var st=WaitWin(x=>Txt(x)=="Settings");Thread.Sleep(5000);if(st!=IntPtr.Zero){MoveWindow(st,0,0,1000,700,true);Thread.Sleep(800);Fg(st);Log(Act(120,300));foreach(var y in new[]{260,300,340,380}){var b=Grab();Click(w,120,y);Thread.Sleep(900);Log("post y"+y+" "+Diff(b));}{var b=Grab();var rr=new Real();Click(rr,120,340);Thread.Sleep(900);Log("real "+Diff(b));}}else Log("no settings window");
   Log("taskbar "+Act(500,755));
+  foreach(var pr in Process.GetProcessesByName("SystemSettings"))pr.Kill();
+  Log("=== explorer");Directory.CreateDirectory("C:\\zz\\aaa");Directory.CreateDirectory("C:\\zz\\bbb");Process.Start("explorer.exe","C:\\zz");var ex=WaitWin(x=>Cls(x)=="CabinetWClass");Thread.Sleep(3500);
+  if(ex==IntPtr.Zero)Log("none");else{MoveWindow(ex,0,0,1000,700,true);Thread.Sleep(800);Fg(ex);foreach(var c in Kids(ex)){RC q;GetWindowRect(c,out q);if(IsWindowVisible(c)&&q.r-q.l>200&&q.b-q.t>200)Log("  "+Cls(c)+" "+q.l+","+q.t+","+q.r+","+q.b);}
+   foreach(var y in new[]{190,215,240,265}){var b=Grab();Click(w,420,y);Thread.Sleep(500);Log("post y"+y+" "+Act(420,y)+" "+Diff(b));}
+   foreach(var y in new[]{190,215,240}){Dbl(420,y);Thread.Sleep(900);Log("dbl y"+y+" title "+Txt(ex));}}
  }
  static void Let<T>(this T t,Action<T> a)=>a(t);
  static List<IntPtr> Kids(IntPtr h){var l=new List<IntPtr>();EnumChildWindows(h,(c,_)=>{l.Add(c);return true;},IntPtr.Zero);return l;}
