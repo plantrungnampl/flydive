@@ -2578,6 +2578,64 @@ mod native_contract {
     }
 
     #[tokio::test]
+    #[ignore = "requires an interactive Windows session with UI Automation"]
+    async fn supervised_uia_helper_names_the_button_under_a_point_but_no_text_field() {
+        for (class, text, expected) in [
+            (w!("BUTTON"), "Xóa", json!({"Label": "Xóa"})),
+            (w!("BUTTON"), "Gửi", json!({"Label": "Gửi"})),
+            (w!("BUTTON"), "Delete", json!({"Label": "Delete"})),
+            (w!("BUTTON"), "Mở", json!({"Label": "Mở"})),
+            (w!("EDIT"), SECRET, json!({"Label": null})),
+        ] {
+            let class = class as usize;
+            let (ready, center) = mpsc::sync_channel(1);
+            let (close, closed) = mpsc::channel::<()>();
+            let thread = std::thread::spawn(move || unsafe {
+                SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+                let text: Vec<u16> = text.encode_utf16().chain([0]).collect();
+                // Shown without activation, so it never takes the keyboard.
+                let hwnd = CreateWindowExW(
+                    WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+                    class as *const u16,
+                    text.as_ptr(),
+                    WS_POPUP | WS_VISIBLE,
+                    300,
+                    300,
+                    160,
+                    60,
+                    null_mut(),
+                    null_mut(),
+                    null_mut(),
+                    null(),
+                );
+                assert!(!hwnd.is_null());
+                let mut r = RECT::default();
+                assert_ne!(GetWindowRect(hwnd, &mut r), 0);
+                ready
+                    .send(((r.left + r.right) / 2, (r.top + r.bottom) / 2))
+                    .unwrap();
+                let mut msg = MSG::default();
+                while closed.recv_timeout(Duration::from_millis(3))
+                    == Err(mpsc::RecvTimeoutError::Timeout)
+                {
+                    while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
+                        TranslateMessage(&msg);
+                        DispatchMessageW(&msg);
+                    }
+                }
+                DestroyWindow(hwnd);
+            });
+            let (x, y) = center.recv_timeout(Duration::from_secs(5)).unwrap();
+            let started = std::time::Instant::now();
+            let reply = uia_query(HelperKind::SemanticEntry, json!({"LabelAt": [x, y]})).await;
+            eprintln!("lookup took {:?}", started.elapsed());
+            drop(close);
+            thread.join().unwrap();
+            assert_eq!(reply, expected, "{text}");
+        }
+    }
+
+    #[tokio::test]
     #[ignore = "requires interactive Windows UIA; class-only exclusion regression"]
     async fn uia_class_exclusion_matches_native_app_coverage() {
         let desktop = Win32Desktop::new().unwrap();

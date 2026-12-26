@@ -1268,7 +1268,12 @@ fn takeover_is_independent() {
             let log = fs::read_to_string(path).unwrap();
             assert!(!log.contains(PRIVATE) && !log.contains("987654"), "{log}");
             if level == "warn" {
-                assert!(log.is_empty(), "{log}");
+                // The default log says only why the request paused, in codes.
+                for record in records(&log) {
+                    let f = &record["fields"];
+                    assert_eq!(f["message"], "request_paused", "{log}");
+                    assert_eq!(f["cause"], "physical_takeover", "{log}");
+                }
             } else {
                 let lines = records(&log);
                 let event = lines
