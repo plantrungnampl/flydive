@@ -417,7 +417,11 @@ fn primary_button_swap_exchanges_only_left_and_right() {
 fn only_windows_that_take_mouse_messages_are_sent_them() {
     use win32_plan::{MouseInput::*, button_message, drags_by_message, mouse_input};
     for (hit, root, expected) in [
-        ("Chrome_RenderWidgetHostHWND", "Chrome_WidgetWin_1", Messages),
+        (
+            "Chrome_RenderWidgetHostHWND",
+            "Chrome_WidgetWin_1",
+            Messages,
+        ),
         ("DirectUIHWND", "CabinetWClass", Messages),
         ("#32768", "#32768", Messages),
         // A classic control inside a modern window still takes messages.

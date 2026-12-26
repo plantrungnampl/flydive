@@ -1,0 +1,10 @@
+<!doctype html><title>page</title>
+<style>body{margin:0;font:16px sans-serif}canvas{position:absolute;left:0;top:0;width:300px;height:300px;background:#eef;touch-action:none}
+a,select,b{position:absolute;left:320px}a{top:20px}select{top:80px;width:120px}b{top:140px;width:120px;height:40px;background:#cfc}</style>
+<canvas></canvas><a href="https://example.com/">draggable link</a><select><option>one<option>two<option>three</select><b draggable=true>box</b>
+<script>let log=[],n=0;function put(s){log.push(s);document.title='L'+(++n)+' '+log.slice(-12).join(' ')}
+const c=document.querySelector('canvas');let mv=[];
+for(const t of ['pointerdown','pointerup','pointercancel','dblclick','lostpointercapture'])c.addEventListener(t,e=>{put(t.replace('pointer','')+e.button+'/'+e.buttons+'@'+Math.round(e.clientX)+','+Math.round(e.clientY)+(mv.length?' mv['+mv.join(';')+']':''));mv=[];if(t=='pointerdown')c.setPointerCapture(e.pointerId)});
+c.addEventListener('pointermove',e=>mv.push(e.buttons+'@'+Math.round(e.clientX)));
+document.querySelector('select').onchange=e=>put('SEL:'+e.target.value);
+for(const t of ['dragstart','dragend'])document.addEventListener(t,e=>put(t+(e.dataTransfer?e.dataTransfer.dropEffect:'')));</script>
