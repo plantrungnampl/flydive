@@ -3495,6 +3495,61 @@ async fn brain_receives_a_fresh_observation_after_unverified_text_entry() {
 }
 
 #[tokio::test]
+async fn a_step_refused_for_a_changed_screen_returns_a_fresh_frame_and_is_not_repeated() {
+    for (check, code) in [
+        (flydive::desktop::CheckResult::Changed, "stale_target"),
+        (
+            flydive::desktop::CheckResult::Unavailable,
+            "preflight_unavailable",
+        ),
+    ] {
+        let io = Arc::new(Harness::default());
+        let control = io.start().await;
+        control.command("write".into()).await.unwrap();
+        until_inputs(&io, 2).await;
+        let first = control.status().await.unwrap();
+        io.preflight.lock().unwrap().push_back(check);
+        let (_, brain) = io.brains.lock().unwrap()[0].clone();
+        let key = Update::Ready(Action::Key {
+            chord: vec!["Tab".into()],
+        });
+        brain
+            .unbounded_send(BrainEvent::Update {
+                envelope: envelope(&first),
+                update: key.clone(),
+            })
+            .unwrap();
+        until_inputs(&io, 4).await;
+        let second = control.status().await.unwrap();
+        assert!(second.observation_id > first.observation_id);
+        {
+            let inputs = io.brain_inputs.lock().unwrap();
+            assert!(
+                matches!(&inputs[2], BrainInput::ToolResult { result: ResultMsg::Failed(reason), .. } if reason == code)
+            );
+            assert!(
+                matches!(&inputs[3], BrainInput::Observation { observation, .. }
+                if Some(observation.observation_id) == second.observation_id)
+            );
+        }
+        assert!(io.applied.lock().unwrap().is_empty());
+
+        // The next step starts from the new frame and goes through.
+        brain
+            .unbounded_send(BrainEvent::Update {
+                envelope: envelope(&second),
+                update: key,
+            })
+            .unwrap();
+        until_inputs(&io, 6).await;
+        assert!(matches!(
+            io.applied.lock().unwrap().as_slice(),
+            [(id, Primitive::Key { .. })] if Some(*id) == second.observation_id
+        ));
+    }
+}
+
+#[tokio::test]
 async fn post_action_capture_failure_invalidates_the_old_frame_without_repeating_input() {
     let io = Arc::new(Harness::default());
     let control = io.start().await;

@@ -327,6 +327,23 @@ impl Work {
             })
     }
 
+    /// A step refused because the screen changed must not leave the model with
+    /// the screenshot from before the change. It would aim every later step at
+    /// a window that is no longer there. The refused step is never repeated.
+    pub(super) async fn refresh_after_refusal(&mut self) {
+        let refusal = self
+            .attempt
+            .as_ref()
+            .and_then(|a| a.progress.lock().unwrap().refusal);
+        if matches!(
+            refusal,
+            Some(RefusalCode::StaleTarget | RefusalCode::PreflightUnavailable)
+        ) && self.capture(self.capture_request.clone()).await.is_err()
+        {
+            tracing::warn!(target: "flydive::control", "refresh_after_refusal_failed");
+        }
+    }
+
     pub(super) async fn apply_now(
         &self,
         id: u64,
@@ -1048,6 +1065,9 @@ impl Work {
                             started_at,
                             completed_at: Instant::now(),
                         };
+                        if cfg!(target_os = "macos") {
+                            native::settle_foreground(self, &before).await?;
+                        }
                         let win32 = cfg!(windows)
                             || self.desktop.capabilities().intervention.is_some_and(|cap| {
                                 cap.source == InterventionSource::Win32LowLevelHook

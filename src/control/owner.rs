@@ -1878,6 +1878,9 @@ impl Owner {
                     review_id: admission.review_id,
                 });
             }
+            if reply.tool.is_some() && !matches!(result, Ok(AdmissionDecision::Allow)) {
+                work.refresh_after_refusal().await;
+            }
             // Settle the previous deferred comparison against this action's
             // pre-frame. Its post-frame must count only toward the current input.
             if outstanding
@@ -2071,6 +2074,9 @@ impl Owner {
                 Ok(result)
             }
             .await;
+            if result.is_err() && reply.tool.is_some() {
+                work.refresh_after_refusal().await;
+            }
             if reply.external
                 && let Some(frame) = reply.post_frame.take()
             {
