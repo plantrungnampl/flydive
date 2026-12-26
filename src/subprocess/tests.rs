@@ -192,7 +192,12 @@ mod unix {
         let (parent, descendant) = reply.split_at(10);
         let pids: [i32; 2] = [parent.parse().unwrap(), descendant.parse().unwrap()];
         let start = Instant::now();
-        helper.send(vec![b'\n']).await.unwrap();
+        // The parent can be gone before `send` returns, which then says so.
+        let sent = helper.send(vec![b'\n']).await;
+        assert!(
+            matches!(sent, Ok(()) | Err(HelperError::Exited)),
+            "{sent:?}"
+        );
         assert_eq!(helper.receive().await, Err(HelperError::Exited));
         for pid in pids {
             while unsafe { libc::kill(pid, 0) } == 0 {
