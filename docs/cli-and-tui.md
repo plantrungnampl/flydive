@@ -92,7 +92,7 @@ When an action requires local approval while trusted confirmation is unavailable
 
 ### Operational logging flags
 
-Use `--log <SPEC>` (for example `warn,control=debug`), `--log-format text|jsonl`, and `--log-file <PATH>` to control operational logs. `flydive daemon logs` reads the bounded rotated log without opening a writer lock. Management and interactive client commands (`ui`, `daemon stop`, `daemon status`, `session`, `record`, and `mcp`) default to `stderr` unless `--log-file` is passed explicitly, so they do not seize the daemon's configured log lock, and `daemon stop` falls back to `stderr` if opening a requested log file fails.
+Use `--log <SPEC>` (for example `warn,control=debug`), `--log-format text|jsonl`, and `--log-file <PATH>` to control operational logs. `flydive run` writes to `~/.config/flydive/run/run.log` unless a file is configured, and prints the path when it starts. If that default file cannot be opened, for example because another `flydive run` holds it, the logs go to `stderr`. `flydive daemon logs` reads the bounded rotated log without opening a writer lock. Management and interactive client commands (`ui`, `daemon stop`, `daemon status`, `session`, `record`, and `mcp`) default to `stderr` unless `--log-file` is passed explicitly, so they do not seize the daemon's configured log lock, and `daemon stop` falls back to `stderr` if opening a requested log file fails.
 
 ## 5. MCP desktop tools (`flydive mcp`)
 

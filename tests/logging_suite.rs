@@ -1396,3 +1396,279 @@ fn takeover_is_independent() {
     lock.push(".lock");
     fs::File::open(lock).unwrap().lock().unwrap();
 }
+
+#[test]
+fn run_keeps_a_private_log_file_by_default() {
+    const NO_BRAIN: &str = "[routing]\nbrain='disabled'\nspeech='disabled'\n";
+    let run = |home: &Path, settings: &str, extra: &[&str]| {
+        let cfg = config(home, &format!("{NO_BRAIN}{settings}"));
+        binary(home)
+            .arg("--config")
+            .arg(cfg)
+            .args(["--log", "app=debug", "run", "--headless", "--text-only"])
+            .args(extra)
+            .output()
+            .unwrap()
+    };
+    let dir = tempdir().unwrap();
+    let home = dir.path();
+    let log = home.join(".config/flydive/run/run.log");
+    let out = run(home, "", &[]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        fs::read_to_string(&log)
+            .unwrap()
+            .contains("logging_started")
+    );
+    assert!(!stderr.contains("logging_started"), "{stderr}");
+    let shown = stderr
+        .lines()
+        .find_map(|line| line.strip_prefix("Log file: "))
+        .unwrap_or_else(|| panic!("no log path in {stderr}"));
+    assert_eq!(
+        fs::canonicalize(shown).unwrap(),
+        fs::canonicalize(&log).unwrap()
+    );
+    assert!(!String::from_utf8_lossy(&out.stdout).contains("Log file"));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            fs::metadata(&log).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+
+    // Other commands, an explicit file and disabled files keep their meaning.
+    for (settings, extra, file) in [
+        (
+            "[logging]\nfile='chosen.log'\n",
+            &[][..],
+            Some("chosen.log"),
+        ),
+        ("", &["--log-file", "flag.log"], Some("flag.log")),
+        ("[logging]\nmax_file_bytes=0\n", &[], None),
+    ] {
+        let dir = tempdir().unwrap();
+        let out = run(dir.path(), settings, extra);
+        let folder = dir.path().join(".config/flydive/run");
+        assert!(!folder.join("run.log").exists());
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(stderr.contains("Log file: "), file.is_some(), "{stderr}");
+        if let Some(file) = file {
+            assert!(folder.join(file).exists());
+        } else {
+            assert!(stderr.contains("logging_started"));
+        }
+    }
+    let dir = tempdir().unwrap();
+    checked(binary(dir.path()).arg("usage").output().unwrap());
+    assert!(!dir.path().join(".config/flydive/run/run.log").exists());
+}
+
+#[test]
+fn an_unusable_default_log_never_stops_run() {
+    let dir = tempdir().unwrap();
+    let home = dir.path();
+    // A folder in the place of the file cannot be opened as one.
+    fs::create_dir_all(home.join(".config/flydive/run/run.log")).unwrap();
+    let cfg = config(home, "[routing]\nbrain='disabled'\nspeech='disabled'\n");
+    let run = |file: Option<&str>| {
+        let mut cmd = binary(home);
+        cmd.arg("--config").arg(&cfg).args([
+            "--log",
+            "app=debug",
+            "run",
+            "--headless",
+            "--text-only",
+        ]);
+        if let Some(file) = file {
+            cmd.args(["--log-file", file]);
+        }
+        String::from_utf8(cmd.output().unwrap().stderr).unwrap()
+    };
+    let stderr = run(None);
+    assert!(stderr.contains("Using stderr") && stderr.contains("logging_started"));
+    // The user chose this one, so its failure is still an error.
+    let stderr = run(Some("run.log"));
+    assert!(
+        stderr.contains("Could not start the log writer"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("logging_started"));
+}
+
+/// Each case submits one action that must fail, full of private text.
+#[test]
+fn failed_actions_are_explained_without_their_content() {
+    use flydive::{
+        control::{ControlHandle, ControlRuntime, GrantOwner},
+        desktop::DesktopError,
+        models::{Check, Ctx, ModelBundle, ModelError, NoopDecider, Verdict, Verify},
+        telemetry::{TelemetryEvent, TelemetrySink},
+    };
+    struct Contradicting;
+    impl Verify for Contradicting {
+        fn assess(
+            &self,
+            _: Ctx,
+            _: Check,
+        ) -> futures::future::BoxFuture<'static, Result<Verdict, ModelError>> {
+            Box::pin(async {
+                Ok(Verdict::Contradicted {
+                    reason: PRIVATE.into(),
+                })
+            })
+        }
+    }
+    #[derive(Default)]
+    struct History(std::sync::Mutex<Vec<String>>);
+    impl TelemetrySink for History {
+        fn record(&self, event: TelemetryEvent) -> io::Result<()> {
+            if let TelemetryEvent::History(record) = event {
+                self.0
+                    .lock()
+                    .unwrap()
+                    .push(serde_json::to_string(&record).unwrap());
+            }
+            Ok(())
+        }
+    }
+
+    const NAME: &str = "failed_actions_are_explained_without_their_content";
+    if std::env::var_os(CHILD).is_none() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("actions.log");
+        checked(
+            probe(NAME, dir.path())
+                .env("LOG_PATH", &path)
+                .output()
+                .unwrap(),
+        );
+        let log = fs::read_to_string(path).unwrap();
+        assert!(!log.contains(PRIVATE), "{log}");
+        let failed: Vec<Value> = records(&log)
+            .into_iter()
+            .filter(|r| r["fields"]["message"] == "action_failed")
+            .collect();
+        let seen: Vec<_> = failed
+            .iter()
+            .map(|r| {
+                let f = &r["fields"];
+                assert_eq!(r["level"], "WARN");
+                assert_eq!(f["step"], 1);
+                assert!(f["session_tag"].is_string() && f["turn"].is_number());
+                assert!(!f["detail"].as_str().unwrap().is_empty());
+                (
+                    f["action"].as_str().unwrap().to_owned(),
+                    f["reason"].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect();
+        let expected = [
+            ("text", "desktop_error"),
+            ("click", "not_confirmed"),
+            ("semantic_action", "invalid_request"),
+            ("click", "stale_observation"),
+        ]
+        .map(|(a, r)| (a.to_owned(), r.to_owned()));
+        assert_eq!(seen, expected, "{log}");
+        return;
+    }
+    let path = PathBuf::from(std::env::var_os("LOG_PATH").unwrap());
+    let guard = install("warn", LogFormat::Jsonl, Some(path), 65536);
+    current().block_on(async {
+        let history = Arc::new(History::default());
+        for update in [
+            Update::Ready(Action::Text(PRIVATE.into())),
+            Update::Ready(Action::Click {
+                target: Target::Query(PRIVATE.into()),
+                button: desktop::MouseButton::Left,
+                count: 1,
+            }),
+            Update::SemanticAction {
+                intent: PRIVATE.into(),
+                target: PRIVATE.into(),
+                expected_effect: PRIVATE.into(),
+            },
+        ] {
+            let io = Arc::new(support::Harness::default());
+            if matches!(update, Update::Ready(Action::Text(_))) {
+                *io.fail_apply.lock().unwrap() =
+                    Some(DesktopError::Backend(format!("{PRIVATE} device")));
+            }
+            let owner = ControlHandle::start_with_runtime(
+                support::config(),
+                io.clone(),
+                io.clone(),
+                Some(io.clone()),
+                ModelBundle {
+                    decider: Arc::new(NoopDecider),
+                    speech: io.clone(),
+                    brain: io.clone(),
+                    motor: io.clone(),
+                    verify: Arc::new(Contradicting),
+                    capabilities: Default::default(),
+                },
+                ControlRuntime {
+                    telemetry: Some((history.clone(), "test".into(), "test".into())),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+            let status = owner.status().await.unwrap();
+            let _ = owner
+                .submit_with_owner(GrantOwner::Mcp, support::envelope(&status), update)
+                .await;
+            owner.stop().await.unwrap();
+        }
+        // A model's action that is refused before it is admitted.
+        let io = Arc::new(support::Harness::default());
+        let owner = io.start().await;
+        owner.command(PRIVATE.into()).await.unwrap();
+        let brain = io.brains.lock().unwrap()[0].1.clone();
+        let mut envelope = support::envelope(&owner.status().await.unwrap());
+        envelope.observation_id = Some(987_654);
+        brain
+            .unbounded_send(BrainEvent::Update {
+                envelope,
+                update: Update::Ready(Action::Click {
+                    target: Target::Query(PRIVATE.into()),
+                    button: desktop::MouseButton::Left,
+                    count: 1,
+                }),
+            })
+            .unwrap();
+        let refused = || {
+            io.brain_inputs.lock().unwrap().iter().any(|input| {
+                matches!(input, BrainInput::ToolResult { result, .. }
+                    if matches!(result, control::ResultMsg::Nack { .. }))
+            })
+        };
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while !refused() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+        owner.stop().await.unwrap();
+        // The ledger writes from a blocking task.
+        for _ in 0..200 {
+            if history.0.lock().unwrap().len() >= 3 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let saved = history.0.lock().unwrap().join("\n");
+        assert!(!saved.contains(PRIVATE), "{saved}");
+        for reason in ["desktop_error", "not_confirmed"] {
+            assert!(
+                saved.contains(&format!("\"failure\":\"{reason}\"")),
+                "{saved}"
+            );
+        }
+    });
+    guard.shutdown();
+}

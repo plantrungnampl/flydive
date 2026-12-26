@@ -157,6 +157,7 @@ fn history_record(id: uuid::Uuid, ms: u64) -> HistoryRecord {
             disposition: HistoryDisposition::Verified,
             confirmed: true,
             dry_run: false,
+            failure: None,
         }]
         .try_into()
         .unwrap(),

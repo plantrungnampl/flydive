@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::control::SessionState;
+use crate::control::{RefusalCode, SessionState};
 use crate::desktop::NormPoint;
 
 /// Numeric on the wire. Unknown versions require an explicit decoder.
@@ -88,6 +88,94 @@ pub enum HistoryDisposition {
     Failed,
 }
 
+/// Failures that no refusal code names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StepFault {
+    AwaitingConfirmation,
+    SessionBlocked,
+    AuthorityExpired,
+    StaleObservation,
+    StaleScene,
+    Repeated,
+    ModeForbidden,
+    ReviewRejected,
+    NotConfirmed,
+    Unsupported,
+    InvalidRequest,
+    Cancelled,
+    DesktopUnavailable,
+    DesktopError,
+    OverlayError,
+    ModelError,
+    Failed,
+}
+
+/// Why a step failed. The set is closed, so no message can enter a record.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum StepFailure {
+    Refused(RefusalCode),
+    Fault(StepFault),
+}
+
+impl StepFailure {
+    /// The name used in logs and in the history file.
+    pub fn code(self) -> String {
+        match serde_json::to_value(self) {
+            Ok(serde_json::Value::String(code)) => code,
+            _ => unreachable!("unit variants serialize as strings"),
+        }
+    }
+
+    pub fn description(self) -> &'static str {
+        use RefusalCode as R;
+        use StepFault as F;
+        match self {
+            Self::Refused(code) => match code {
+                R::ConfirmationUnavailable => "It needs Confirm, which is not available here",
+                R::InputUnavailable => "Mouse and keyboard control is not available",
+                R::InterventionUnavailable => "Physical input cannot be monitored",
+                R::ProtectedEntry => "The focused field is a password or other private field",
+                R::EntryEvidenceRequired => "The focused field could not be checked in time",
+                R::StaleTarget => "The target moved, changed or disappeared",
+                R::StaleContext => "The request refers to an older screen",
+                R::ObservationExpired => "The screenshot was too old",
+                R::StreamStalled => "The screen source stopped sending images",
+                R::PreflightUnavailable => "The target could not be checked before acting",
+                R::PolicyDenied => "A policy rule does not allow it",
+                R::PolicyUnavailable => "The policy check did not answer",
+                R::SurfaceRevoked => "Access to the surface was withdrawn",
+                R::AdapterUnavailable => "The surface adapter is not available",
+                R::HelperContainmentUnavailable => "The helper process could not be contained",
+                R::IdempotencyConflict => "The request ID was used for another action",
+                R::ResultUnavailable => "The earlier result is no longer available",
+                R::FrameDeliveryUnavailable => "Screenshots cannot be delivered",
+                R::FrameDeliveryTimeout => "A screenshot was not delivered in time",
+            },
+            Self::Fault(fault) => match fault {
+                F::AwaitingConfirmation => "It waits for Confirm",
+                F::SessionBlocked => "The session was paused, stopped or being edited",
+                F::AuthorityExpired => "The permission to act had ended",
+                F::StaleObservation => "It was based on an older screenshot",
+                F::StaleScene => "It was based on an older session or scene",
+                F::Repeated => "The same action was repeated without effect",
+                F::ModeForbidden => "The current mode does not allow it",
+                F::ReviewRejected => "The Confirm card was rejected or expired",
+                F::NotConfirmed => "It ran, but the expected change was not seen",
+                F::Unsupported => "FlyDive does not support this action",
+                F::InvalidRequest => "The request was not valid",
+                F::Cancelled => "It was cancelled while running",
+                F::DesktopUnavailable => "The desktop could not be reached",
+                F::DesktopError => "The system reported an error",
+                F::OverlayError => "The overlay could not be drawn",
+                F::ModelError => "A model request failed",
+                F::Failed => "It failed for another reason",
+            },
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HistoryStep {
@@ -100,6 +188,9 @@ pub struct HistoryStep {
     pub disposition: HistoryDisposition,
     pub confirmed: bool,
     pub dry_run: bool,
+    /// Absent for a step that did not fail and in older records.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure: Option<StepFailure>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

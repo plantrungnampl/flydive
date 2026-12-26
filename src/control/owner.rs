@@ -200,6 +200,9 @@ pub(super) struct Owner {
     dry_run_steps: Vec<Step>,
     last_usage: crate::models::brain::Usage,
     active_step: Option<Step>,
+    /// Name and number of the action in progress, and why it was refused.
+    action: Option<(&'static str, u32)>,
+    refusal: Option<RefusalCode>,
 }
 
 impl Owner {
@@ -372,6 +375,8 @@ impl Owner {
             dry_run_steps: Vec::new(),
             last_usage: crate::models::brain::Usage::default(),
             active_step: None,
+            action: None,
+            refusal: None,
         }
     }
 
@@ -1574,16 +1579,31 @@ impl Owner {
             }
     }
 
+    // A client reads the reason in its own reply. A model's refused action is
+    // otherwise invisible to the user.
+    fn refuse(
+        &mut self,
+        update: &Update,
+        reply: Destination,
+        result: Result<ResultMsg, ControlError>,
+    ) {
+        if !reply.local() && !reply.external {
+            self.name_action(update);
+            self.log_failure(&result);
+        }
+        self.respond(reply, result);
+    }
+
     async fn submit(&mut self, envelope: Envelope, update: Update, mut reply: Destination) {
         reply.still = ControlValidation::still_request(&update);
         let from_brain = !reply.local() && !self.instant_turn && self.dialogue.is_some();
         if self.remote.active() && !reply.external && effect(&update).requires_execution_authority()
         {
-            self.respond(reply, Err(ControlError::Busy(GrantOwner::Mcp)));
+            self.refuse(&update, reply, Err(ControlError::Busy(GrantOwner::Mcp)));
             return;
         }
         if let Some(rejected) = self.reject(&envelope, &update, from_brain) {
-            self.respond(reply, rejected);
+            self.refuse(&update, reply, rejected);
             return;
         }
         let still = matches!(update, Update::StillExport)
@@ -1606,14 +1626,15 @@ impl Owner {
                 }
                 other => Err(other),
             };
-            self.respond(reply, result);
+            self.refuse(&update, reply, result);
             return;
         }
         if matches!(update, Update::Block(_))
             && (!self.config.action_block_enabled
                 || self.config.execution_mode == ExecutionMode::Guide)
         {
-            self.respond(
+            self.refuse(
+                &update,
                 reply,
                 Ok(ResultMsg::Failed("Action blocks are disabled".into())),
             );
@@ -1622,7 +1643,8 @@ impl Owner {
         if !self.desktop.capabilities().capture
             && !matches!(update, Update::Ready(Action::Stop) | Update::Cancelled(_))
         {
-            self.respond(
+            self.refuse(
+                &update,
                 reply,
                 Err(DesktopError::Unavailable("No display connected".into()).into()),
             );
@@ -1633,7 +1655,7 @@ impl Owner {
         // so no route to the desktop is left open, semantic actions included.
         let can_recapture = !reply.local() && !admission::uses_frame_coordinates(&update);
         if let Some(error) = self.input_error(&update, can_recapture) {
-            self.respond(reply, Err(error));
+            self.refuse(&update, reply, Err(error));
             return;
         }
         if reply.local()
@@ -1641,7 +1663,7 @@ impl Owner {
             && effect(&update).requires_execution_authority()
             && let Some(holder) = self.authority.current_owner()
         {
-            self.respond(reply, Err(ControlError::Busy(holder)));
+            self.refuse(&update, reply, Err(ControlError::Busy(holder)));
             return;
         }
         if matches!(self.input_use, InputUse::Pointing(_)) {
@@ -1649,7 +1671,7 @@ impl Owner {
             if !matches!(update, Update::Ready(Action::Stop) | Update::Cancelled(_))
                 && let Err(error) = self.paint_pointing().await
             {
-                self.respond(reply, Err(error.into()));
+                self.refuse(&update, reply, Err(error.into()));
                 return;
             }
         }
@@ -1669,6 +1691,7 @@ impl Owner {
             reply.origin = self.proposal_origin();
         }
         if !effect(&update).requires_execution_authority() {
+            self.name_action(&update);
             self.execute(update, reply, None);
             return;
         }
@@ -1708,6 +1731,7 @@ impl Owner {
             }
             self.settle_attempt(&result);
         }
+        self.log_failure(&result);
         self.finalize_active_step(&result);
         if self.block.is_none() {
             self.flush_dry_run_steps(&result);
@@ -1743,6 +1767,7 @@ impl Owner {
     }
 
     fn admit(&mut self, mut update: Update, reply: Destination) {
+        self.name_action(&update);
         if !self.permits(&reply.origin) {
             self.finish_step(reply, None, Ok(self.nack("Execution authority expired")));
             return;

@@ -81,6 +81,8 @@ pub struct Harness {
     pub entry: Option<TextEntryEvidence>,
     pub focused: Option<FocusedInput>,
     pub fail_capture: AtomicBool,
+    /// Returned once by the next action instead of applying it.
+    pub fail_apply: Mutex<Option<DesktopError>>,
     /// Capture works, but nothing can be injected, as on native Wayland today.
     pub capture_only: AtomicBool,
     pub stall_capture: AtomicBool,
@@ -264,6 +266,9 @@ impl DesktopBackend for Harness {
                 self.log("holding");
                 token.cancelled().await;
                 return Err(DesktopError::Cancelled);
+            }
+            if let Some(error) = self.fail_apply.lock().unwrap().take() {
+                return Err(error);
             }
             self.log("apply");
             self.applied

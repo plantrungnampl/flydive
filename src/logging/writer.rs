@@ -618,6 +618,7 @@ mod tests {
         let guard = Guard {
             worker,
             warning: None,
+            file: None,
         };
         queue.publish(Record::summary("started", 0));
         ready.recv_timeout(Duration::from_secs(2)).unwrap();

@@ -206,12 +206,18 @@ pub type InitResult = Result<Guard, InitError>;
 pub struct Guard {
     worker: writer::Worker,
     warning: Option<&'static str>,
+    file: Option<PathBuf>,
 }
 
 impl Guard {
     /// A single sanitized startup notice for the caller to present, if needed.
     pub fn warning(&self) -> Option<&str> {
         self.warning
+    }
+
+    /// The open log file. None means stderr.
+    pub fn file(&self) -> Option<&Path> {
+        self.file.as_deref()
     }
 
     /// Close publication and allow up to 250 ms for the worker to drain.
@@ -252,7 +258,14 @@ fn prepare(
     let path = resolve_target_path(settings, overrides, role)?;
     let format = overrides.format.unwrap_or(settings.format);
     let (queue, worker) = writer::start(path.as_deref(), settings.max_file_bytes, format)?;
-    Ok((Operational { filter, queue }, Guard { worker, warning }))
+    Ok((
+        Operational { filter, queue },
+        Guard {
+            worker,
+            warning,
+            file: path,
+        },
+    ))
 }
 
 struct Operational {

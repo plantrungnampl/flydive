@@ -169,7 +169,7 @@ enabled = false
 level = "warn"
 format = "text" # "text" or "jsonl"
 max_file_bytes = 2097152 # 0 disables file writes; nonzero range is 4096 to 16777216
-# file = "daemon.log" # optional relative or explicit path
+# file = "flydive.log" # optional; defaults to daemon.log or run.log in ~/.config/flydive/run
 
 [companion]
 enabled = false
@@ -190,7 +190,7 @@ enabled = false
 - `[surface]` / `[surface.external]`: binds either the native desktop or one exclusive external surface adapter (`allow_control = false` and `allow_text = false` by default).
 - `[frame_tap]`: default-off local sharing of clean excluded frames only. Automatically revokes when capture exclusion is unverified, a protected field or review is active, or the session pauses/stops.
 - `[session_events]`: enables the bounded Schema `1` ring buffer read via `flydive events --jsonl --after <sequence>`. See [`session-events.md`](./session-events.md).
-- `[logging]`: configures redacted operational logs across `level` (default `"warn"`, supports per-domain overrides such as `"warn,control=debug"`), `format` (`"text"` or `"jsonl"`), `max_file_bytes` (default `2097152`, `0` disables file writes, nonzero range `4096` to `16777216`), and optional `file`. Read rotated daemon logs with `flydive daemon logs`. Global CLI flags (`--log`, `--log-format`, `--log-file`) override individual fields.
+- `[logging]`: configures redacted operational logs across `level` (default `"warn"`, supports per-domain overrides such as `"warn,control=debug"`), `format` (`"text"` or `"jsonl"`), `max_file_bytes` (default `2097152`, `0` disables file writes, nonzero range `4096` to `16777216`), and optional `file`. `flydive run` logs to `run.log` and the daemon to `daemon.log`, both in `~/.config/flydive/run`, readable only by your account. A full file moves to `.1`, so each log uses at most twice `max_file_bytes`. At the default level the log names every failed action, for example `action=click detail=The target moved, changed or disappeared message=action_failed reason=stale_target step=3`, and every rejected model tool call with the names of its invalid parameters. It never contains typed text, prompts, answers, window titles or parameter values. The same reason codes appear as `failure` in `flydive history`. Read rotated daemon logs with `flydive daemon logs`. Global CLI flags (`--log`, `--log-format`, `--log-file`) override individual fields.
 - `[companion]`: gates companion prompts, fail-closed `VoiceGateHint`, and `PointerHint` cues. Physical takeover and F8 always supersede companion hints.
 - `[voice_output]`: optional `/v1/audio/speech` PCM synthesis for committed final replies (suppressed when the Brain itself emits audio).
 

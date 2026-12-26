@@ -688,6 +688,10 @@ async fn rejected_tool_warnings_include_field_diagnostics_without_private_payloa
 
     let output = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
     assert!(!output.contains("PRIVATE") && !output.contains("QUJD"));
+    for (tool, params, unknown) in [("label", "at", 1), ("click", "button", 0)] {
+        let expected = format!("tool=\"{tool}\" params=\"{params}\" unknown_params={unknown} ");
+        assert!(output.contains(&expected), "{expected}: {output}");
+    }
     for count in ["field_count=3", "field_count=2"] {
         assert!(
             output.lines().any(|line| {

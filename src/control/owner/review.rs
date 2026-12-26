@@ -459,7 +459,9 @@ impl Owner {
                 let _ = self
                     .pause_for(PauseCause::Review(ReviewRejection::EvidenceUnavailable))
                     .await;
-                self.finish_review(approval, Some(reply), Err(error));
+                let result = Err(error);
+                self.log_failure(&result);
+                self.finish_review(approval, Some(reply), result);
                 return;
             }
         };
@@ -486,6 +488,8 @@ impl Owner {
             a.refuse(code);
         }
         let failure = self.reject_review(reason).await;
-        self.finish_review(approval, Some(reply), Ok(node_refusal.unwrap_or(failure)));
+        let result = Ok(node_refusal.unwrap_or(failure));
+        self.log_failure(&result);
+        self.finish_review(approval, Some(reply), result);
     }
 }

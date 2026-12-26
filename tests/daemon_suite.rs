@@ -2175,6 +2175,7 @@ async fn listening_replays_only_the_requested_timestamp_on_the_canvas() {
             disposition: HistoryDisposition::Executed,
             confirmed: false,
             dry_run: false,
+            failure: None,
         };
         ledger
             .record(TelemetryEvent::History(HistoryRecord {

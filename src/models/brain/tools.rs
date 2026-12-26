@@ -295,7 +295,12 @@ pub(in crate::models) fn batch<'a>(
 ) -> Result<(Vec<Update>, FinishOnSuccess), RejectedBatch> {
     let results: Vec<_> = calls
         .map(|call| {
-            let args = call.args()?;
+            let args = call
+                .args()
+                .map_err(ToolError::from)
+                .inspect_err(|failure| {
+                    warn_rejected(&call.name, &Value::Null, failure);
+                })?;
             super::trace::tool(call, &args, chat);
             checked(motor, &call.name, args, chat)
         })
@@ -529,21 +534,58 @@ pub(in crate::models) fn checked(
         check_fields(name, &args, chat)?;
         Ok((update, finish))
     };
-    validate().inspect_err(|failure| warn_rejected(name, &args, failure.code))
+    validate().inspect_err(|failure| warn_rejected(name, &args, failure))
 }
 
-fn warn_rejected(name: &str, args: &Value, tool_code: &'static str) {
-    let category = if schema(name).is_some() {
-        "desktop"
-    } else {
-        "unknown"
+/// The model wrote the name and the arguments, so nothing of them is copied.
+/// Names come from our own declarations. Undeclared arguments are only counted.
+fn warn_rejected(name: &str, args: &Value, failure: &ToolError) {
+    let schema = schema(name);
+    let params = schema.map_or_else(String::new, |s| rejected_params(s, args, &failure.error));
+    let declared = |key: &String| {
+        key == "finish_on_success"
+            || schema.is_some_and(|s| s["parameters"]["properties"].get(key).is_some())
     };
+    let fields = args.as_object();
     tracing::warn!(
-        category,
-        tool_code,
-        field_count = args.as_object().map_or(0, |a| a.len()),
+        category = if schema.is_some() {
+            "desktop"
+        } else {
+            "unknown"
+        },
+        tool_code = failure.code,
+        tool = schema.and_then(|s| s["name"].as_str()).unwrap_or("unknown"),
+        params,
+        unknown_params = fields.map_or(0, |f| f.keys().filter(|key| !declared(key)).count()),
+        field_count = fields.map_or(0, |f| f.len()),
         "tool_rejected"
     );
+}
+
+/// The declared parameters that a rejection is about. Our messages name the
+/// first bad one. Otherwise list the required ones that are missing.
+fn rejected_params(schema: &Value, args: &Value, error: &ModelError) -> String {
+    let Some(properties) = schema["parameters"]["properties"].as_object() else {
+        return String::new();
+    };
+    let message = match error {
+        ModelError::Protocol(message) => message.to_ascii_lowercase(),
+        _ => String::new(),
+    };
+    if let Some((name, _)) = message
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .find_map(|word| properties.get_key_value(word))
+    {
+        return name.clone();
+    }
+    let required = schema["parameters"]["required"].as_array();
+    required
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|name| args.get(name).is_none_or(Value::is_null))
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 #[cfg(test)]

@@ -966,8 +966,17 @@ fn replay_is_versioned_normalized_geometry_with_a_closed_schema() {
         "descriptor": {"vector": {"from":[0.0, 0.2], "to":[1.0, 0.75]}},
         "disposition": "planned", "confirmed": false, "dry_run": true
     });
+    // Records written before the failure reason existed still read back as is.
     let parsed: HistoryStep = serde_json::from_value(step.clone()).unwrap();
     assert_eq!(serde_json::to_value(parsed).unwrap(), step);
+    for reason in ["stale_target", "not_confirmed", "desktop_error"] {
+        let mut failed = step.clone();
+        failed["failure"] = json!(reason);
+        let parsed: HistoryStep = serde_json::from_value(failed.clone()).unwrap();
+        assert_eq!(parsed.failure.unwrap().code(), reason);
+        assert!(!parsed.failure.unwrap().description().is_empty());
+        assert_eq!(serde_json::to_value(parsed).unwrap(), failed);
+    }
     for (field, value) in [
         ("version", json!(2)),
         ("descriptor", json!({"point":[-0.01,0.0]})),
@@ -979,6 +988,7 @@ fn replay_is_versioned_normalized_geometry_with_a_closed_schema() {
         ),
         ("action", json!("private")),
         ("disposition", json!("private")),
+        ("failure", json!("private window title")),
         ("display_ref", json!("window title")),
         ("offset_ms", json!(-1)),
         ("summary", json!("secret")),
@@ -2266,6 +2276,7 @@ fn spatial_history_record_round_trips_and_misses_unknown_timestamps() {
         disposition: HistoryDisposition::Verified,
         confirmed: false,
         dry_run: false,
+        failure: None,
     };
     let steps = HistorySteps::try_from(vec![step]).unwrap();
     ledger

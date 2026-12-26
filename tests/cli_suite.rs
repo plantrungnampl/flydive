@@ -2368,8 +2368,10 @@ async fn configured_monitor_is_used_and_piped_failures_survive_eof_and_quit() {
 async fn quit_exits_while_the_input_pipe_is_still_open() {
     use std::process::Stdio;
     use tokio::io::AsyncWriteExt;
+    let home = tempfile::tempdir().unwrap();
     let mut child = tokio::process::Command::new(BIN)
         .args(["run", "--headless", "--text-only"])
+        .env("HOME", home.path())
         .kill_on_drop(true)
         .env_remove("DISPLAY")
         .env_remove("WAYLAND_DISPLAY")

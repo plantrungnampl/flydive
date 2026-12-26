@@ -2493,6 +2493,7 @@ async fn native_trail_and_canvas_replay_without_raw_input() -> Result<(), Box<dy
             disposition: HistoryDisposition::Executed,
             confirmed: false,
             dry_run: false,
+            failure: None,
         })
         .collect::<Vec<_>>();
     overlay

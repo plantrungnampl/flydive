@@ -3298,6 +3298,7 @@ async fn listening_replay_preserves_ordinals_across_refresh_then_restores_guide(
         disposition: HistoryDisposition::Planned,
         confirmed: false,
         dry_run: true,
+        failure: None,
     };
     let wait = HistoryStep {
         action: HistoryAction::Wait,
@@ -3423,6 +3424,7 @@ async fn selected_output_docks_inside_its_own_work_area_and_replay_skips_monitor
         disposition: HistoryDisposition::Executed,
         confirmed: true,
         dry_run: false,
+        failure: None,
     };
     let point = HistoryStep {
         action: HistoryAction::Move,

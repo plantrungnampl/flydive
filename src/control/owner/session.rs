@@ -2,7 +2,8 @@
 use super::*;
 use crate::overlay::{Answer, Clutter};
 use crate::telemetry::history::{
-    HistoryAction, HistoryDescriptor, HistoryPoint, HistoryStep, HistoryVersion,
+    HistoryAction, HistoryDescriptor, HistoryDisposition, HistoryPoint, HistoryStep,
+    HistoryVersion, StepFailure, StepFault,
 };
 
 /// Pre-commit deliberation carries no executable Turn identity.
@@ -21,6 +22,8 @@ pub(super) struct Turn {
     started: Instant,
     generation_id: u64,
     steps: Vec<HistoryStep>,
+    /// Every action attempted in this turn, including ones refused early.
+    actions: u32,
 }
 
 pub(super) enum ErrorReport<'a> {
@@ -737,6 +740,7 @@ impl Owner {
                 started: Instant::now(),
                 generation_id: self.status.generation_id,
                 steps: Vec::new(),
+                actions: 0,
             });
             self.dry_run_steps.clear();
             self.active_step = None;
@@ -955,12 +959,64 @@ impl Owner {
         }
     }
 
+    /// Number the next action of this turn. Its name never comes from the model.
+    pub(super) fn name_action(&mut self, update: &Update) {
+        let step = self.turn.as_mut().map_or(0, |turn| {
+            turn.actions += 1;
+            turn.actions
+        });
+        self.action = Some((action_name(update), step));
+        self.refusal = None;
+    }
+
+    fn step_failure(&self, result: &Result<ResultMsg, ControlError>) -> Option<StepFailure> {
+        if !matches!(
+            step_disposition(result),
+            HistoryDisposition::Blocked | HistoryDisposition::Failed
+        ) {
+            return None;
+        }
+        if self.pending.is_some() && matches!(result, Ok(ResultMsg::Nack { .. })) {
+            return Some(StepFailure::Fault(StepFault::AwaitingConfirmation));
+        }
+        let refusal = self.refusal.or_else(|| {
+            let attempt = self.attempt.as_ref()?;
+            attempt.progress.lock().unwrap().refusal
+        });
+        Some(refusal.map_or_else(|| failure_code(result), StepFailure::Refused))
+    }
+
+    /// Log a failed action once. Its result can carry window titles or typed
+    /// text, so only its fixed code and description are written.
+    pub(super) fn log_failure(&self, result: &Result<ResultMsg, ControlError>) {
+        use StepFault::{AwaitingConfirmation, SessionBlocked};
+        let Some(failure) = self.step_failure(result) else {
+            return;
+        };
+        // Neither the user's own pause nor an open Confirm card is a failure.
+        if self.protected_input
+            || matches!(
+                failure,
+                StepFailure::Fault(AwaitingConfirmation | SessionBlocked)
+            )
+        {
+            return;
+        }
+        let Some((action, step)) = self.action else {
+            return;
+        };
+        tracing::warn!(target: "flydive::control",
+            action, step, reason = failure.code(), detail = failure.description(),
+            session_tag = self.session_tag.as_str(), turn = self.turn_id, "action_failed");
+    }
+
     fn push_history_step(
         &mut self,
         step: Step,
         dry_run: bool,
         result: &Result<ResultMsg, ControlError>,
     ) {
+        let failure = self.step_failure(result);
         let turn = self.turn.as_mut().expect("step belongs to an active turn");
         let offset_ms = turn.started.elapsed().as_millis() as u64;
         let (display_ref, descriptor) = step
@@ -977,6 +1033,7 @@ impl Owner {
             disposition: step_disposition(result),
             confirmed: step.confirmed,
             dry_run,
+            failure,
         });
     }
 
@@ -1087,10 +1144,89 @@ impl Location {
     }
 }
 
-fn step_disposition(
-    result: &Result<ResultMsg, ControlError>,
-) -> crate::telemetry::history::HistoryDisposition {
-    use crate::telemetry::history::HistoryDisposition as D;
+fn action_name(update: &Update) -> &'static str {
+    match update {
+        Update::Ready(action) => match action {
+            Action::Move { .. } => "move",
+            Action::Click { .. } => "click",
+            Action::Drag { .. } => "drag",
+            Action::Scroll { .. } => "scroll",
+            Action::Key { .. } => "key",
+            Action::Text(_) => "text",
+            Action::Wait(_) => "wait",
+            Action::Inspect { .. } => "inspect",
+            Action::Stop => "stop",
+            Action::Clear => "clear",
+            Action::Circle { .. }
+            | Action::Box { .. }
+            | Action::Arrow { .. }
+            | Action::Label { .. } => "annotate",
+        },
+        // The model chooses the intent, so only known names are written.
+        Update::SemanticAction { intent, .. } => {
+            ["open_url", "launch_app", "focus_window", "clipboard_paste"]
+                .into_iter()
+                .find(|name| intent.eq_ignore_ascii_case(name))
+                .unwrap_or("semantic_action")
+        }
+        Update::Block(_) => "action_block",
+        Update::SceneDelta { .. } => "annotate",
+        Update::StillExport => "save_screenshot",
+        Update::Begin(_) | Update::Delta(_) | Update::Cancelled(_) => "stream",
+    }
+}
+
+/// Only exact texts of our own are recognized. Any other text stays unread.
+fn failure_code(result: &Result<ResultMsg, ControlError>) -> StepFailure {
+    use StepFault as F;
+    let known = |reason: &str, other: F| {
+        // A refusal code is sometimes passed on as its label.
+        if let Ok(code) = serde_json::from_value(serde_json::Value::String(reason.into())) {
+            return StepFailure::Refused(code);
+        }
+        StepFailure::Fault(match reason {
+            "Execution authority expired" => F::AuthorityExpired,
+            "Stale observation" => F::StaleObservation,
+            "Stale scene revision" | "Stale session or generation" => F::StaleScene,
+            "Desktop input is disabled in Guide mode"
+            | "Desktop input not authorized in this mode"
+            | "Action blocks are disabled" => F::ModeForbidden,
+            "Unsupported semantic action" | "Unsupported action" => F::Unsupported,
+            "Review expired"
+            | "Tool call cancelled before confirmation"
+            | crate::ui_copy::ERR_DRIFT_CANCELLED => F::ReviewRejected,
+            _ if reason.starts_with("Repeated identical desktop action") => F::Repeated,
+            _ => other,
+        })
+    };
+    let fault = match result {
+        Ok(ResultMsg::Failed(reason) | ResultMsg::Nack { reason, .. }) => {
+            return known(reason, F::Failed);
+        }
+        Ok(ResultMsg::Verified(_)) => F::NotConfirmed,
+        Ok(_) => F::Failed,
+        Err(ControlError::Blocked(_)) => F::SessionBlocked,
+        Err(ControlError::ReviewRejected(_)) => F::ReviewRejected,
+        Err(ControlError::InvalidRequest(_) | ControlError::InvalidRoi { .. }) => F::InvalidRequest,
+        Err(ControlError::Desktop(error)) => match error {
+            DesktopError::Preflight(code) => return StepFailure::Refused(*code),
+            DesktopError::Unavailable(reason) => return known(reason, F::DesktopUnavailable),
+            DesktopError::StaleObservation(_) => F::StaleObservation,
+            DesktopError::InvalidInput(_) => F::InvalidRequest,
+            DesktopError::Cancelled => F::Cancelled,
+            DesktopError::Backend(_) => F::DesktopError,
+        },
+        Err(ControlError::Overlay(_)) => F::OverlayError,
+        Err(ControlError::Model(_)) => F::ModelError,
+        Err(ControlError::Unavailable | ControlError::Busy(_) | ControlError::Audio(_)) => {
+            F::Failed
+        }
+    };
+    StepFailure::Fault(fault)
+}
+
+fn step_disposition(result: &Result<ResultMsg, ControlError>) -> HistoryDisposition {
+    use HistoryDisposition as D;
     match result {
         Ok(ResultMsg::Planned { .. } | ResultMsg::Block(BlockOutcome::Planned { .. })) => {
             D::Planned

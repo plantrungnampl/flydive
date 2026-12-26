@@ -334,6 +334,7 @@ impl Owner {
         if let Some(mutation) = &mut self.remote.inflight {
             mutation.refusal = refusal;
         }
+        self.refusal = refusal;
         let step = a.step.clone();
         let receipt = ActuationSettled {
             step: step.clone(),

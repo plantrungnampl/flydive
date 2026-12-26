@@ -80,10 +80,10 @@ Let `D` denote `~/.config/flydive`.
 | `D/env`, `.lock`, `.<UUID>.tmp` | Plaintext named API credentials (environment variables take precedence) | Strict private-file read (`0600` Unix / protected current-user Win32 DACL), symlink/reparse rejection, no implicit Windows upgrade on credential read |
 | `D/memory/<profile>.md` | Optional persistent reference text (default `default`, 1,500 chars) | Private directory and upgrading read; drafts survive conflicts for recovery |
 | `D/telemetry/usage-YYYY-MM-DD.jsonl` | UTC time, role, sanitized provider/model ID, token/image counts, retries, estimated cost | Private daily append (`0700`/`0600` Unix, native Win32 DACL) |
-| `D/telemetry/history-YYYY-MM-DD.jsonl` | Session/turn IDs, state, timing, action classes, normalized points, confirmation flags (no prompt text or pixels) | Same private ledger |
+| `D/telemetry/history-YYYY-MM-DD.jsonl` | Session/turn IDs, state, timing, action classes, normalized points, confirmation flags, fixed failure codes (no prompt text or pixels) | Same private ledger |
 | `D/run/flydive.sock`, `.controller`, `.tap` (+ `.lock`) | Unix IPC endpoints and daemon nonce metadata (`$XDG_RUNTIME_DIR` or `/tmp/flydive-<uid>-<hash>/` fallback) | Directory `0700`, socket/lock `0600`, matching UID |
 | `\\.\pipe\flydive-ipc-<SID>` | Windows local IPC named pipes | Current-user DACL, remote clients rejected, client verifies owner SID |
-| `D/run/daemon.log`, `.1`, `.lock` | Bounded operational logs (default `warn`, `2 MiB x 2`, range `4 KiB-16 MiB`; `0` disables log files) | Private upgrading opens, exclusive writer lock, nonblocking 256-slot queue |
+| `D/run/daemon.log` (daemon), `D/run/run.log` (`flydive run`), each with `.1`, `.lock` | Bounded operational logs (default `warn`, `2 MiB x 2`, range `4 KiB-16 MiB`; `0` disables log files) | Private upgrading opens, exclusive writer lock, nonblocking 256-slot queue |
 | `D/recordings/*.mp4` (and `.part`/sidecars) | Opt-in screen recordings (HUD inclusion defaults true) | Unix dir requests `0700`; native media writers do not share universal `private_fs` ACL parity or crash-safe temp cleanup |
 | `<screenshots.dir>/flydive-<UUID>.png` | Explicitly provisioned still export | Private staged file, identity/permission recheck, non-overwriting publish |
 | `D/screencast/screencast-token` | Opt-in Wayland ScreenCast selection restore token | Directory `0700`, file `0600`, single-link, directory-relative `O_NOFOLLOW` |
@@ -103,6 +103,7 @@ This reduces the lifetime of sensitive data in application memory. It does not g
 
 - Default level is `warn`; non-FlyDive crate targets are suppressed.
 - Records are capped at `12` fields, `256 B` per field, `1,024 B` per record, and `4,096 B` per rendered line. Raw byte buffers and arbitrary error objects are omitted.
+- `action_failed` records the action name, its number in the command, a fixed reason code and a fixed description. The original message is never written, because it can contain a window title. `tool_rejected` records the declared tool and parameter names. Names and values that a model made up are only counted. While the last checked field is a password or other protected field, `action_failed` is not written.
 - Exit redaction strips URL credentials, queries, and fragments, masks recognized key/token prefixes and auth headers, abbreviates home paths, and escapes control sequences (CRLF/ANSI).
 - After installation, panics emit a fixed `process_panic` event without the panic payload.
 - Queue saturation drops new diagnostic records and counts drops rather than stalling desktop control or release paths.

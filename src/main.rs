@@ -1501,6 +1501,11 @@ fn dispatch(mut cli: Cli) -> Result<(), Error> {
     if let Some(warning) = guard.warning() {
         eprintln!("{warning}");
     }
+    if matches!(cli.command, Some(Command::Run { .. }))
+        && let Some(path) = guard.file()
+    {
+        eprintln!("Log file: {}", path.display());
+    }
     tracing::debug!(target: "flydive::cli", "logging_started");
     #[cfg(target_os = "macos")]
     let result = if needs_appkit(&cli) {
@@ -1514,6 +1519,9 @@ fn dispatch(mut cli: Cli) -> Result<(), Error> {
     result
 }
 
+/// Kept in the private runtime folder, next to daemon.log.
+const RUN_LOG: &str = "run.log";
+
 fn install_logging(
     cli: &Cli,
     mut settings: LoggingSettings,
@@ -1525,6 +1533,11 @@ fn install_logging(
         _ => ProcessRole::Foreground,
     };
     let overrides = log_overrides(cli)?;
+    let run = matches!(cli.command, Some(Command::Run { .. }));
+    let default_file = run && settings.file.is_none() && overrides.file.is_none();
+    if default_file {
+        settings.file = Some(RUN_LOG.into());
+    }
     match cli.command {
         // The launcher passes the file to the child. The reader never opens a writer.
         Some(Command::Daemon(DaemonCommand::Start | DaemonCommand::Logs)) => {
@@ -1543,10 +1556,13 @@ fn install_logging(
     match logging::install(&settings, &overrides, role) {
         Err(logging::InitError::Io(e))
             if stopping
+                || default_file
                 || (role != ProcessRole::Daemon && e.kind() == io::ErrorKind::AddrInUse) =>
         {
             if stopping {
                 eprintln!("Could not open the log file. Using stderr for daemon stop.");
+            } else if default_file {
+                eprintln!("Could not open the default log file. Using stderr.");
             }
             settings.max_file_bytes = 0;
             logging::install(&settings, &overrides, role)
