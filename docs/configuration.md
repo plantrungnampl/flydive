@@ -76,7 +76,7 @@ Local loopback endpoints (`127.0.0.1`, `localhost`) skip API keys unless you exp
 
 Under `[control]`:
 - `execution_mode`:
-  - `"standard"` (default) runs routine actions directly and pauses risky actions at the local `Confirm` card.
+  - `"standard"` (default) runs routine actions directly and pauses risky actions at the local `Confirm` card. Opening a plain `http` or `https` address with `open_url` is routine. Pressing Enter and an address with risky words such as `delete` or `pay` still ask.
   - `"step_confirm"` requires local confirmation before each desktop action and each still export.
   - `"dry_run"` plans and reports actions without touching the desktop (`executed = false`).
   - `"guide"` draws annotations and guidance with zero desktop input execution.

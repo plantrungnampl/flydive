@@ -3,6 +3,16 @@ use super::*;
 use crate::control::{Action, ExecutionMode};
 use std::time::Duration;
 
+/// An HTTP(S) address without credentials.
+fn plain_web(target: &str) -> bool {
+    url::Url::parse(target).is_ok_and(|url| {
+        matches!(url.scheme(), "http" | "https")
+            && url.has_host()
+            && url.username().is_empty()
+            && url.password().is_none()
+    })
+}
+
 #[derive(Clone)]
 pub struct CompositeDecider {
     local: LocalDecider,
@@ -108,6 +118,10 @@ impl Decider for CompositeDecider {
                         editable == Some(true)
                             && !text.is_empty()
                             && !text.chars().any(char::is_control)
+                    }
+                    // Waiting for advice would turn every address into a card.
+                    Update::SemanticAction { intent, target, .. } => {
+                        intent.eq_ignore_ascii_case("open_url") && plain_web(target)
                     }
                     _ => false,
                 };

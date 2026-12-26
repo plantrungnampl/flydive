@@ -2040,3 +2040,75 @@ fn excluded_or_unidentified_application_cannot_start_semantic_traversal() {
         }
     }
 }
+
+#[tokio::test]
+async fn standard_mode_opens_a_plain_web_address_without_asking() {
+    use RiskEscalation::{Allow, Review};
+    // The remote adviser asks about everything it sees.
+    let decider = Arc::new(flydive::models::decider::CompositeDecider::new(
+        LocalDecider::default(),
+        Some(Arc::new(EscalateAny)),
+    ));
+    let open = |target: &str| Update::SemanticAction {
+        intent: "open_url".into(),
+        target: target.into(),
+        expected_effect: "The page opens".into(),
+    };
+    for (mode, target, expected) in [
+        (ExecutionMode::Standard, "https://excalidraw.com/", Allow),
+        (ExecutionMode::Standard, "http://example.com/a?b=c#d", Allow),
+        (
+            ExecutionMode::StepConfirm,
+            "https://excalidraw.com/",
+            Review,
+        ),
+        (
+            ExecutionMode::Standard,
+            "https://example.com/delete",
+            Review,
+        ),
+        (
+            ExecutionMode::Standard,
+            "https://user:pw@example.com/",
+            Review,
+        ),
+        (ExecutionMode::Standard, "file:///C:/a.txt", Review),
+        (ExecutionMode::Standard, "ms-settings:display", Review),
+        (ExecutionMode::Standard, "excalidraw", Review),
+    ] {
+        let ctx = Ctx {
+            budget: None,
+            execution_mode: mode,
+            command_origin: None,
+            memory: Default::default(),
+            session_id: "web".into(),
+            generation_id: 1,
+            deadline: Instant::now() + Duration::from_secs(5),
+            cancellation_token: CancellationToken::new(),
+        };
+        let input = RiskInput {
+            update: open(target),
+            frame: None,
+        };
+        let verdict = decider.risk_escalation(ctx, input).await.unwrap();
+        assert_eq!(verdict, expected, "{mode:?} {target}");
+    }
+
+    let desktop = Arc::new(Desktop::default());
+    let control = desktop.start(decider).await;
+    // The fixed rule still asks about a risky address, and about Enter.
+    for update in [open("https://example.com/delete"), press("Enter")] {
+        let id = review(&control, update).await;
+        control.cancel_review(id).await.unwrap();
+        control.resume().await.unwrap();
+    }
+    // Elsewhere this would start the real browser. This backend only refuses.
+    #[cfg(windows)]
+    {
+        let update = open("https://excalidraw.com/");
+        let envelope = envelope(&control.status().await.unwrap());
+        let result = control.submit(envelope, update).await;
+        assert!(!matches!(result, Ok(ResultMsg::Nack { .. })), "{result:?}");
+        assert_eq!(control.status().await.unwrap().review_id, None);
+    }
+}
