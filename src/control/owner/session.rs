@@ -466,8 +466,12 @@ impl Owner {
         cause: ControlError,
     ) -> Result<(), ControlError> {
         self.auto_resume = None;
-        if state == Paused && self.turn.is_some() {
-            self.log_pause();
+        // An error already leaves its own record.
+        if state == Paused
+            && self.turn.is_some()
+            && let Some(cause) = self.status.pause_cause
+        {
+            self.log_pause(cause);
         }
         let answered = self.answered();
         let unfinished = self.unfinished_request().filter(|_| !answered);
@@ -1131,7 +1135,7 @@ impl Owner {
     }
 
     /// Codes only: what stopped the request, and whether a card was open.
-    fn log_pause(&self) {
+    fn log_pause(&self, cause: PauseCause) {
         if self.protected_input {
             return;
         }
@@ -1141,7 +1145,7 @@ impl Owner {
             None => "none",
         };
         tracing::warn!(target: "flydive::control",
-            cause = self.status.pause_cause.map_or("error", PauseCause::code),
+            cause = cause.code(),
             input = self.takeover.as_ref().map_or("none", |t| t.input_class), card,
             session_tag = self.session_tag.as_str(), turn = self.turn_id, "request_paused");
     }

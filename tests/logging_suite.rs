@@ -1268,7 +1268,16 @@ fn takeover_is_independent() {
             let log = fs::read_to_string(path).unwrap();
             assert!(!log.contains(PRIVATE) && !log.contains("987654"), "{log}");
             if level == "warn" {
-                assert!(log.is_empty(), "{log}");
+                // Only why each request paused, in fixed codes.
+                let lines = records(&log);
+                assert_eq!(lines.len(), 2, "{log}");
+                for (line, input) in lines.iter().zip(["keyboard", "motion"]) {
+                    let f = &line["fields"];
+                    assert_eq!(f["message"], "request_paused");
+                    assert_eq!(f["cause"], "physical_takeover");
+                    assert_eq!(f["input"], input);
+                    assert_eq!(f["card"], "none");
+                }
             } else {
                 let lines = records(&log);
                 let event = lines

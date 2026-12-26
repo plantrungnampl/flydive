@@ -21,6 +21,7 @@ const ENTER_QUIET: Duration = Duration::from_millis(700);
 /// is new, even if the secure desktop swallowed the release in between.
 const KEY_REPEAT_GAP: Duration = Duration::from_millis(1_200);
 /// Windows passes a key on without waiting for a hook that answers too late.
+#[cfg(windows)]
 const HOOK_LATE_MS: i32 = 150;
 
 const MARKER: usize = 0x4444_5645;
