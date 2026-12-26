@@ -237,6 +237,16 @@ pub enum HudPresentation {
 }
 
 impl HudContext {
+    /// A pending automatic resume replaces the cause it is recovering from.
+    pub(crate) fn pause_notice(&self) -> Option<crate::i18n::MsgKey> {
+        self.notice
+            .filter(|key| *key == crate::i18n::MsgKey::PauseAutoResume)
+            .or_else(|| {
+                self.pause_cause
+                    .map(crate::control::PauseCause::message_key)
+            })
+    }
+
     pub fn sharing(&self) -> bool {
         self.frame_tap == FrameTapState::Sharing
     }

@@ -85,6 +85,7 @@ Under `[control]`:
   - `"standard"` (default): balanced human-readable motion.
   - `"calm"`: adds a `300 ms` pre-click guard; user pointer movement past the guard threshold (`3 px` observed on 2x macOS) cancels the click cleanly.
 - `max_hold_ms`: default `250`, allowed range `1` to `1000`. Bounds any `Bounded Hold` gesture before unconditional release.
+- `auto_resume_secs`: `0` (off) by default, allowed range `0` to `60`. When set, a command paused only because the pointer moved starts again after the pointer has been still for this many seconds. FlyDive takes a fresh screenshot and asks the Brain to continue from the current screen; no coordinates or approvals carry over. A click, scroll or key press (including `Esc`) cancels the wait. FlyDive also waits for you after three restarts of one command, after any step you approved on a confirmation card, in `"guide"` mode, and for commands sent by the CLI or an external client.
 - `unknown_text_focus`: `"block"` (default) or `"confirm"`. On macOS, `"confirm"` allows a named single-operation approval prompt only when both accessibility queries return `kAXErrorNoValue` (`-25212`) for the same stable foreground application and window. Secure input, secure fields, and query errors always block.
 - `interrupt_on_external_input`: `false` by default. When enabled, external injected input may pause or trigger double-Escape, never approve confirmations, send F8 pointing, or restore monitor health.
 - `conversational_pointing`: opt-in Hold-F8 pointing cue (disabled unless configured).

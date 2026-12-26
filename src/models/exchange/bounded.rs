@@ -274,6 +274,24 @@ fn live_context(live: &LiveContext, item: &BrainInput) -> Option<String> {
     {
         lines.push(format!("Current objective: {}", json!(objective)));
     }
+    let mut earlier = false;
+    for request in &live.unfinished {
+        let done = json!(request.actions);
+        if live.objective.as_ref() == Some(&request.text) {
+            lines.push(format!(
+                "The current objective was already started, then interrupted by the user's own input. Actions carried out so far: {done}. Continue from the current screen and do not repeat finished steps."
+            ));
+        } else {
+            earlier = true;
+            lines.push(format!(
+                "Earlier user request, interrupted before it finished: {} (actions carried out: {done})",
+                json!(request.text)
+            ));
+        }
+    }
+    if earlier {
+        lines.push("If the current objective adjusts, corrects or continues an earlier request, complete that request with the change, from the current screen and without repeating finished steps. If it is a separate task, ignore the earlier request.".into());
+    }
     for (kind, text) in live.pins.entries() {
         lines.push(format!("{kind:?}: {}", json!(text)));
     }

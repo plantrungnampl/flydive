@@ -57,6 +57,7 @@ impl Owner {
         text: String,
         reply: Option<CommandReply>,
     ) {
+        self.auto_resumes = 0;
         let instant = if origin == CommandOrigin::CommittedSpeech
             && let Some(literal) = dictation(&text)
         {
@@ -213,6 +214,12 @@ impl Owner {
                 reply.reject(error);
             }
             return;
+        }
+        if !origin.can_remember() {
+            self.context.clear_unfinished();
+        } else if origin != CommandOrigin::CommittedSpeech {
+            // A typed command gets a full turn, even when it redirects one.
+            self.redirect_deadline = None;
         }
         self.begin_turn();
         // A local dictation contributes its typed action outcome only. The
@@ -1038,6 +1045,10 @@ impl Owner {
         if !self.instant_turn && self.dialogue.as_ref().is_none_or(|brain| brain.dormant) {
             self.settle_turn().await;
             return false;
+        }
+        if self.dialogue.is_some() {
+            // The Brain has now either continued the earlier requests or passed.
+            self.context.clear_unfinished();
         }
         // Keep the epoch channel available for local memory reloads between turns.
         if (self.models.capabilities.brain_audio_input || self.config.memory.enabled)

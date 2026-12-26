@@ -5,7 +5,16 @@ use crate::{
         DispatchDisposition, Effect, EvidenceRefs, RefusalCode, StepRef, VerificationDisposition,
     },
     models::brain::history::{AnchorKind, PinnedAnchors, SessionMemory},
+    telemetry::history::HistoryAction,
 };
+
+/// A local request the user cut short, with the kinds of action that landed.
+/// It carries no coordinates, typed text or approval.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnfinishedRequest {
+    pub text: String,
+    pub actions: Vec<HistoryAction>,
+}
 
 pub struct Objective {
     pub turn_id: u64,
@@ -61,6 +70,8 @@ impl TaskRecord {
 pub struct SessionContext {
     pub context_revision: u64,
     pub objective: Option<Objective>,
+    /// Oldest first. The next Brain turn sees these until one finishes.
+    pub unfinished: Vec<UnfinishedRequest>,
     pub pins: Vec<PinnedAnchor>,
     pub conversation: SessionMemory,
     pub tasks: Vec<TaskRecord>,
@@ -75,6 +86,9 @@ pub struct SessionContext {
 
 impl SessionContext {
     pub const MAX_TASKS: usize = 64;
+    /// Shared by every unfinished request. The newest one always survives.
+    pub const MAX_UNFINISHED_CHARS: usize = 2_000;
+    pub const MAX_UNFINISHED_ACTIONS: usize = 32;
 
     pub fn set_objective(&mut self, turn_id: u64, text: impl Into<String>) {
         self.objective = Some(Objective {
@@ -92,6 +106,48 @@ impl SessionContext {
             .is_some_and(|o| o.turn_id == turn_id)
         {
             self.objective = None;
+            self.context_revision += 1;
+        }
+    }
+
+    /// Resuming a request and interrupting it again extends the same entry.
+    pub fn keep_unfinished(
+        &mut self,
+        text: &str,
+        actions: impl IntoIterator<Item = HistoryAction>,
+    ) {
+        let text: String = text.chars().take(Self::MAX_UNFINISHED_CHARS).collect();
+        let mut request = match self.unfinished.iter().position(|r| r.text == text) {
+            Some(prior) => self.unfinished.remove(prior),
+            None => UnfinishedRequest {
+                text,
+                actions: Vec::new(),
+            },
+        };
+        request.actions.extend(actions);
+        let excess = request
+            .actions
+            .len()
+            .saturating_sub(Self::MAX_UNFINISHED_ACTIONS);
+        request.actions.drain(..excess);
+        self.unfinished.push(request);
+        let mut used = 0;
+        let kept = self
+            .unfinished
+            .iter()
+            .rev()
+            .take_while(|r| {
+                used += r.text.chars().count();
+                used <= Self::MAX_UNFINISHED_CHARS
+            })
+            .count();
+        self.unfinished.drain(..self.unfinished.len() - kept);
+        self.context_revision += 1;
+    }
+
+    pub fn clear_unfinished(&mut self) {
+        if !self.unfinished.is_empty() {
+            self.unfinished.clear();
             self.context_revision += 1;
         }
     }
@@ -305,6 +361,35 @@ mod tests {
         assert_eq!(task.evidence.dispatched_against, Some(observation(10)));
         assert_eq!(task.evidence.observed_after, Some(observation(11)));
         assert_eq!(task.refusal, Some(RefusalCode::StaleTarget));
+    }
+
+    #[test]
+    fn unfinished_requests_merge_and_drop_the_oldest_first() {
+        let mut context = SessionContext::default();
+        context.keep_unfinished("a", [HistoryAction::Click]);
+        context.keep_unfinished("b", []);
+        context.keep_unfinished("a", [HistoryAction::Text]);
+        let [b, a] = &context.unfinished[..] else {
+            panic!("expected two requests")
+        };
+        assert_eq!((b.text.as_str(), a.text.as_str()), ("b", "a"));
+        assert_eq!(a.actions, [HistoryAction::Click, HistoryAction::Text]);
+
+        context.keep_unfinished("c", vec![HistoryAction::Key; 40]);
+        assert_eq!(
+            context.unfinished[2].actions.len(),
+            SessionContext::MAX_UNFINISHED_ACTIONS
+        );
+        context.keep_unfinished(&"界".repeat(1_999), []);
+        assert_eq!(context.unfinished.len(), 2);
+        assert_eq!(context.unfinished[0].text, "c");
+        context.keep_unfinished(&"x".repeat(5_000), []);
+        assert_eq!(context.unfinished.len(), 1);
+        assert_eq!(context.unfinished[0].text.len(), 2_000);
+
+        let revision = context.context_revision;
+        context.reset();
+        assert!(context.unfinished.is_empty() && context.context_revision > revision);
     }
 
     #[test]

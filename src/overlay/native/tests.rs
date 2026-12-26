@@ -2128,6 +2128,22 @@ fn paused_sheet_replaces_the_reason_without_displacing_narrow_controls() {
         );
         previous = current;
     }
+    hud.present_context(
+        scene(PillState::Paused),
+        Some(HudContext {
+            generation_id: 7,
+            pause_cause: Some(PauseCause::PhysicalTakeover),
+            notice: Some(crate::i18n::MsgKey::PauseAutoResume),
+            ..Default::default()
+        }),
+    )
+    .unwrap();
+    assert!(sheet(&hud).data() != previous.data());
+    let layout = hud.layout.as_ref().unwrap();
+    assert_eq!(
+        (layout.bounds, layout.resume.unwrap(), layout.stop.unwrap()),
+        controls
+    );
     show(&mut hud, PillState::Paused);
     assert!(sheet(&hud).data() == plain.data());
     // The tray snapshot can lag the acknowledged resume.

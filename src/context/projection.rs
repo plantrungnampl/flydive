@@ -1,5 +1,5 @@
 //! Bounded projections carry neither authority nor raster references.
-use super::{BudgetAction, SessionContext};
+use super::{BudgetAction, SessionContext, UnfinishedRequest};
 use crate::{
     config::EpochSnapshot,
     control::{DispatchDisposition, Effect, ExecutionMode, RefusalCode, VerificationDisposition},
@@ -22,6 +22,7 @@ pub struct TaskOutcome {
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct LiveContext {
     pub objective: Option<String>,
+    pub unfinished: Vec<UnfinishedRequest>,
     pub pins: PinnedAnchors,
     pub tasks: Vec<TaskOutcome>,
 }
@@ -140,6 +141,7 @@ impl SessionContext {
                 .objective
                 .as_ref()
                 .map(|o| o.text.chars().take(SessionMemory::MAX_CHARS).collect()),
+            unfinished: self.unfinished.clone(),
             pins,
             tasks: tasks
                 .iter()
@@ -343,9 +345,11 @@ mod tests {
         assert_eq!(summary, "user: visible");
         let LiveContext {
             objective,
+            unfinished,
             pins,
             tasks,
         } = live;
+        assert!(unfinished.is_empty());
         assert_eq!(objective.as_deref(), Some("current objective"));
         assert_eq!(pins.entries(), &[(AnchorKind::Fact, "explicit pin".into())]);
         assert_eq!(

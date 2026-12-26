@@ -1,0 +1,584 @@
+//! A new command keeps the interrupted request, and an accidental pointer move
+//! continues by itself. Requests are read off the wire of a chat Brain.
+#[path = "models_motor_fixtures.rs"]
+pub mod fixture;
+#[path = "control_support.rs"]
+pub mod support;
+
+use std::{
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
+
+use flydive::{
+    audio::{AudioBackend, AudioError, Pcm},
+    control::*,
+    desktop::{InputKind, MouseButton},
+    i18n::MsgKey,
+    models::{BrainEvent, ModelBundle, NoopDecider, brain},
+    overlay::OverlayEvent,
+};
+use futures::{FutureExt, StreamExt, future::BoxFuture, stream::BoxStream};
+use serde_json::{Value, json};
+use support::*;
+use tokio::{io::AsyncWriteExt, net::TcpListener, time::timeout};
+
+const FIRST: &str = "open the quarterly report";
+const SECOND: &str = "use the blue template";
+const HINT: &str = "Earlier user request";
+
+/// Scripted chat endpoint. Once the script is empty it leaves the caller waiting.
+struct Chat {
+    requests: Arc<Mutex<Vec<Value>>>,
+    replies: Arc<Mutex<Vec<Value>>>,
+    url: String,
+}
+
+fn tool(name: &str, arguments: Value) -> Value {
+    json!({"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call","type":"function",
+        "function":{"name":name,"arguments":arguments.to_string()}}]},"finish_reason":"tool_calls"}]})
+}
+
+fn done() -> Value {
+    json!({"choices":[{"delta":{"content":"done"},"finish_reason":"stop"}]})
+}
+
+impl Chat {
+    async fn new(replies: impl IntoIterator<Item = Value>) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut replies: Vec<_> = replies.into_iter().collect();
+        replies.reverse();
+        let chat = Self {
+            requests: Default::default(),
+            replies: Arc::new(Mutex::new(replies)),
+            url: format!("http://{}", listener.local_addr().unwrap()),
+        };
+        let (requests, replies) = (chat.requests.clone(), chat.replies.clone());
+        tokio::spawn(async move {
+            let mut held = Vec::new();
+            loop {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let request = fixture::request(&mut socket).await;
+                requests.lock().unwrap().push(request.body);
+                let reply = replies.lock().unwrap().pop();
+                let Some(reply) = reply else {
+                    held.push(socket);
+                    continue;
+                };
+                let body = format!("data: {reply}\n\ndata: [DONE]\n\n");
+                let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n";
+                let _ = socket.write_all(format!("{head}{body}").as_bytes()).await;
+            }
+        });
+        chat
+    }
+
+    fn reply(&self, reply: Value) {
+        self.replies.lock().unwrap().insert(0, reply);
+    }
+
+    fn count(&self) -> usize {
+        self.requests.lock().unwrap().len()
+    }
+
+    /// The nth request, counted from one.
+    async fn nth(&self, n: usize) -> Value {
+        until(|| self.count() >= n).await;
+        self.requests.lock().unwrap()[n - 1].clone()
+    }
+}
+
+async fn until(condition: impl Fn() -> bool) {
+    timeout(Duration::from_secs(5), async {
+        while !condition() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("condition timed out");
+}
+
+async fn until_state(control: &ControlHandle, state: SessionState) {
+    timeout(Duration::from_secs(5), async {
+        while control.status().await.unwrap().state != state {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("state transition timed out");
+}
+
+fn text(request: &Value) -> String {
+    request["messages"].to_string()
+}
+
+fn has_image(request: &Value) -> bool {
+    text(request).contains("data:image/jpeg")
+}
+
+/// Every tool call sent back has its result, and no result stands alone.
+fn assert_paired(request: &Value) {
+    let messages = request["messages"].as_array().unwrap();
+    let mut open = Vec::new();
+    for message in messages {
+        for call in message["tool_calls"].as_array().into_iter().flatten() {
+            open.push(call["id"].clone());
+        }
+        if message["role"] == "tool" {
+            let id = &message["tool_call_id"];
+            let at = open.iter().position(|call| call == id).expect("orphan");
+            open.remove(at);
+        }
+    }
+    assert!(open.is_empty(), "unanswered calls: {open:?}");
+}
+
+struct Desk {
+    io: Arc<Harness>,
+    chat: Chat,
+    control: ControlHandle,
+}
+
+impl Desk {
+    async fn new(secs: u16, replies: impl IntoIterator<Item = Value>) -> Self {
+        Self::with(
+            ControlConfig {
+                auto_resume_secs: secs,
+                ..config()
+            },
+            replies,
+        )
+        .await
+    }
+
+    async fn with(config: ControlConfig, replies: impl IntoIterator<Item = Value>) -> Self {
+        let io = Arc::new(Harness::default());
+        let chat = Chat::new(replies).await;
+        let mut profile = fixture::profile("deepseek-chat", Some(chat.url.clone()));
+        profile.model = Some("chat".into());
+        let control = start_control(
+            config,
+            io.clone(),
+            io.clone(),
+            None,
+            ModelBundle {
+                decider: Arc::new(NoopDecider),
+                speech: io.clone(),
+                brain: brain::build(&profile, Some("key")).unwrap(),
+                motor: io.clone(),
+                verify: io.clone(),
+                capabilities: io.capabilities,
+            },
+        )
+        .await
+        .unwrap();
+        Self { io, chat, control }
+    }
+
+    /// Start the first command and wait until the Brain holds `requests`.
+    async fn begin(&self, requests: usize) {
+        self.control.command(FIRST.into()).await.unwrap();
+        self.chat.nth(requests).await;
+    }
+
+    fn nudge(&self) {
+        self.io.physical(InputKind::Motion { dx: 40., dy: 0. });
+    }
+
+    fn press(&self, key: &str) {
+        self.io.physical(InputKind::Key {
+            key: key.into(),
+            pressed: true,
+        });
+    }
+
+    fn announces_restart(&self) -> bool {
+        *self.io.notice.lock().unwrap() == Some(MsgKey::PauseAutoResume)
+    }
+
+    async fn paused(&self) {
+        until_state(&self.control, SessionState::Paused).await;
+    }
+
+    async fn next(&self, command: &str) -> Value {
+        let seen = self.chat.count();
+        self.control.command(command.into()).await.unwrap();
+        self.chat.nth(seen + 1).await
+    }
+
+    /// Longer than the one-second wait these tests configure.
+    async fn assert_stays_paused(&self) {
+        let seen = self.chat.count();
+        tokio::time::sleep(Duration::from_millis(1_400)).await;
+        assert_eq!(self.chat.count(), seen);
+        let state = self.control.status().await.unwrap().state;
+        assert_eq!(state, SessionState::Paused);
+    }
+}
+
+fn click() -> Value {
+    tool("click", json!({"target":"Save"}))
+}
+
+#[tokio::test]
+async fn a_command_sent_midway_carries_the_request_it_interrupts() {
+    let desk = Desk::new(0, [tool("wait", json!({"ms":1}))]).await;
+    desk.begin(2).await;
+    assert!(!text(&desk.chat.nth(1).await).contains(HINT));
+
+    let request = desk.next(SECOND).await;
+    let sent = text(&request);
+    assert!(sent.contains(FIRST) && sent.contains(SECOND) && sent.contains(HINT));
+    assert!(has_image(&request));
+    assert_paired(&request);
+
+    // A third command still sees both, in order.
+    let sent = text(&desk.next("then save it").await);
+    let at = |part: &str| sent.find(part).unwrap();
+    assert!(at("then save it") < at(FIRST) && at(FIRST) < at(SECOND));
+}
+
+#[tokio::test]
+async fn landed_actions_are_named_without_their_coordinates() {
+    let desk = Desk::new(0, [click()]).await;
+    desk.begin(2).await;
+    let sent = text(&desk.next(SECOND).await);
+    assert!(
+        sent.contains(r#"actions carried out: [\"click\"]"#),
+        "{sent}"
+    );
+}
+
+#[tokio::test]
+async fn the_command_box_keeps_the_request_it_interrupts() {
+    let desk = Desk::new(0, []).await;
+    desk.begin(1).await;
+    desk.io.hud.push(OverlayEvent::BeginEdit);
+    until_state(&desk.control, SessionState::Editing).await;
+    desk.io.hud.push(OverlayEvent::SubmitCommand(SECOND.into()));
+    let request = desk.chat.nth(2).await;
+    let sent = text(&request);
+    assert!(sent.contains(FIRST) && sent.contains(SECOND) && sent.contains(HINT));
+    assert_paired(&request);
+}
+
+#[tokio::test]
+async fn a_finished_turn_forgets_the_earlier_request() {
+    let desk = Desk::new(0, []).await;
+    desk.begin(1).await;
+    desk.chat.reply(done());
+    assert!(text(&desk.next(SECOND).await).contains(HINT));
+    until_state(&desk.control, SessionState::Ready).await;
+    let sent = text(&desk.next("something else").await);
+    assert!(!sent.contains(HINT) && !sent.contains(FIRST));
+}
+
+#[tokio::test]
+async fn escape_stop_pause_and_reset_forget_the_request() {
+    for way in ["escape", "pause", "stop", "reset"] {
+        let desk = Desk::new(1, []).await;
+        desk.begin(1).await;
+        match way {
+            "escape" => desk.press("Escape"),
+            "pause" => desk.control.pause().await.unwrap(),
+            "stop" => desk.io.hud.push(OverlayEvent::StopClicked),
+            _ => {
+                desk.control
+                    .reset_session(SessionResetReason::UserRequested)
+                    .await
+                    .unwrap();
+            }
+        }
+        match way {
+            "escape" | "pause" => desk.paused().await,
+            "stop" => until_state(&desk.control, SessionState::Terminated).await,
+            _ => until_state(&desk.control, SessionState::Ready).await,
+        }
+        desk.control.resume().await.unwrap();
+        let sent = text(&desk.next(SECOND).await);
+        assert!(!sent.contains(FIRST), "{way}: {sent}");
+    }
+}
+
+#[tokio::test]
+async fn a_click_takeover_keeps_the_request_for_the_next_command() {
+    let desk = Desk::new(1, []).await;
+    desk.begin(1).await;
+    desk.io.physical(InputKind::Button {
+        button: MouseButton::Left,
+        pressed: true,
+        on_overlay: false,
+    });
+    desk.paused().await;
+    desk.assert_stays_paused().await;
+    desk.control.resume().await.unwrap();
+    assert!(text(&desk.next(SECOND).await).contains(FIRST));
+}
+
+#[tokio::test]
+async fn an_external_client_never_sees_the_local_request() {
+    let desk = Desk::new(0, []).await;
+    desk.begin(1).await;
+    let control = desk.control.clone();
+    let task = tokio::spawn(async move {
+        control
+            .command_with_origin(CommandOrigin::Mcp, SECOND.into())
+            .await
+    });
+    let sent = text(&desk.chat.nth(2).await);
+    assert!(sent.contains(SECOND) && !sent.contains(FIRST));
+    task.abort();
+}
+
+#[tokio::test]
+async fn a_nudge_continues_once_the_pointer_is_still() {
+    let desk = Desk::new(1, [click()]).await;
+    desk.begin(2).await;
+    let captures = desk.io.captures.load(Ordering::SeqCst);
+    desk.nudge();
+    desk.paused().await;
+    until(|| desk.announces_restart()).await;
+
+    // Every further movement restarts the wait.
+    for _ in 0..3 {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        desk.nudge();
+    }
+    assert_eq!(desk.chat.count(), 2);
+
+    let request = desk.chat.nth(3).await;
+    let sent = text(&request);
+    assert!(sent.contains(FIRST) && sent.contains("already started"));
+    assert!(
+        sent.contains(r#"carried out so far: [\"click\"]"#),
+        "{sent}"
+    );
+    assert!(!sent.contains(HINT) && has_image(&request));
+    assert_paired(&request);
+    assert!(desk.io.captures.load(Ordering::SeqCst) > captures);
+    tokio::time::sleep(Duration::from_millis(1_300)).await;
+    assert_eq!(desk.chat.count(), 3);
+    until_state(&desk.control, SessionState::Running).await;
+}
+
+#[tokio::test]
+async fn auto_resume_is_off_unless_configured() {
+    assert_eq!(ControlConfig::default().auto_resume_secs, 0);
+    let desk = Desk::new(0, []).await;
+    desk.begin(1).await;
+    desk.nudge();
+    desk.paused().await;
+    desk.assert_stays_paused().await;
+}
+
+#[tokio::test]
+async fn deliberate_input_during_the_wait_leaves_it_paused() {
+    let button = InputKind::Button {
+        button: MouseButton::Left,
+        pressed: true,
+        on_overlay: false,
+    };
+    for kind in [
+        button,
+        InputKind::Scroll { delta: 1 },
+        InputKind::Key {
+            key: "a".into(),
+            pressed: true,
+        },
+        InputKind::Key {
+            key: "Escape".into(),
+            pressed: true,
+        },
+    ] {
+        let desk = Desk::new(1, []).await;
+        desk.begin(1).await;
+        desk.nudge();
+        desk.paused().await;
+        desk.io.physical(kind);
+        desk.assert_stays_paused().await;
+        assert!(!desk.announces_restart());
+    }
+}
+
+#[tokio::test]
+async fn an_explicit_pause_or_resume_ends_the_wait() {
+    let desk = Desk::new(1, []).await;
+    desk.begin(1).await;
+    desk.nudge();
+    desk.paused().await;
+    desk.control.pause().await.unwrap();
+    desk.assert_stays_paused().await;
+
+    let desk = Desk::new(1, []).await;
+    desk.begin(1).await;
+    desk.nudge();
+    desk.paused().await;
+    desk.control.resume().await.unwrap();
+    tokio::time::sleep(Duration::from_millis(1_400)).await;
+    assert_eq!(desk.chat.count(), 1);
+}
+
+#[tokio::test]
+async fn an_approved_step_is_never_followed_by_an_automatic_restart() {
+    let settings = ControlConfig {
+        auto_resume_secs: 1,
+        execution_mode: ExecutionMode::StepConfirm,
+        ..config()
+    };
+    let desk = Desk::with(settings, [click()]).await;
+    desk.control.command(FIRST.into()).await.unwrap();
+    until_state(&desk.control, SessionState::Reviewing).await;
+    desk.io.confirm(desk.io.last_review().review_id);
+    desk.chat.nth(2).await;
+    let applied = desk.io.applied.lock().unwrap().len();
+    assert!(applied > 0);
+    desk.nudge();
+    desk.paused().await;
+    desk.assert_stays_paused().await;
+    assert_eq!(desk.io.applied.lock().unwrap().len(), applied);
+}
+
+#[tokio::test]
+async fn a_restart_asks_for_confirmation_again() {
+    let settings = ControlConfig {
+        auto_resume_secs: 1,
+        execution_mode: ExecutionMode::StepConfirm,
+        ..config()
+    };
+    let desk = Desk::with(settings, []).await;
+    desk.begin(1).await;
+    desk.nudge();
+    desk.paused().await;
+    desk.chat.reply(click());
+    desk.chat.nth(2).await;
+    until_state(&desk.control, SessionState::Reviewing).await;
+    assert!(desk.io.applied.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn callers_that_were_told_it_stopped_do_not_restart() {
+    for origin in [CommandOrigin::Mcp, CommandOrigin::Cli] {
+        let desk = Desk::new(1, []).await;
+        let control = desk.control.clone();
+        let command =
+            tokio::spawn(async move { control.command_with_origin(origin, FIRST.into()).await });
+        desk.chat.nth(1).await;
+        desk.nudge();
+        desk.paused().await;
+        assert_eq!(command.await.unwrap().unwrap(), CommandOutcome::Cancelled);
+        desk.assert_stays_paused().await;
+    }
+}
+
+#[tokio::test]
+async fn the_fourth_nudge_waits_for_the_user() {
+    let desk = Desk::new(1, []).await;
+    desk.begin(1).await;
+    for n in 2..=4 {
+        desk.nudge();
+        desk.paused().await;
+        desk.chat.nth(n).await;
+    }
+    desk.nudge();
+    desk.paused().await;
+    desk.assert_stays_paused().await;
+
+    // A command the user sends starts a new allowance.
+    desk.control.resume().await.unwrap();
+    desk.next(SECOND).await;
+    desk.nudge();
+    desk.paused().await;
+    desk.chat.nth(6).await;
+}
+
+#[tokio::test]
+async fn a_typed_redirect_gets_a_full_turn() {
+    let settings = ControlConfig {
+        model_timeout: Duration::from_secs(2),
+        ..config()
+    };
+    let desk = Desk::with(settings, []).await;
+    desk.begin(1).await;
+    tokio::time::sleep(Duration::from_millis(1_300)).await;
+    desk.next(SECOND).await;
+    tokio::time::sleep(Duration::from_millis(1_200)).await;
+    let state = desk.control.status().await.unwrap().state;
+    assert_eq!(state, SessionState::Running);
+    desk.paused().await;
+}
+
+#[tokio::test]
+async fn changing_the_mode_ends_the_wait() {
+    let desk = Desk::new(1, []).await;
+    desk.begin(1).await;
+    desk.nudge();
+    desk.paused().await;
+    desk.control
+        .set_execution_mode(ExecutionMode::Guide)
+        .await
+        .unwrap();
+    desk.assert_stays_paused().await;
+}
+
+/// A sink that never finishes the clip it was given.
+struct Endless(Arc<AtomicBool>);
+
+impl AudioBackend for Endless {
+    fn capture_16k(&self) -> BoxStream<'static, Result<Pcm, AudioError>> {
+        futures::stream::pending().boxed()
+    }
+
+    fn play_24k(&self, _: Pcm) -> BoxFuture<'_, Result<(), AudioError>> {
+        self.0.store(true, Ordering::SeqCst);
+        futures::future::pending().boxed()
+    }
+
+    fn flush_playback(&self) -> BoxFuture<'_, Result<(), AudioError>> {
+        futures::future::ready(Ok(())).boxed()
+    }
+
+    fn is_playing(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+}
+
+#[tokio::test]
+async fn a_nudge_over_the_spoken_answer_does_not_repeat_the_request() {
+    let io = Arc::new(Harness::default());
+    let playing = Arc::new(AtomicBool::new(false));
+    let control = start_control(
+        ControlConfig {
+            auto_resume_secs: 1,
+            ..config()
+        },
+        io.clone(),
+        io.clone(),
+        Some(Arc::new(Endless(playing.clone()))),
+        ModelBundle {
+            decider: Arc::new(NoopDecider),
+            speech: io.clone(),
+            brain: io.clone(),
+            motor: io.clone(),
+            verify: io.clone(),
+            capabilities: io.capabilities,
+        },
+    )
+    .await
+    .unwrap();
+    control.command(FIRST.into()).await.unwrap();
+    until(|| !io.brains.lock().unwrap().is_empty()).await;
+    let brain = io.brains.lock().unwrap()[0].1.clone();
+    brain.unbounded_send(BrainEvent::Audio(vec![1])).unwrap();
+    until(|| playing.load(Ordering::SeqCst)).await;
+    brain.unbounded_send(BrainEvent::Finished).unwrap();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    io.physical(InputKind::Motion { dx: 40., dy: 0. });
+    until_state(&control, SessionState::Paused).await;
+    tokio::time::sleep(Duration::from_millis(1_400)).await;
+    assert_eq!(io.brains.lock().unwrap().len(), 1);
+    let state = control.status().await.unwrap().state;
+    assert_eq!(state, SessionState::Paused);
+}

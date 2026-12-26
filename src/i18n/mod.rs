@@ -532,6 +532,7 @@ msg_keys! {
     CliLabelNo,
     // v0.4.2 Pause, review, pointing, sharing, still export, brain, remote desktop (24)
     PausePhysicalInput,
+    PauseAutoResume,
     PauseExternalInput,
     PauseMonitorLost,
     PauseNoProgress,
@@ -645,7 +646,7 @@ mod tests {
     #[test]
     fn all_446_keys_have_clean_translations_and_ascii_fallbacks() {
         assert_eq!(Locale::ALL.len(), 8);
-        assert_eq!(MsgKey::ALL.len(), 446);
+        assert_eq!(MsgKey::ALL.len(), 447);
         for &key in MsgKey::ALL {
             let expected_slots = slots(I18nCatalog::new(Locale::En).text(key));
             for locale in Locale::ALL {

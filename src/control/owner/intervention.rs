@@ -9,6 +9,18 @@ pub(super) enum InputUse {
     Actuating,
 }
 
+/// Restarts one command may use before it waits for the user.
+const MAX_AUTO_RESUMES: u8 = 3;
+
+/// A request waiting for the pointer to stay still. Any click, key, scroll,
+/// pause, resume or interruption drops it.
+pub(super) struct AutoResume {
+    pub(super) at: Instant,
+    pause: PauseId,
+    origin: CommandOrigin,
+    text: String,
+}
+
 #[derive(Default)]
 pub(super) struct MotionWindow {
     physical: MotionRing,
@@ -399,10 +411,24 @@ impl Owner {
         } else {
             PauseCause::ExternalInput
         };
+        match event.kind {
+            InputKind::Motion { .. } if physical => {
+                let still = self.auto_resume_delay();
+                if let Some(wait) = &mut self.auto_resume {
+                    wait.at = Instant::now() + still;
+                }
+            }
+            InputKind::Motion { .. }
+            | InputKind::Key { pressed: false, .. }
+            | InputKind::Button { pressed: false, .. }
+            | InputKind::Scroll { delta: 0 } => {}
+            _ => self.cancel_auto_resume().await,
+        }
         // Physical events can queue while a local speech interruption drains.
         let running = self.active_automated_control(event.at);
         let key_down = matches!(event.kind, InputKind::Key { pressed: true, .. });
         let source = event.source;
+        let brushed = physical && matches!(event.kind, InputKind::Motion { .. });
         let input_class = match event.kind {
             InputKind::Motion { .. } => "motion",
             InputKind::Button { .. } => "button",
@@ -427,6 +453,8 @@ impl Owner {
                     self.begin_takeover(source, input_class, running);
                     let _ = self.pause_for(cause).await;
                 }
+                // Escape abandons the request. Other takeovers only suspend it.
+                self.context.clear_unfinished();
                 return;
             }
             InputKind::Key { key, pressed } if physical && self.status.state == Reviewing => {
@@ -485,8 +513,72 @@ impl Owner {
             && !self.remote.active()
             && self.config.execution_mode != ExecutionMode::Guide;
         if takeover && (running || key_takeover || self.status.state == Reviewing) {
+            let resume = brushed.then(|| self.resumable_request()).flatten();
             self.begin_takeover(source, input_class, running);
-            let _ = self.pause_for(cause).await;
+            if self.pause_for(cause).await.is_ok()
+                && let (Some((origin, text)), Some(pause)) = (resume, self.pause)
+            {
+                self.auto_resume = Some(AutoResume {
+                    at: Instant::now() + self.auto_resume_delay(),
+                    pause,
+                    origin,
+                    text,
+                });
+                self.present_or_report().await;
+            }
         }
+    }
+
+    fn auto_resume_delay(&self) -> Duration {
+        Duration::from_secs(self.config.auto_resume_secs.into())
+    }
+
+    /// The local Brain request that a brush of the pointer may restart.
+    fn resumable_request(&self) -> Option<(CommandOrigin, String)> {
+        // A CLI caller has already been told that its command was cancelled.
+        let origin = self
+            .command_origin
+            .filter(|origin| *origin != CommandOrigin::Cli)?;
+        (self.config.auto_resume_secs != 0
+            && self.auto_resumes < MAX_AUTO_RESUMES
+            && self.status.state == Running
+            && self.pending.is_none()
+            && self.config.execution_mode != ExecutionMode::Guide
+            && !self.used_approval()
+            && !self.answered())
+        .then(|| self.unfinished_request())
+        .flatten()
+        .map(|text| (origin, text))
+    }
+
+    pub(super) async fn cancel_auto_resume(&mut self) {
+        if self.auto_resume.take().is_some() {
+            self.present_or_report().await;
+        }
+    }
+
+    async fn present_or_report(&mut self) {
+        if let Err(error) = self.present().await {
+            self.report_error(error);
+        }
+    }
+
+    /// Start a new turn from a fresh capture. No coordinate, approval or
+    /// authority from the interrupted turn is reused.
+    pub(super) async fn resume_after_stillness(&mut self) {
+        let Some(wait) = self.auto_resume.take() else {
+            return;
+        };
+        if self.status.state != Paused
+            || self.pause != Some(wait.pause)
+            || self.holding.is_some()
+            || self.overlay.active_trusted().is_some()
+            || self.resume().await.is_err()
+        {
+            self.present_or_report().await;
+            return;
+        }
+        self.auto_resumes += 1;
+        self.admit_command(wait.origin, wait.text, None, None).await;
     }
 }

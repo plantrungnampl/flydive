@@ -110,6 +110,7 @@ impl FakeOverlay {
         // Off-screen previews may draw the badge, but cannot attest visibility
         // to a live subscriber through Overlay::set_frame_tap.
         state.chrome.sharing = context.sharing() && context.allows_sharing(&scene.pill);
+        let pause_notice = context.pause_notice();
         state.annotations = context.annotations;
         state.live = live;
         state.chrome.invalidate();
@@ -131,9 +132,7 @@ impl FakeOverlay {
             state.chrome.motion.done = None;
         }
         state.notice = match scene.pill {
-            PillState::Paused => context
-                .pause_cause
-                .map(crate::control::PauseCause::message_key),
+            PillState::Paused => pause_notice,
             PillState::Running => context.notice,
             _ => None,
         };

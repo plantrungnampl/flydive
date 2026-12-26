@@ -3865,6 +3865,16 @@ pub fn lookup(locale: Locale, key: MsgKey) -> &'static str {
         CliLabelYes => ["yes", "是", "はい", "예", "sí", "sim", "да", "ja"],
         CliLabelNo => ["no", "否", "いいえ", "아니요", "no", "não", "нет", "nein"],
         // v0.4.2 (24)
+        PauseAutoResume => [
+            "Mouse moved. Continuing once it is still.",
+            "鼠标已移动。静止后将自动继续。",
+            "マウスが動きました。静止すると続行します。",
+            "마우스가 움직였습니다. 멈추면 계속합니다.",
+            "El ratón se movió. Continuará cuando se detenga.",
+            "O mouse se moveu. Continuará quando parar.",
+            "Мышь сдвинулась. Продолжу, когда она остановится.",
+            "Maus bewegt. Weiter, sobald sie stillsteht.",
+        ],
         PausePhysicalInput => [
             "Physical input paused automation.",
             "物理输入已暂停自动操作。",
@@ -8033,6 +8043,16 @@ pub fn lookup_ascii(locale: Locale, key: MsgKey) -> &'static str {
         CliLabelYes => ["yes", "shi", "hai", "ye", "si", "sim", "da", "ja"],
         CliLabelNo => ["no", "fou", "iie", "aniyo", "no", "nao", "net", "nein"],
         // v0.4.2 (24)
+        PauseAutoResume => [
+            "Mouse moved. Continuing once it is still.",
+            "Shubiao yi yidong. Jingzhi hou jiang zidong jixu.",
+            "Mausu ga ugokimashita. Seishi suru to zokkou shimasu.",
+            "Mauseuga umjigyeotseumnida. Meomchumyeon gyesokhamnida.",
+            "El raton se movio. Continuara cuando se detenga.",
+            "O mouse se moveu. Continuara quando parar.",
+            "Mysh sdvinulas. Prodolzhu, kogda ona ostanovitsya.",
+            "Maus bewegt. Weiter, sobald sie stillsteht.",
+        ],
         PausePhysicalInput => [
             "Physical input paused automation.",
             "Wuli shuru yi zanting zidong caozuo.",

@@ -112,6 +112,9 @@ mod tests {
         assert!(!app.policy.require_verified_non_protected_entry);
         assert!(app.privacy.excluded_apps.is_empty());
         assert!(!saved.contains("max_hold_ms") && !saved.contains("hud_monitor"));
+        // An older binary rejects keys it does not know.
+        assert_eq!(app.control.auto_resume_secs, 0);
+        assert!(!saved.contains("auto_resume_secs"));
         for section in SECTIONS {
             assert!(!saved.contains(&format!("[{section}]")));
             assert_eq!(
@@ -155,6 +158,7 @@ mod tests {
             hud_monitor = "secondary"
             [control]
             max_hold_ms = 1000
+            auto_resume_secs = 60
         "#,
         )
         .unwrap();
@@ -166,6 +170,7 @@ mod tests {
         for invalid in [
             "[control]\nmax_hold_ms=0",
             "[control]\nmax_hold_ms=1001",
+            "[control]\nauto_resume_secs=61",
             "[frame_tap]\nmax_fps=0",
             "[frame_tap]\nmax_fps=31",
             "[surface]\nsource='external'",
