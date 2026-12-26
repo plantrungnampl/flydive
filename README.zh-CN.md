@@ -3,9 +3,9 @@
 # FlyDive
 
 **原生 Rust 编写的开源跨平台桌面控制工具，支持 Linux、macOS 和 Windows。**
-**单个 10–14 MB 可执行文件，支持接入任意模型，物理键鼠输入立即暂停，高危操作本地确认。**
+**单个原生 Rust 可执行文件，支持接入任意模型，物理键鼠输入立即暂停，高危操作本地确认。**
 
-<sub>FlyDive 是 <a href="https://github.com/lymvista/DeskDive">DeskDive</a> 的独立分支。下文图片与实测数据来自 DeskDive。</sub>
+<sub>FlyDive 是 <a href="https://github.com/lymvista/DeskDive">DeskDive</a> 的独立分支。</sub>
 
 <p>
   <a href="README.md">English</a> |
@@ -23,11 +23,9 @@
   <a href="skills/flydive/SKILL.md"><img alt="支持 Claude Code、Codex、OpenCode、Cursor" src="https://img.shields.io/badge/works%20with-Claude%20Code%20|%20Codex%20|%20OpenCode%20|%20Cursor-111214?style=flat-square"></a>
 </p>
 
-<img alt="FlyDive 驱动 Google Chrome 与 Excalidraw 的实机录制，包含点击演示、高危操作确认与急停" src="assets/deskdive-demo.gif" width="880">
-
-<sub>X11 实机演示（Google Chrome + Excalidraw）：悬浮窗自动避开屏幕抓帧，高危点击停在 `Confirm action?` 等待人工确认，`Stop` 响应 `10.74 ms`，`Cancel` 响应 `15.89 ms`。</sub>
-
 </div>
+
+FlyDive 的独立实机演示尚未发布。参见 [演示与基准测试计划](docs/demo-and-benchmarks.md)。
 
 FlyDive 为任意大模型或现有 Coding Agent 提供低延迟截屏、键鼠控制和透明悬浮标注功能，无 Electron 依赖，默认纯 CPU 运行。执行中途移动鼠标或按键会立即暂停，高危操作停在本地 `Confirm` 按钮等待人工确认，外部 MCP 和 Agent 无法代点或跳过。
 
@@ -93,7 +91,7 @@ FlyDive 尚未发布预编译包。在 [GitHub Releases](https://github.com/plan
 
 ## 架构概览
 
-![FlyDive v0.4 四层架构图](assets/deskdive-how-it-works.png)
+![FlyDive architecture diagram](assets/flydive-architecture.svg)
 
 FlyDive 分为四层：交互入口层（`ui`、`cli`、`mcp`、`uplink`、原生 HUD 与托盘）、单写常驻服务与本地安全门控、五角色推理路由（`Speech`、`Brain`、`Decide`、`Motor`、`Verify`，仅 `Brain` 必填，默认动作与校验无需 CUDA），以及统一的四平台桌面后端（`X11`、`Wayland`、`macOS`、`Windows`）。具体模块边界与扩展位置见 [docs/architecture.md](docs/architecture.md) 和 [v0.4.0 架构说明](https://lymvista.github.io/DeskDive/notes/v0-4-architecture/zh-cn/)。
 
@@ -117,30 +115,21 @@ FlyDive 分为四层：交互入口层（`ui`、`cli`、`mcp`、`uplink`、原�
 
 ## FlyDive 对比 OpenAI Skydive
 
-![FlyDive v0.4 与 OpenAI Skydive 对比](assets/deskdive-benchmarks.png)
-
 | 维度 | FlyDive | OpenAI Skydive |
 | --- | --- | --- |
 | **开源协议** | `MIT OR Apache-2.0` | 闭源 |
 | **模型支持** | 任意模型，五个角色可独立配置 | 仅限 OpenAI 模型 |
 | **支持平台** | Linux（X11 和 Wayland）、macOS、Windows | macOS 与 Windows ChatGPT 桌面端（无 Linux） |
-| **分发与成本** | 单个 ~10–14 MB 可执行文件；本地零费用或自带 Key | ChatGPT Pro（`$100–$500/月`）或 Business Premium（`$125/月`）；Plus / Business Standard 限时每周 1 小时试用到 2027 年 1 月 2 日 |
+| **分发与成本** | 单个原生 Rust 可执行文件；本地模型或自带 Key | ChatGPT Pro（`$100–$500/月`）或 Business Premium（`$125/月`）；Plus / Business Standard 限时每周 1 小时试用到 2027 年 1 月 2 日 |
 | **接入形态** | TUI（8 种语言）、19 个 CLI（`--json`）、MCP、本地 ACP | 消费级桌面界面 |
 
 *对比信息核对截至 2026 年 12 月 20 日。*
 
 ---
 
-## 四平台支持与实测
+## 平台验证
 
-| 环境 | 二进制体积 | 实测数据 | 支持范围与说明 |
-| --- | --- | --- | --- |
-| **Linux X11** | `13.8 MiB` | `5.74 ms` 1080p 截屏、`10.74 ms` Stop 响应、`24.83 ms` Dexter 指针 | 完整支持抓屏、输入、HUD 与本地确认；GPU Worker 为可选项 |
-| **Linux Wayland** | `13.8 MiB` | KWin `ScreenShot2` `21.24 ms`，Sway 动态缩放 `1.0 <-> 1.5` | 发行包已内置；未验证硬件指针来源的合成器保持 fail-closed（可用 `--session x11` 走 XWayland） |
-| **macOS Apple Silicon** | `10.2 MiB` | Apple M4 五类场景让权 `5.57–10.63 ms p50` | 首次运行清除隔离属性并授予录屏与辅助功能权限 |
-| **Windows 10/11** | `11.4 MiB` | 100%/150% DPI 分层 HUD、托盘重启恢复、`~872 ms` 从 TUI 启动后台 | 多屏同时混合 DPI 支持规划在 `v0.4.x` |
-
-完整测试方法、Decider 评测和已知限制见 [docs/benchmarks.md](docs/benchmarks.md)。
+FlyDive 的独立实测尚待完成。[DeskDive 历史实测](docs/benchmarks.md) 仅供上游参考，并非 FlyDive 的测试结果。
 
 ---
 

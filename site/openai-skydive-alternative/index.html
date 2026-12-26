@@ -80,6 +80,7 @@
   </header>
 
   <main>
+    <aside class="wrap callout" role="note"><strong>Benchmark provenance:</strong> Numeric measurements on this page are historical DeskDive upstream reference data, not independently measured FlyDive results.</aside>
     <section class="page-hero">
       <div class="wrap">
         <div class="breadcrumb"><a href="../">FlyDive</a> / vs OpenAI Skydive</div>
@@ -93,10 +94,7 @@
         <div class="article-section">
           <h2>Summary</h2>
           <p><strong>OpenAI Skydive</strong> fits macOS and Windows users who already pay for ChatGPT Pro ($100-$500/mo) or Business Premium ($125/mo) and want a zero-config first-party desktop feature tuned exclusively around OpenAI models. <strong>FlyDive</strong> fits developers and teams who want open-source code (<code>MIT OR Apache-2.0</code>), Linux (X11 and Wayland) support, any model or local offline loop, stdio MCP integration, and auditable local safety gates.</p>
-          <div class="media-card">
-            <img src="../assets/deskdive-benchmarks.png" alt="FlyDive v0.5 compared with OpenAI Skydive and measured latency strip" width="1920" height="1080">
-            <div class="media-caption">FlyDive v0.5 comparison against OpenAI Skydive alongside verified December 2026 binary sizes, OS focus checks, capture, takeover release, and local Dexter pointer latency.</div>
-          </div>
+          <div class="callout"><strong>Performance evidence</strong><p>FlyDive-specific comparative measurements are pending. Historical DeskDive benchmarks are not FlyDive results.</p></div>
           <div class="callout">
             <strong>Choosing between desktop automation architectures</strong>
             <p>If you prefer a single native Rust daemon over a 150-300+ MiB browser-bundled shell, see the architectural tradeoffs in <a href="../inside-flydive/#why-native-rust">Inside FlyDive: native Rust vs Electron/script shells</a>.</p>

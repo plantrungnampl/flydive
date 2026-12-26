@@ -80,6 +80,7 @@
   </header>
 
   <main>
+    <aside class="wrap callout" role="note"><strong>Benchmark provenance:</strong> Numeric measurements on this page are historical DeskDive upstream reference data, not independently measured FlyDive results.</aside>
     <section class="page-hero">
       <div class="wrap">
         <div class="breadcrumb"><a href="../">FlyDive</a> / Inside FlyDive</div>
@@ -107,7 +108,7 @@
             <li><strong>Four OS backends:</strong> X11 (<code>MIT-SHM</code> + XKB/XI2 + AT-SPI2), Wayland (ScreenCast/ScreenShot2/grim + honest compositor capability reporting), macOS (ScreenCaptureKit + QuartzEventTap + AX), Windows (Win32 + suspended Job Object UIA helper + native DACL).</li>
           </ul>
           <div class="media-card">
-            <img src="../assets/deskdive-how-it-works.png" alt="FlyDive v0.5 four-layer architecture diagram" width="1920" height="1080">
+            <img src="../assets/flydive-architecture.svg" alt="FlyDive v0.5 four-layer architecture diagram" width="1200" height="740">
             <div class="media-caption">FlyDive v0.5 four-layer layout: 20 CLI commands, 6 stdio MCP hosts, PolicyGate and Bounded Hold, operational logging, native Win32 DACLs, zeroize buffers, and ExternalSurface/Frame Tap boundaries.</div>
           </div>
         </div>

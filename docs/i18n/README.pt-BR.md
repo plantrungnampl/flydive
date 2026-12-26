@@ -3,9 +3,9 @@
 # FlyDive
 
 **Controle de desktop open source em Rust nativo para Linux, macOS e Windows.**
-**Qualquer modelo. Um único binário de ~10–14 MB. Pausa física imediata e confirmação local.**
+**Qualquer modelo. Um único binário nativo. Pausa física imediata e confirmação local.**
 
-<sub>FlyDive é um fork independente do <a href="https://github.com/lymvista/DeskDive">DeskDive</a>. As imagens e medições abaixo vêm do DeskDive.</sub>
+<sub>FlyDive é um fork independente do <a href="https://github.com/lymvista/DeskDive">DeskDive</a>.</sub>
 
 <p>
   <a href="../../README.md">English</a> |
@@ -23,11 +23,9 @@
   <a href="../../skills/flydive/SKILL.md"><img alt="Works with Claude Code, Codex, OpenCode, Cursor" src="https://img.shields.io/badge/works%20with-Claude%20Code%20|%20Codex%20|%20OpenCode%20|%20Cursor-111214?style=flat-square"></a>
 </p>
 
-<img alt="FlyDive operando Google Chrome e Excalidraw ao vivo" src="../../assets/deskdive-demo.gif" width="880">
-
-<sub>Captura real em X11 (Google Chrome + Excalidraw): HUD excluído dos quadros, trava `Confirm action?` em ações arriscadas, `Stop` em `10.74 ms` e `Cancel` em `15.89 ms`.</sub>
-
 </div>
+
+A gravação própria do FlyDive ainda não está disponível. Veja o [plano de demonstração e benchmarks](../demo-and-benchmarks.md).
 
 O FlyDive entrega observação rápida de tela, controle de ponteiro/teclado e overlays transparentes para qualquer modelo de IA (ou seu coding agent atual), sem Electron nem exigência de CUDA. Mova o mouse ou aperte uma tecla para pausar imediatamente, e bloqueie cliques arriscados em um botão local `Confirm` que ferramentas externas não conseguem contornar.
 
@@ -93,7 +91,7 @@ Veja [docs/cli-and-tui.md](../cli-and-tui.md) e [docs/configuration.md](../confi
 
 ## Arquitetura
 
-![Arquitetura em quatro camadas do FlyDive v0.4](../../assets/deskdive-how-it-works.png)
+![FlyDive architecture diagram](../../assets/flydive-architecture.svg)
 
 Quatro camadas diretas: pontos de entrada (`ui`, `cli`, `mcp`, `uplink`, HUD nativo), daemon residente com trava de segurança local, roteador de inferência com 5 papéis (`Speech`, `Brain`, `Decide`, `Motor`, `Verify`, apenas `Brain` obrigatório) e 4 backends unificados (`X11`, `Wayland`, `macOS`, `Windows`). Detalhes em [docs/architecture.md](../architecture.md) e na [nota de arquitetura v0.4.0](https://lymvista.github.io/DeskDive/notes/v0-4-architecture/pt-br/).
 
@@ -110,30 +108,21 @@ Quatro camadas diretas: pontos de entrada (`ui`, `cli`, `mcp`, `uplink`, HUD nat
 
 ## FlyDive vs OpenAI Skydive
 
-![FlyDive v0.4 comparado ao OpenAI Skydive](../../assets/deskdive-benchmarks.png)
-
 | Dimensão | FlyDive | OpenAI Skydive |
 | --- | --- | --- |
 | **Licença** | `MIT OR Apache-2.0` | Proprietária |
 | **Modelos** | Qualquer modelo em 5 papéis trocáveis | Somente modelos OpenAI |
 | **Plataformas** | Linux (X11 e Wayland), macOS, Windows | App do ChatGPT para macOS e Windows (sem Linux) |
-| **Distribuição e custo** | Binário único ~10–14 MB; $0 local ou suas chaves | ChatGPT Pro (`$100–$500/mês`) ou Business Premium (`$125/mês`); promo de 1 h/sem no Plus e Business Standard até 2 de janeiro de 2027 |
+| **Distribuição e custo** | Um binário Rust nativo; modelos locais ou suas chaves | ChatGPT Pro (`$100–$500/mês`) ou Business Premium (`$125/mês`); promo de 1 h/sem no Plus e Business Standard até 2 de janeiro de 2027 |
 | **Interfaces** | TUI (8 idiomas), CLI de 19 comandos (`--json`), MCP, ACP local | UI desktop de consumo |
 
 *Comparação atualizada em 20 de dezembro de 2026.*
 
 ---
 
-## Verificado em 4 ambientes de desktop
+## Verificação de plataformas
 
-| Ambiente | Tamanho | Medição principal | Limite atual |
-| --- | --- | --- | --- |
-| **Linux X11** | `13.8 MiB` | `5.74 ms` captura 1080p, `10.74 ms` Stop, `24.83 ms` Dexter | Workers GPU opcionais (apenas CUDA) |
-| **Linux Wayland** | `13.8 MiB` | KWin `ScreenShot2` `21.24 ms`, Sway escala `1.0 <-> 1.5` | Cards Confirm/ACP recusados sem prova de origem física |
-| **macOS Apple Silicon** | `10.2 MiB` | `5.57–10.63 ms p50` liberação de controle no Apple M4 | Remover quarentena e liberar permissões do sistema |
-| **Windows 10/11** | `11.4 MiB` | HUD em camadas, recuperação da bandeja, início TUI em `~872 ms` | Multim monitor com DPI misto simultâneo pendente |
-
-Metodologia completa e limites conhecidos em [docs/benchmarks.md](../benchmarks.md).
+As medições próprias do FlyDive estão pendentes. Os [dados históricos do DeskDive](../benchmarks.md) são referências do projeto original, não resultados do FlyDive.
 
 ---
 

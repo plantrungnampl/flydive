@@ -3,9 +3,9 @@
 # FlyDive
 
 **Linux, macOS, Windows용 네이티브 Rust 오픈소스 데스크톱 제어 기반.**
-**모델 제한 없음. ~10–14 MB 단일 바이너리. 즉각적인 물리 제어권 회수와 로컬 확인 게이트.**
+**다양한 모델. 단일 네이티브 바이너리. 물리 입력 즉시 중단 및 로컬 확인.**
 
-<sub>FlyDive는 <a href="https://github.com/lymvista/DeskDive">DeskDive</a>의 독립 포크입니다. 아래 이미지와 측정값은 DeskDive의 것입니다.</sub>
+<sub>FlyDive는 <a href="https://github.com/lymvista/DeskDive">DeskDive</a>의 독립 포크입니다.</sub>
 
 <p>
   <a href="../../README.md">English</a> |
@@ -23,11 +23,9 @@
   <a href="../../skills/flydive/SKILL.md"><img alt="Works with Claude Code, Codex, OpenCode, Cursor" src="https://img.shields.io/badge/works%20with-Claude%20Code%20|%20Codex%20|%20OpenCode%20|%20Cursor-111214?style=flat-square"></a>
 </p>
 
-<img alt="Google Chrome과 Excalidraw를 제어하는 FlyDive 실기 데모" src="../../assets/deskdive-demo.gif" width="880">
-
-<sub>X11 실기 캡처(Google Chrome + Excalidraw): HUD를 프레임에서 제외하고 위험한 클릭을 `Confirm action?`으로 멈춤. `Stop` 응답 `10.74 ms`, `Cancel` 응답 `15.89 ms`.</sub>
-
 </div>
+
+FlyDive 자체 실기 데모는 아직 준비 중입니다. [데모 및 벤치마크 계획](../demo-and-benchmarks.md)을 참조하세요.
 
 FlyDive는 Electron이나 CUDA 없이도 어떤 AI 모델(또는 사용 중인 Coding Agent)에나 밀리초 단위 화면 관찰, 포인터/키보드 제어, 클릭 통과 오버레이를 제공합니다. 마우스를 움직이거나 키를 누르면 즉시 일시 정지하며, 위험한 클릭은 외부 도구가 우회할 수 없는 로컬 `Confirm` 버튼 뒤에 잠깁니다.
 
@@ -93,7 +91,7 @@ FlyDive는 아직 사전 빌드 릴리스가 없습니다. [GitHub Releases](htt
 
 ## 아키텍처 개요
 
-![FlyDive v0.4 4계층 아키텍처](../../assets/deskdive-how-it-works.png)
+![FlyDive architecture diagram](../../assets/flydive-architecture.svg)
 
 FlyDive는 진입점 계층(`ui`, `cli`, `mcp`, `uplink`, 네이티브 HUD), 단일 작성자 상주 데몬과 로컬 안전 게이트, 5역할 추론 라우터(`Speech`, `Brain`, `Decide`, `Motor`, `Verify`, `Brain`만 필수), 통합된 4개 데스크톱 백엔드(`X11`, `Wayland`, `macOS`, `Windows`)로 분리됩니다. 자세한 내용은 [docs/architecture.md](../architecture.md)와 [v0.4.0 아키텍처 노트](https://lymvista.github.io/DeskDive/notes/v0-4-architecture/ko/)를 확인하세요.
 
@@ -110,30 +108,21 @@ FlyDive는 진입점 계층(`ui`, `cli`, `mcp`, `uplink`, 네이티브 HUD), 단
 
 ## FlyDive vs OpenAI Skydive
 
-![FlyDive v0.4와 OpenAI Skydive 비교](../../assets/deskdive-benchmarks.png)
-
 | 항목 | FlyDive | OpenAI Skydive |
 | --- | --- | --- |
 | **라이선스** | `MIT OR Apache-2.0` | 비공개(독점) |
 | **모델** | 5역할 구성으로 모든 모델 사용 가능 | OpenAI 모델 전용 |
 | **플랫폼** | Linux(X11/Wayland), macOS, Windows | macOS 및 Windows ChatGPT 앱(Linux 미지원) |
-| **배포 및 비용** | ~10–14 MB 단일 바이너리, 로컬 $0 또는 BYO 키 | ChatGPT Pro(`$100–$500/월`) 또는 Business Premium(`$125/월`); Plus / Business Standard 2027년 1월 2일까지 주 1시간 한정 체험 |
+| **배포 및 비용** | 단일 네이티브 Rust 바이너리; 로컬 모델 또는 자체 API 키 | ChatGPT Pro(`$100–$500/월`) 또는 Business Premium(`$125/월`); Plus / Business Standard 2027년 1월 2일까지 주 1시간 한정 체험 |
 | **인터페이스** | TUI(8개 언어), 19개 CLI(`--json`), MCP, 로컬 ACP | 소비자용 데스크톱 UI |
 
 *2026년 12월 20일 기준 비교입니다.*
 
 ---
 
-## 4개 데스크톱 환경 검증 요약
+## 플랫폼 검증
 
-| 환경 | 바이너리 크기 | 주요 측정 결과 | 현재 경계 |
-| --- | --- | --- | --- |
-| **Linux X11** | `13.8 MiB` | `5.74 ms` 1080p 캡처, `10.74 ms` Stop 응답, `24.83 ms` Dexter | GPU Worker는 선택 사항(CUDA 전용) |
-| **Linux Wayland** | `13.8 MiB` | KWin `ScreenShot2` `21.24 ms`, Sway `1.0 <-> 1.5` 스케일 전환 | 하드웨어 출처 미검증 시 Confirm/ACP 카드 거부 |
-| **macOS Apple Silicon** | `10.2 MiB` | Apple M4 5개 케이스 제어권 해제 `5.57–10.63 ms p50` | quarantine 해제 및 화면 기록/손쉬운 사용 권한 필요 |
-| **Windows 10/11** | `11.4 MiB` | 레이어드 HUD, 트레이 복구, TUI에서 `~872 ms` 데몬 시작 | 다중 모니터 동시 혼합 DPI 검증 대기 |
-
-전체 방법론, Decider 벤치마크, 알려진 한계는 [docs/benchmarks.md](../benchmarks.md)를 참고하세요.
+FlyDive 자체 실측은 아직 진행되지 않았습니다. [DeskDive의 이전 측정값](../benchmarks.md)은 상위 프로젝트 참고 자료이며 FlyDive의 결과가 아닙니다.
 
 ---
 
