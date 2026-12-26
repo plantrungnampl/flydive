@@ -45,6 +45,8 @@ Mutations (`BeginTurn`, `TakeCommand`, `Annotate`, `Act`, `Release`, `Finish`) c
 
 ## 4. `RefusalCode` and `PolicyDecision`
 
+A failed or aborted `act` result carries the code as `reason`. For codes a model can respond to, `advice` adds a few sentences on what to do next. Match on `reason`; the wording of `advice` may change.
+
 Exact `RefusalCode` values (`snake_case`):
 
 - Admission & review: `confirmation_unavailable`, `input_unavailable`, `intervention_unavailable`, `protected_entry`, `entry_evidence_required`

@@ -54,20 +54,20 @@ pub(in crate::models) fn declarations(motor: super::MotorMode) -> Vec<Value> {
     let target = if motor == super::MotorMode::Direct {
         json!({
             "type":"object",
-            "description":format!("{guidance} If the requested control is absent, obscured or ambiguous, explain that without acting. Never guess its position."),
+            "description":format!("{guidance} If the requested control is absent, obscured or ambiguous, do not act on it. If you cannot reach it another way, explain what is missing. Never guess its position."),
             "properties":{"point":point},
             "required":["point"]
         })
     } else if motor == super::MotorMode::Grounded {
         json!({
             "type":"object",
-            "description":format!("{guidance} If the requested control is absent, obscured or ambiguous, explain that without acting. Never guess its position."),
+            "description":format!("{guidance} If the requested control is absent, obscured or ambiguous, do not act on it. If you cannot reach it another way, explain what is missing. Never guess its position."),
             "properties":{"query":string}, "required":["query"], "additionalProperties":false
         })
     } else {
         json!({
             "type":"object",
-            "description":format!("{guidance} If the requested control is absent, obscured or ambiguous, explain that without acting. Never guess its position."),
+            "description":format!("{guidance} If the requested control is absent, obscured or ambiguous, do not act on it. If you cannot reach it another way, explain what is missing. Never guess its position."),
             "properties":{"query":string,"point":point}
         })
     };

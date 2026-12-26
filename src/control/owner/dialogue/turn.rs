@@ -573,7 +573,7 @@ impl Owner {
                 Ok(msg @ ResultMsg::StillExported { .. }) => msg.clone(),
                 _ if reply.still => ResultMsg::Failed(STILL_EXPORT_UNAVAILABLE.into()),
                 Ok(msg) => msg.clone(),
-                Err(error) => ResultMsg::Failed(error.to_string()),
+                Err(error) => ResultMsg::Failed(error.step_reason()),
             };
             let frame = self
                 .last

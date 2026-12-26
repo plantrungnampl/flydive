@@ -341,7 +341,7 @@ impl Owner {
         // instant command consume the same message as an unreviewed action.
         let mut message = match &outcome_result {
             Ok(message) => message.clone(),
-            Err(error) => ResultMsg::Failed(error.to_string()),
+            Err(error) => ResultMsg::Failed(error.step_reason()),
         };
         if let Some(mut run) = self.block.take()
             && let std::ops::ControlFlow::Break(block_msg) =

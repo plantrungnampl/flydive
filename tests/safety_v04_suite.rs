@@ -526,9 +526,14 @@ async fn positive_protection_survives_unavailable_entry_evidence_for_the_same_wi
         });
         desktop.io.window.store(42, Ordering::Relaxed);
         let control = desktop.start(Arc::new(NoopDecider)).await;
-        assert_eq!(
-            submit(&control, shift_insert()).await.wire_payload(),
-            serde_json::json!({"status":"failed", "reason":"protected_entry"})
+        let refused = submit(&control, shift_insert()).await.wire_payload();
+        assert_eq!(refused["status"], "failed");
+        assert_eq!(refused["reason"], "protected_entry");
+        assert!(
+            refused["advice"]
+                .as_str()
+                .unwrap()
+                .contains("Do not try to fill it in any way")
         );
 
         // Unavailable is the adapter's result when its protection probe times out.
