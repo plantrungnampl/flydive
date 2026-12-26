@@ -122,7 +122,7 @@ Quatro camadas diretas: pontos de entrada (`ui`, `cli`, `mcp`, `uplink`, HUD nat
 
 ## Verificação de plataformas
 
-As medições próprias do FlyDive estão pendentes. Os [dados históricos do DeskDive](../benchmarks.md) são referências do projeto original, não resultados do FlyDive.
+Medição de CLI em Windows CI: 20 execuções, mediana 13.86 ms, p95 16.14 ms, binário 17.87 MiB. Os testes de desktop continuam pendentes. [Dados e método](../demo-and-benchmarks.md). Os [dados históricos do DeskDive](../benchmarks.md) são referências do projeto original, não resultados do FlyDive.
 
 ---
 

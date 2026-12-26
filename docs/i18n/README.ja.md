@@ -122,7 +122,7 @@ FlyDive は、入口層（`ui` / `cli` / `mcp` / `uplink` / ネイティブ HUD�
 
 ## プラットフォームの検証
 
-FlyDive 独自の実測は未完了です。[DeskDive の過去の測定値](../benchmarks.md) は上流の参考資料であり、FlyDive の実測結果ではありません。
+Windows CI で CLI の起動を20回測定しました（中央値 13.86 ms、p95 16.14 ms、バイナリ 17.87 MiB）。デスクトップ実測は準備中です。[データと方法](../demo-and-benchmarks.md)。[DeskDive の過去の測定値](../benchmarks.md) は上流の参考資料であり、FlyDive の実測結果ではありません。
 
 ---
 

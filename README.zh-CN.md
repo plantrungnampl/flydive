@@ -129,7 +129,7 @@ FlyDive 分为四层：交互入口层（`ui`、`cli`、`mcp`、`uplink`、原�
 
 ## 平台验证
 
-FlyDive 的独立实测尚待完成。[DeskDive 历史实测](docs/benchmarks.md) 仅供上游参考，并非 FlyDive 的测试结果。
+已完成 Windows CI 的 CLI 启动测量（20 次，中位数 13.86 ms，p95 16.14 ms；可执行文件为 17.87 MiB）。桌面实测尚待完成。参见 [原始数据与方法](docs/demo-and-benchmarks.md)。[DeskDive 历史实测](docs/benchmarks.md) 仅供上游参考，并非 FlyDive 的测试结果。
 
 ---
 

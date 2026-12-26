@@ -122,7 +122,7 @@ Cuatro capas limpias: puntos de entrada (`ui`, `cli`, `mcp`, `uplink`, HUD nativ
 
 ## Verificación de plataformas
 
-Las mediciones propias de FlyDive están pendientes. Los [datos históricos de DeskDive](../benchmarks.md) son referencias del proyecto original, no resultados de FlyDive.
+Medición de CLI en Windows CI: 20 ejecuciones, mediana 13.86 ms, p95 16.14 ms, binario 17.87 MiB. Las pruebas de escritorio siguen pendientes. [Datos y método](../demo-and-benchmarks.md). Los [datos históricos de DeskDive](../benchmarks.md) son referencias del proyecto original, no resultados de FlyDive.
 
 ---
 

@@ -129,7 +129,11 @@ FlyDive is split into four layers: entry points (`ui`, `cli`, `mcp`, `uplink`, n
 
 ## Platform verification
 
-FlyDive-specific live measurements are pending. [Historical DeskDive measurements](docs/benchmarks.md) are retained as upstream reference only; they are not FlyDive benchmark results.
+![FlyDive Windows CI release measurements](assets/flydive-windows-cli-benchmark.svg)
+
+**First independent measurement:** Windows CI release binary: **17.87 MiB**; `flydive --version` median **13.86 ms**, p95 **16.14 ms** (20 fresh processes, warm filesystem, zero failures). This measures CLI startup only, not the GUI, capture, live inference or performance relative to Skydive. [Raw data and methodology](docs/demo-and-benchmarks.md) · [GitHub Actions run](https://github.com/plantrungnampl/flydive/actions/runs/51971509721).
+
+Real desktop measurements are pending. [Historical DeskDive measurements](docs/benchmarks.md) are retained as upstream reference only; they are not FlyDive benchmark results.
 
 ---
 

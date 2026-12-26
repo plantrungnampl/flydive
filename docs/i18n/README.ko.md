@@ -122,7 +122,7 @@ FlyDive는 진입점 계층(`ui`, `cli`, `mcp`, `uplink`, 네이티브 HUD), 단
 
 ## 플랫폼 검증
 
-FlyDive 자체 실측은 아직 진행되지 않았습니다. [DeskDive의 이전 측정값](../benchmarks.md)은 상위 프로젝트 참고 자료이며 FlyDive의 결과가 아닙니다.
+Windows CI CLI 실행 20회 측정: 중앙값 13.86 ms, p95 16.14 ms, 바이너리 17.87 MiB. 실제 데스크톱 테스트는 아직 진행되지 않았습니다. [데이터 및 방법](../demo-and-benchmarks.md). [DeskDive의 이전 측정값](../benchmarks.md)은 상위 프로젝트 참고 자료이며 FlyDive의 결과가 아닙니다.
 
 ---
 

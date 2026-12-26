@@ -25,9 +25,24 @@ Use a clean desktop profile, a locally saved spreadsheet with fictional data, an
 
 Changing the request while it runs and physical takeover are separate tests. Demonstrate them only after validating them on the exact build and backend. Do not imply that passing CI establishes live voice, takeover or auto-resume.
 
-## Benchmark results (pending)
+## Benchmark results
 
-No independent performance results are published yet. The **FlyDive release measurements** GitHub Actions workflow builds the Windows release binary and records its byte size and 20 separate `--version` calls using `scripts/measure-release.py`. Its JSON artifact records the exact commit, host, compiler, raw samples, median and p95. These are fresh-process timings on a runner with a warmed file cache, not physical desktop startup or GUI/inference performance.
+| Metric | Windows CI release |
+| --- | ---: |
+| Unpacked executable size | 18,742,272 bytes (17.87 MiB) |
+| Fresh-process `--version` median | 13.86 ms |
+| Fresh-process `--version` p95 | 16.14 ms |
+| Samples / failures | 20 / 0 |
+
+![20 measured CLI startup trials](../assets/flydive-windows-cli-benchmark.svg)
+
+Measured on December 26, 2026 on GitHub's Windows Server 2025 AMD64 runner (4 logical CPUs, Rust 1.101.0). The PR head was `d657b0ba026a7292d4336e1fdaa7513aa4e70ac0`; the workflow checked out the synthetic merge commit `d05de8c8e364ba27db0e4694114466123da5f7e0` into base `532a3df33e46d607bfd09658d6c27b747aea49c2`. Build command: `cargo build --release --locked --bin flydive`. One untimed invocation warmed the filesystem before 20 timed fresh processes. The raw result below is copied from the JSON printed by the measurement job; its matching JSON artifact was uploaded successfully.
+
+[Workflow run](https://github.com/plantrungnampl/flydive/actions/runs/51971509721) · [measurement job transcript](https://github.com/plantrungnampl/flydive/actions/runs/51971509721/job/160687257472) · [original JSON artifact](https://github.com/plantrungnampl/flydive/actions/runs/51971509721/artifacts/17921576943) · [retained raw JSON](benchmarks/windows-ci-cli-2026-12-26.json).
+
+There is no measured GUI, capture, live inference or Skydive comparison yet.
+
+The **FlyDive release measurements** GitHub Actions workflow builds the Windows release binary and records its byte size and 20 separate `--version` calls using `scripts/measure-release.py`. Its JSON artifact records the exact commit, host, compiler, raw samples, median and p95. These are fresh-process timings on a runner with a warmed file cache, not physical desktop startup or GUI/inference performance.
 
 Before recording desktop metrics:
 
