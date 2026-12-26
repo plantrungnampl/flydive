@@ -398,7 +398,7 @@ fn live_supervision_discloses_hud_availability_and_acknowledged_frame_sharing_in
         },
         overlay::FrameTapState,
     };
-    assert_eq!(MsgKey::ALL.len(), 446);
+    assert_eq!(MsgKey::ALL.len(), 447);
     assert_eq!(
         Locale::ALL.map(Locale::tag),
         ["en", "zh-CN", "ja", "ko", "es", "pt-BR", "ru", "de"]

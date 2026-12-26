@@ -92,6 +92,7 @@ pub struct Harness {
     pub stall_canvas: AtomicBool,
     pub pointer_hint: Mutex<Option<flydive::host::PointerHint>>,
     pub pointing_cue: Mutex<Option<NormPoint>>,
+    pub notice: Mutex<Option<flydive::i18n::MsgKey>>,
     pub applied: Mutex<Vec<(u64, Primitive)>>,
     pub scenes: Mutex<Vec<Scene>>,
     pub trace: Mutex<Vec<&'static str>>,
@@ -163,10 +164,18 @@ impl Harness {
     }
 
     pub fn physical(&self, kind: InputKind) {
+        self.event(InputSource::Physical, kind);
+    }
+
+    pub fn external(&self, kind: InputKind) {
+        self.event(InputSource::ExternalInjected, kind);
+    }
+
+    fn event(&self, source: InputSource, kind: InputKind) {
         self.input.push(InputEvent {
             server_time_ms: None,
             at: Instant::now(),
-            source: InputSource::Physical,
+            source,
             kind,
         });
     }
@@ -384,6 +393,7 @@ impl Overlay for Harness {
             }
             *self.pointer_hint.lock().unwrap() = context.pointer_hint;
             *self.pointing_cue.lock().unwrap() = context.pointing_cue;
+            *self.notice.lock().unwrap() = context.notice;
             self.scenes.lock().unwrap().push(scene);
             Ok(())
         })

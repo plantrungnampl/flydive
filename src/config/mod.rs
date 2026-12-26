@@ -389,6 +389,9 @@ impl Default for RoleRoutes {
 pub struct ControlSettings {
     #[serde(skip_serializing_if = "default_hold_limit")]
     pub max_hold_ms: u16,
+    /// Quiet time after the user takes over. Zero waits for the user.
+    #[serde(skip_serializing_if = "auto_resume_off")]
+    pub auto_resume_secs: u16,
     pub interrupt_on_external_input: bool,
     pub unknown_text_focus: UnknownTextFocus,
     pub conversational_pointing: bool,
@@ -414,6 +417,11 @@ pub struct ControlSettings {
 
 pub const DEFAULT_MAX_HOLD_MS: u16 = 250;
 pub const HARD_MAX_HOLD_MS: u16 = 1_000;
+pub const MAX_AUTO_RESUME_SECS: u16 = 60;
+
+fn auto_resume_off(secs: &u16) -> bool {
+    *secs == 0
+}
 
 fn default_hold_limit(limit: &u16) -> bool {
     *limit == DEFAULT_MAX_HOLD_MS
@@ -423,6 +431,7 @@ impl Default for ControlSettings {
     fn default() -> Self {
         Self {
             max_hold_ms: DEFAULT_MAX_HOLD_MS,
+            auto_resume_secs: 0,
             interrupt_on_external_input: false,
             unknown_text_focus: UnknownTextFocus::Block,
             conversational_pointing: false,
@@ -1020,6 +1029,9 @@ impl AppConfig {
         }
         if !(1..=HARD_MAX_HOLD_MS).contains(&self.control.max_hold_ms) {
             return Err(invalid("control.max_hold_ms must be between 1 and 1000"));
+        }
+        if self.control.auto_resume_secs > MAX_AUTO_RESUME_SECS {
+            return Err(invalid("control.auto_resume_secs must be between 0 and 60"));
         }
         if !(1..=crate::surface::frame::MAX_FPS).contains(&self.frame_tap.max_fps) {
             return Err(invalid("frame_tap.max_fps must be between 1 and 30"));

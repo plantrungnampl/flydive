@@ -6,7 +6,7 @@ pub mod projection;
 pub mod session;
 
 pub use projection::{ContextHandover, HttpProjection, LiveContext, TaskOutcome};
-pub use session::{Objective, PinnedAnchor, SessionContext, TaskRecord};
+pub use session::{Objective, PinnedAnchor, SessionContext, TaskRecord, UnfinishedRequest};
 
 /// Only a live occupancy limit or connection end can request a socket drain.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

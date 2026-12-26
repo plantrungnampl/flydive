@@ -793,6 +793,7 @@ pub(crate) fn is_false(value: &bool) -> bool {
 #[derive(Clone, Debug)]
 pub struct ControlConfig {
     pub max_hold_ms: u16,
+    pub auto_resume_secs: u16,
     pub policy: crate::config::PolicySettings,
     pub privacy: crate::config::PrivacySettings,
     pub session_events: crate::config::SessionEventSettings,
@@ -851,6 +852,7 @@ impl From<&crate::config::ControlSettings> for ControlConfig {
     fn from(settings: &crate::config::ControlSettings) -> Self {
         Self {
             max_hold_ms: settings.max_hold_ms,
+            auto_resume_secs: settings.auto_resume_secs,
             policy: Default::default(),
             privacy: Default::default(),
             session_events: Default::default(),

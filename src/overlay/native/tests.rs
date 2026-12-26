@@ -2140,6 +2140,30 @@ fn passive_marks_change_the_local_sheet_without_replacing_the_pill_or_rec() {
 }
 
 #[test]
+fn the_pill_announces_an_automatic_resume() {
+    use crate::{control::PauseCause, i18n::MsgKey};
+    let mut hud = live_on(1920, 1080);
+    let [takeover, resuming] = [None, Some(MsgKey::PauseAutoResume)].map(|notice| {
+        hud.present_context(
+            scene(PillState::Paused),
+            Some(HudContext {
+                pause_cause: Some(PauseCause::PhysicalTakeover),
+                notice,
+                ..Default::default()
+            }),
+        )
+        .unwrap();
+        (
+            hud.layout.as_ref().unwrap().notice,
+            hud.pill.as_ref().unwrap().clone(),
+        )
+    });
+    assert_eq!(takeover.0, Some(MsgKey::PausePhysicalInput));
+    assert_eq!(resuming.0, Some(MsgKey::PauseAutoResume));
+    assert!(takeover.1.data() != resuming.1.data());
+}
+
+#[test]
 fn paused_sheet_replaces_the_reason_without_displacing_narrow_controls() {
     use crate::control::{PauseCause, ReviewRejection};
     let mut hud = live_on(320, 96);
@@ -2179,6 +2203,25 @@ fn paused_sheet_replaces_the_reason_without_displacing_narrow_controls() {
         );
         previous = current;
     }
+    let [takeover, resuming] = [None, Some(crate::i18n::MsgKey::PauseAutoResume)].map(|notice| {
+        hud.present_context(
+            scene(PillState::Paused),
+            Some(HudContext {
+                generation_id: 7,
+                pause_cause: Some(PauseCause::PhysicalTakeover),
+                notice,
+                ..Default::default()
+            }),
+        )
+        .unwrap();
+        sheet(&hud)
+    });
+    assert!(resuming.data() != takeover.data());
+    let layout = hud.layout.as_ref().unwrap();
+    assert_eq!(
+        (layout.bounds, layout.resume.unwrap(), layout.stop.unwrap()),
+        controls
+    );
     show(&mut hud, PillState::Paused);
     assert!(sheet(&hud).data() == plain.data());
     // The tray snapshot can lag the acknowledged resume.

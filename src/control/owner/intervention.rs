@@ -9,6 +9,22 @@ pub(super) enum InputUse {
     Actuating,
 }
 
+/// Restarts in a row that may land no action before the command waits for the user.
+const MAX_AUTO_RESUMES: u8 = 10;
+
+/// How long a key or button counts as held when its release never arrives.
+const HELD_INPUT_LIMIT: Duration = Duration::from_secs(60);
+
+/// A request waiting for the user to stop using the mouse and keyboard.
+/// Escape, pause, resume or another interruption drops it.
+pub(super) struct AutoResume {
+    pub(super) at: Instant,
+    pause: PauseId,
+    origin: CommandOrigin,
+    text: String,
+    restarts: u8,
+}
+
 #[derive(Default)]
 pub(super) struct MotionWindow {
     physical: MotionRing,
@@ -383,6 +399,11 @@ impl Owner {
     }
 
     pub(super) async fn input(&mut self, event: InputEvent) {
+        if event.is_interrupting_escape(self.config.interrupt_on_external_input) {
+            self.cancel_auto_resume().await;
+        } else {
+            self.extend_auto_resume(&event);
+        }
         if !event
             .source
             .may_interrupt(self.config.interrupt_on_external_input)
@@ -403,6 +424,7 @@ impl Owner {
         let running = self.active_automated_control(event.at);
         let key_down = matches!(event.kind, InputKind::Key { pressed: true, .. });
         let source = event.source;
+        let quiet = self.quiet_after(&event.kind);
         let input_class = match event.kind {
             InputKind::Motion { .. } => "motion",
             InputKind::Button { .. } => "button",
@@ -427,6 +449,8 @@ impl Owner {
                     self.begin_takeover(source, input_class, running);
                     let _ = self.pause_for(cause).await;
                 }
+                // Escape abandons the request. Other takeovers only suspend it.
+                self.context.clear_unfinished();
                 return;
             }
             InputKind::Key { key, pressed } if physical && self.status.state == Reviewing => {
@@ -485,8 +509,104 @@ impl Owner {
             && !self.remote.active()
             && self.config.execution_mode != ExecutionMode::Guide;
         if takeover && (running || key_takeover || self.status.state == Reviewing) {
+            let resume = physical.then(|| self.resumable_request()).flatten();
             self.begin_takeover(source, input_class, running);
-            let _ = self.pause_for(cause).await;
+            if self.pause_for(cause).await.is_ok()
+                && let (Some((origin, text, restarts)), Some(pause)) = (resume, self.pause)
+            {
+                self.auto_resume = Some(AutoResume {
+                    at: Instant::now() + quiet,
+                    pause,
+                    origin,
+                    text,
+                    restarts,
+                });
+                self.present_or_report().await;
+            }
         }
+    }
+
+    /// The quiet time to wait after this event.
+    fn quiet_after(&self, kind: &InputKind) -> Duration {
+        match kind {
+            // A held key or button may send nothing more until its release.
+            InputKind::Key { pressed: true, .. } | InputKind::Button { pressed: true, .. } => {
+                HELD_INPUT_LIMIT
+            }
+            _ => Duration::from_secs(self.config.auto_resume_secs.into()),
+        }
+    }
+
+    fn extend_auto_resume(&mut self, event: &InputEvent) {
+        // Input methods inject the characters they compose, so injected keys
+        // are the user typing. Injected motion alone can be a pointer jiggler.
+        let user = match event.source {
+            InputSource::Physical => true,
+            InputSource::ExternalInjected => !matches!(event.kind, InputKind::Motion { .. }),
+            InputSource::Synthetic => false,
+        };
+        let at = Instant::now() + self.quiet_after(&event.kind);
+        if user && let Some(wait) = &mut self.auto_resume {
+            wait.at = match event.kind {
+                InputKind::Key { .. } | InputKind::Button { .. } => at,
+                // Dragging or scrolling does not end a hold.
+                InputKind::Motion { .. } | InputKind::Scroll { .. } => wait.at.max(at),
+            };
+        }
+    }
+
+    /// The local Brain request that a physical takeover may restart, with the
+    /// restarts in a row it will then have used without landing an action.
+    fn resumable_request(&self) -> Option<(CommandOrigin, String, u8)> {
+        // A CLI caller has already been told that its command was cancelled.
+        let origin = self
+            .command_origin
+            .filter(|origin| *origin != CommandOrigin::Cli)?;
+        let used = if self.landed_action() {
+            0
+        } else {
+            self.auto_resumes
+        };
+        (self.config.auto_resume_secs != 0
+            && used < MAX_AUTO_RESUMES
+            && self.status.state == Running
+            && self.pending.is_none()
+            && self.config.execution_mode != ExecutionMode::Guide
+            && !self.used_approval()
+            && !self.answered())
+        .then(|| self.unfinished_request())
+        .flatten()
+        .map(|text| (origin, text, used + 1))
+    }
+
+    pub(super) async fn cancel_auto_resume(&mut self) {
+        if self.auto_resume.take().is_some() {
+            self.present_or_report().await;
+        }
+    }
+
+    async fn present_or_report(&mut self) {
+        if let Err(error) = self.present().await {
+            self.report_error(error);
+        }
+    }
+
+    /// Start a new turn from a fresh capture. No coordinate, approval or
+    /// authority from the interrupted turn is reused.
+    pub(super) async fn resume_after_stillness(&mut self) {
+        let Some(wait) = self.auto_resume.take() else {
+            return;
+        };
+        if self.status.state != Paused
+            || self.pause != Some(wait.pause)
+            || self.holding.is_some()
+            || self.overlay.active_trusted().is_some()
+            || self.resume().await.is_err()
+        {
+            self.present_or_report().await;
+            return;
+        }
+        self.auto_resumes = wait.restarts;
+        self.admit_command(wait.origin, wait.text, None, None).await;
     }
 }

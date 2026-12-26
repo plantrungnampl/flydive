@@ -1343,15 +1343,11 @@ impl<S: Surfaces> Hud<S> {
         options.scale = Some(chosen.scale_factor as f32);
         self.renderer.displays = displays;
         let notice = match scene.pill {
-            PillState::Paused => self
-                .context
-                .pause_cause
-                .map(crate::control::PauseCause::message_key)
-                .or_else(|| {
-                    self.context
-                        .error_pause
-                        .then_some(crate::i18n::MsgKey::StatusPausedError)
-                }),
+            PillState::Paused => self.context.pause_notice().or_else(|| {
+                self.context
+                    .error_pause
+                    .then_some(crate::i18n::MsgKey::StatusPausedError)
+            }),
             PillState::Running => self.context.notice,
             _ => None,
         };
@@ -1766,11 +1762,11 @@ impl<S: Surfaces> Hud<S> {
             .passive
             .as_ref()
             .filter(|_| !self.replay_visible && !self.retired);
-        let cause = self
+        let pause = self
             .context
-            .pause_cause
+            .pause_notice()
             .filter(|_| *state == PillState::Paused && !self.retired);
-        let repaint = self.chrome.panel_status(cause, passive.is_some()) || repaint;
+        let repaint = self.chrome.panel_status(pause, passive.is_some()) || repaint;
         let compact = self.chrome.compact;
         if compact && repaint {
             self.pill = Some(self.chrome.draw(

@@ -269,6 +269,7 @@ impl Owner {
 
     pub(super) async fn resume(&mut self) -> Result<(), ControlError> {
         self.require_monitor()?;
+        self.auto_resume = None;
         if self.status.state == Reviewing {
             return Err(ControlError::Blocked(Reviewing));
         }
@@ -295,6 +296,7 @@ impl Owner {
         &mut self,
         mode: ExecutionMode,
     ) -> Result<(), ControlError> {
+        self.cancel_auto_resume().await;
         let stricter = mode.is_stricter_than(self.config.execution_mode);
         self.config.execution_mode = mode;
         self.refresh_capabilities();
@@ -462,6 +464,19 @@ impl Owner {
         state: SessionState,
         cause: ControlError,
     ) -> Result<(), ControlError> {
+        self.auto_resume = None;
+        let answered = self.answered();
+        let unfinished = self.unfinished_request().filter(|_| !answered);
+        // Closing the editor leaves the request it interrupted as it was.
+        let forget = match state {
+            _ if answered => true,
+            Terminated => true,
+            Paused => {
+                self.status.state != Editing
+                    && self.status.pause_cause != Some(PauseCause::PhysicalTakeover)
+            }
+            _ => false,
+        };
         let redirect = state == Running && self.turn.is_some();
         let progress = redirect.then(|| std::mem::take(&mut self.progress));
         self.redirect_deadline = self.turn.as_ref().filter(|_| redirect).map(|t| t.deadline);
@@ -562,6 +577,12 @@ impl Owner {
             self.status.state = Paused;
             self.status.error_pause = self.status.pause_cause.is_none();
         }
+        if forget || drained.is_err() {
+            self.context.clear_unfinished();
+        } else if let Some(text) = unfinished {
+            let actions = self.turn.iter().flat_map(landed_actions);
+            self.context.keep_unfinished(&text, actions);
+        }
         self.finish_command();
         // A replacement command draws Running in its cancellable capture job.
         if self.status.state != Running {
@@ -573,6 +594,43 @@ impl Owner {
             self.takeover_until = Some(Instant::now());
         }
         drained
+    }
+
+    /// The Brain is done and only its spoken answer is still playing.
+    pub(super) fn answered(&self) -> bool {
+        self.job.is_none()
+            && self.pending.is_none()
+            && self
+                .dialogue
+                .as_ref()
+                .is_some_and(dialogue::Dialogue::answered)
+    }
+
+    /// The Brain request in progress, if this user typed or said it.
+    /// Client prompts stay out of later local turns, and the reverse.
+    pub(super) fn unfinished_request(&self) -> Option<String> {
+        let turn = self.turn.as_ref()?;
+        let objective = self.context.objective.as_ref()?;
+        (objective.turn_id == turn.origin.turn_id
+            && !self.instant_turn
+            && !self.remote.active()
+            && self.command_origin.is_some_and(CommandOrigin::can_remember))
+        .then(|| objective.text.clone())
+    }
+
+    /// An approval covers one action. A turn that used one never restarts alone.
+    pub(super) fn used_approval(&self) -> bool {
+        self.active_step.as_ref().is_some_and(|step| step.confirmed)
+            || self
+                .turn
+                .as_ref()
+                .is_some_and(|turn| turn.steps.iter().any(|step| step.confirmed))
+    }
+
+    pub(super) fn landed_action(&self) -> bool {
+        self.turn
+            .as_ref()
+            .is_some_and(|turn| landed_actions(turn).next().is_some())
     }
 
     pub(super) async fn drain_cancelled(
@@ -1048,6 +1106,20 @@ impl Owner {
             self.push_history_step(step, true, result);
         }
     }
+}
+
+/// Observations and waits change nothing, so repeating them is harmless.
+fn landed_actions(turn: &Turn) -> impl Iterator<Item = HistoryAction> {
+    use crate::telemetry::history::HistoryDisposition as D;
+    turn.steps
+        .iter()
+        .filter(|step| {
+            matches!(
+                step.disposition,
+                D::Executed | D::Verified | D::AppliedUnverified
+            ) && !matches!(step.action, HistoryAction::Wait | HistoryAction::Inspect)
+        })
+        .map(|step| step.action)
 }
 
 pub(super) struct Step {

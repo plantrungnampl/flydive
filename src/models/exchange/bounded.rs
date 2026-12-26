@@ -274,6 +274,27 @@ fn live_context(live: &LiveContext, item: &BrainInput) -> Option<String> {
     {
         lines.push(format!("Current objective: {}", json!(objective)));
     }
+    let mut earlier = false;
+    for request in &live.unfinished {
+        let mut done = json!(request.actions).to_string();
+        if request.omitted > 0 {
+            done += &format!(" after {} earlier actions not listed", request.omitted);
+        }
+        if live.objective.as_ref() == Some(&request.text) {
+            lines.push(format!(
+                "The current objective was already started, then interrupted by the user's own input. Actions carried out so far: {done}. The user may have changed the screen since. Continue from what it shows now and do not repeat finished steps."
+            ));
+        } else {
+            earlier = true;
+            lines.push(format!(
+                "Earlier user request, interrupted before it finished: {} (actions carried out: {done})",
+                json!(request.text)
+            ));
+        }
+    }
+    if earlier {
+        lines.push("If the current objective adjusts, corrects or continues an earlier request, complete that request with the change, from the current screen and without repeating finished steps. If it is a separate task, ignore the earlier request.".into());
+    }
     for (kind, text) in live.pins.entries() {
         lines.push(format!("{kind:?}: {}", json!(text)));
     }
@@ -896,6 +917,7 @@ pub(in crate::models) mod tests {
             exchange::ExchangeRef,
         },
         surface::SurfaceBindingRef,
+        telemetry::history::HistoryAction,
     };
     use futures::{TryStreamExt, stream};
     use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -1055,6 +1077,31 @@ pub(in crate::models) mod tests {
         let records = [json!({"choices":[{"finish_reason":"stop","delta":{"content":answer}}]})];
         let (events, body) = tokio::join!(output.try_collect(), reply(listener, &records));
         (events.unwrap(), body)
+    }
+
+    #[test]
+    fn unfinished_requests_state_what_landed_and_what_was_left_out() {
+        let mut context = SessionContext::default();
+        context.keep_unfinished("open \"a\"", [HistoryAction::Click]);
+        context.keep_unfinished("then save", vec![HistoryAction::Key; 34]);
+        context.set_objective(1, "use b");
+        let input = BrainInput::Text("use b".into());
+        let text = live_context(&context.interactive_projection(), &input).unwrap();
+        let lines: Vec<_> = text.lines().collect();
+        assert_eq!(lines.len(), 3, "{text}");
+        assert!(lines[0].contains(r#""open \"a\"" (actions carried out: ["click"])"#));
+        assert!(lines[1].ends_with(r#""key"] after 2 earlier actions not listed)"#));
+        assert!(lines[2].contains("If it is a separate task, ignore the earlier request."));
+
+        // The same words continue the entry instead of listing it as earlier work.
+        context.set_objective(2, "then save");
+        let input = BrainInput::Text("then save".into());
+        let text = live_context(&context.interactive_projection(), &input).unwrap();
+        assert_eq!(text.matches("then save").count(), 0);
+        assert!(text.contains("already started") && text.contains(r#"open \"a\""#));
+
+        context.clear_unfinished();
+        assert!(live_context(&context.interactive_projection(), &input).is_none());
     }
 
     #[tokio::test]

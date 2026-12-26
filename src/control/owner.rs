@@ -135,6 +135,8 @@ pub(super) struct Owner {
     last_escape: Option<InputEvent>,
     motion: intervention::MotionWindow,
     takeover_until: Option<Instant>,
+    auto_resume: Option<intervention::AutoResume>,
+    auto_resumes: u8,
     progress: gate::ProgressGuard,
     verify_budget: work::VerifyBudget,
     decider_calls_saved: u64,
@@ -334,6 +336,8 @@ impl Owner {
             last_escape: None,
             motion: Default::default(),
             takeover_until: None,
+            auto_resume: None,
+            auto_resumes: 0,
             progress: gate::ProgressGuard::default(),
             verify_budget: work::VerifyBudget::default(),
             decider_calls_saved: 0,
@@ -442,6 +446,7 @@ impl Owner {
             let cleanup = self.holding.clone().filter(|_| self.attempt.is_none());
             let expiry = self.remote.registry.next_expiry(REGISTRATION_TIMEOUT);
             let hint_deadline = self.remote.hint.as_ref().map(|(_, until, _)| *until);
+            let auto_resume = self.auto_resume.as_ref().map(|wait| wait.at);
             let has_pending = self.pending.is_some();
             let can_request = self.job.is_none() && self.browser_check.is_none();
             let has_work = self.has_work();
@@ -557,6 +562,10 @@ impl Owner {
                     Ok(()) => self.overlay.set_tray_availability(*tray_avail.borrow_and_update()),
                     Err(_) => watch_tray = false,
                 },
+                // Queued input and controls are read first, so the user always wins.
+                _ = async { tokio::time::sleep_until(auto_resume.unwrap()).await }, if auto_resume.is_some() => {
+                    self.resume_after_stillness().await;
+                }
                 work = next_work(
                     &mut self.dialogue,
                     &mut self.playback,
@@ -851,6 +860,8 @@ impl Owner {
                 let result = if self.status.state == Terminated {
                     Err(ControlError::Blocked(Terminated))
                 } else if self.status.state == Paused {
+                    self.context.clear_unfinished();
+                    self.cancel_auto_resume().await;
                     Ok(())
                 } else {
                     self.pause_for(cause).await
@@ -1075,6 +1086,11 @@ impl Owner {
             },
             notice: matches!(self.input_use, InputUse::Pointing(_))
                 .then_some(crate::i18n::MsgKey::PointingActive)
+                .or_else(|| {
+                    self.auto_resume
+                        .is_some()
+                        .then_some(crate::i18n::MsgKey::PauseAutoResume)
+                })
                 .or_else(|| self.supervision().messages().next()),
             ..Default::default()
         }

@@ -604,6 +604,10 @@ impl Dialogue {
         !self.connected() || self.unread_feedback.load(Ordering::Acquire) == 0
     }
 
+    pub(super) fn answered(&self) -> bool {
+        !self.dormant && self.finishing > 0 && self.idle()
+    }
+
     fn idle(&self) -> bool {
         self.deferred.is_empty()
             && (!self.connected() || self.pending_feedback.is_empty())

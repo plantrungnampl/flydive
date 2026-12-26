@@ -3865,6 +3865,16 @@ pub fn lookup(locale: Locale, key: MsgKey) -> &'static str {
         CliLabelYes => ["yes", "是", "はい", "예", "sí", "sim", "да", "ja"],
         CliLabelNo => ["no", "否", "いいえ", "아니요", "no", "não", "нет", "nein"],
         // v0.4.2 (24)
+        PauseAutoResume => [
+            "Continues when you stop. Esc cancels.",
+            "您停止操作后将继续。按 Esc 取消。",
+            "操作が止まると続行します。Esc で中止。",
+            "조작을 멈추면 계속합니다. Esc로 취소.",
+            "Continuará cuando usted pare. Esc cancela.",
+            "Continua quando você parar. Esc cancela.",
+            "Продолжу, когда вы закончите. Esc отменит.",
+            "Weiter, sobald Sie aufhören. Esc bricht ab.",
+        ],
         PausePhysicalInput => [
             "Physical input paused automation.",
             "物理输入已暂停自动操作。",
@@ -8033,6 +8043,16 @@ pub fn lookup_ascii(locale: Locale, key: MsgKey) -> &'static str {
         CliLabelYes => ["yes", "shi", "hai", "ye", "si", "sim", "da", "ja"],
         CliLabelNo => ["no", "fou", "iie", "aniyo", "no", "nao", "net", "nein"],
         // v0.4.2 (24)
+        PauseAutoResume => [
+            "Continues when you stop. Esc cancels.",
+            "Nin tingzhi caozuo hou jiang jixu. An Esc quxiao.",
+            "Sousa ga tomaru to zokkou shimasu. Esc de chuushi.",
+            "Jojageul meomchumyeon gyesokhamnida. Esc-ro chwiso.",
+            "Continuara cuando usted pare. Esc cancela.",
+            "Continua quando voce parar. Esc cancela.",
+            "Prodolzhu, kogda vy zakonchite. Esc otmenit.",
+            "Weiter, sobald Sie aufhoeren. Esc bricht ab.",
+        ],
         PausePhysicalInput => [
             "Physical input paused automation.",
             "Wuli shuru yi zanting zidong caozuo.",
