@@ -21,6 +21,35 @@ pub(super) fn changes(update: &Update) -> Option<Vec<OverlayShape>> {
     })
 }
 
+/// A box of a readable size around one desktop pixel.
+pub(super) fn around((x, y): (i32, i32)) -> Rect {
+    Rect {
+        x: x.saturating_sub(24),
+        y: y.saturating_sub(24),
+        width: 48,
+        height: 48,
+    }
+}
+
+/// Where the newest drawing points, in desktop pixels.
+pub(super) fn spot(layer: &AnnotationLayer) -> Option<Rect> {
+    let pixel = |point: NormPoint| point.to_pixel(layer.source_bounds).ok();
+    Some(match layer.shapes.last()? {
+        OverlayShape::Box { bounds } => *bounds,
+        OverlayShape::Circle { center, radius_px } => {
+            let (x, y) = pixel(*center)?;
+            let r = radius_px.clamp(1., 10_000.) as i32;
+            Rect {
+                x: x.saturating_sub(r),
+                y: y.saturating_sub(r),
+                width: 2 * r as u32,
+                height: 2 * r as u32,
+            }
+        }
+        OverlayShape::Arrow { to: at, .. } | OverlayShape::Label { at, .. } => around(pixel(*at)?),
+    })
+}
+
 pub(super) fn point(p: NormPoint) -> bool {
     (0.0..=1.0).contains(&p.x) && (0.0..=1.0).contains(&p.y)
 }

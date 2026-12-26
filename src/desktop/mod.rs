@@ -305,6 +305,10 @@ pub trait DesktopBackend: Send + Sync {
     fn text_entry_evidence(&self) -> BoxFuture<'_, Result<TextEntryEvidence, DesktopError>> {
         Box::pin(async { Ok(TextEntryEvidence::Unavailable) })
     }
+    /// Where the focused text field is, never what it holds. None when unknown.
+    fn focused_input(&self) -> BoxFuture<'_, Option<FocusedInput>> {
+        Box::pin(async { None })
+    }
     fn release_all_inputs(&self) -> BoxFuture<'_, Result<(), DesktopError>>;
     fn capabilities(&self) -> Capabilities;
     /// Native shortcut for pasting the current clipboard contents.
@@ -347,6 +351,13 @@ pub struct CaptureRequest {
     pub monitor_id: Option<String>,
     /// Maximum output (width, height) in pixels, preserving aspect ratio.
     pub max_size: Option<(u32, u32)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FocusedInput {
+    pub bounds: Rect,
+    /// A password field.
+    pub protected: bool,
 }
 
 #[derive(Clone)]

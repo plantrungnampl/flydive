@@ -169,6 +169,9 @@ pub(super) trait Driver: Clone + Send + Sync + 'static {
     ) -> impl Future<Output = Result<TextEntryEvidence, DesktopError>> + Send {
         async { Ok(TextEntryEvidence::Unavailable) }
     }
+    fn focused_input(&self) -> impl Future<Output = Option<FocusedInput>> + Send {
+        async { None }
+    }
     fn caps(&self) -> Capabilities;
     fn capture_backend(&self) -> Option<&'static str> {
         None
@@ -963,6 +966,9 @@ impl<D: Driver> DesktopBackend for D {
 
     fn text_entry_evidence(&self) -> BoxFuture<'_, Result<TextEntryEvidence, DesktopError>> {
         Box::pin(Driver::text_entry_evidence(self))
+    }
+    fn focused_input(&self) -> BoxFuture<'_, Option<FocusedInput>> {
+        Box::pin(Driver::focused_input(self))
     }
 
     fn release_all_inputs(&self) -> BoxFuture<'_, Result<(), DesktopError>> {

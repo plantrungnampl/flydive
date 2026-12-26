@@ -154,6 +154,8 @@ pub(super) struct Renderer {
     pub(super) fonts: FontSystem,
     cache: SwashCache,
     pub(super) displays: Vec<crate::desktop::MonitorInfo>,
+    /// The answer, where the platform has no selectable text of its own.
+    pub(super) answer: Option<(Rect, String, f32)>,
     recording_type: Option<RecordingType>,
 }
 
@@ -407,6 +409,7 @@ impl Renderer {
             fonts: font_system(),
             cache: SwashCache::new(),
             displays: vec![],
+            answer: None,
             recording_type: None,
         }
     }
@@ -868,7 +871,81 @@ impl Renderer {
             .ok_or_else(|| OverlayError::Backend("annotation path".into()))?;
             outline(&mut canvas, &path);
         }
+        if let Some((bounds, text, scale)) = self.answer.take() {
+            let b = Rect {
+                x: bounds.x.saturating_sub(workspace.x),
+                y: bounds.y.saturating_sub(workspace.y),
+                ..bounds
+            };
+            if let Some(bg) = rounded(b, 9. * scale) {
+                fill(&mut canvas, &bg, DARK);
+                stroke(&mut canvas, &bg, RIM, scale);
+                self.wrapped(
+                    &mut canvas,
+                    inset(b, answer::margins(scale, false).0 / 2, 0),
+                    &text,
+                    scale,
+                    Weight::NORMAL,
+                    Align::Left,
+                );
+            }
+            self.answer = Some((bounds, text, scale));
+        }
         Ok(canvas)
+    }
+
+    pub(super) fn answer_text(&mut self, text: &str, scale: f32, width: u32) -> (u32, u32) {
+        measure_text(&mut self.fonts, text, Some(width), scale, Weight::NORMAL)
+    }
+
+    /// The label behind a native text control: its background and two buttons.
+    pub(super) fn answer_face(
+        &mut self,
+        (width, height): (u32, u32),
+        scale: f32,
+        copied: bool,
+    ) -> Result<Pixmap, OverlayError> {
+        let b = Rect {
+            x: 0,
+            y: 0,
+            width,
+            height,
+        };
+        let mut p = raster(b)?;
+        p.fill(tiny_skia::Color::from_rgba8(
+            COAL.r(),
+            COAL.g(),
+            COAL.b(),
+            255,
+        ));
+        if let Some(edge) = rounded(b, 9. * scale) {
+            stroke(&mut p, &edge, RIM, 2. * scale);
+        }
+        let (_, copy, close) = answer::parts((width, height), scale);
+        let mut line = |button: Rect, points: &[(f32, f32)]| {
+            let (x, y) = (
+                button.x as f32 + button.width as f32 / 2.,
+                button.y as f32 + button.height as f32 / 2.,
+            );
+            for pair in points.windows(2) {
+                let at = |(dx, dy): (f32, f32)| (x + dx * scale, y + dy * scale);
+                if let Some(path) = line_path(at(pair[0]), at(pair[1])) {
+                    stroke(&mut p, &path, INK, 1.4 * scale);
+                }
+            }
+        };
+        line(close, &[(-4., -4.), (4., 4.)]);
+        line(close, &[(4., -4.), (-4., 4.)]);
+        if copied {
+            line(copy, &[(-5., 0.), (-1.5, 4.), (5., -4.)]);
+        } else {
+            line(copy, &[(-2., -5.), (5., -5.), (5., 3.)]);
+            line(
+                copy,
+                &[(-5., -2.), (2., -2.), (2., 5.), (-5., 5.), (-5., -2.)],
+            );
+        }
+        Ok(p)
     }
 
     fn recording_mark(

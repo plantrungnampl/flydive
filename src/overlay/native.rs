@@ -81,6 +81,10 @@ pub(super) enum UiInput {
     CardScroll(i32),
     TogglePanel,
     Text(String),
+    /// The whole text of a native command box after each change.
+    Draft(String),
+    AnswerClose,
+    AnswerCopy,
     Preedit(ImeEdit),
     CommitText(ImeEdit),
     CancelComposition,
@@ -123,6 +127,8 @@ impl Events {
 enum Command {
     Replay(HistorySteps),
     CancelReplay,
+    Answer(Option<Answer>),
+    DraftSent(String),
     ClearTrusted(u64),
     FrameTap(FrameTapState),
     Present(Scene, Option<HudContext>),
@@ -421,6 +427,12 @@ impl Overlay for NativeOverlay {
     fn set_quick_panel(&self, v: QuickPanel) {
         self.notify(Command::Panel(Box::new(v)))
     }
+    fn set_answer(&self, v: Option<Answer>) {
+        self.notify(Command::Answer(v))
+    }
+    fn draft_sent(&self, command: &str) {
+        self.notify(Command::DraftSent(command.into()))
+    }
     fn set_companion_outcome(&self, v: CommandOutcome) {
         self.notify(Command::Outcome(v))
     }
@@ -544,6 +556,16 @@ struct PriorStop {
     drained: bool,
 }
 
+/// Where the current answer went, and what that choice depended on.
+struct AnswerView {
+    bounds: Rect,
+    area: Rect,
+    scale: f32,
+    /// The bar it was placed around. A bar that moves onto the label moves it.
+    pill: Rect,
+    copied: bool,
+}
+
 struct Hud<S> {
     chrome: Chrome,
     windows: S,
@@ -573,6 +595,10 @@ struct Hud<S> {
     // Explicit tap commands outlive ordinary Owner status refreshes.
     tap: Option<FrameTapState>,
     cleared: Option<Arc<AnnotationLayer>>,
+    // Not part of a scene: it outlives turns, edits and pauses.
+    answer: Option<Answer>,
+    answer_view: Option<AnswerView>,
+    answer_shown: Option<(Rect, bool, bool)>,
     topology: u64,
     topology_stale: bool,
     animation: Animation,
@@ -654,6 +680,9 @@ impl<S: Surfaces> Hud<S> {
             pointing_source: None,
             tap: None,
             cleared: None,
+            answer: None,
+            answer_view: None,
+            answer_shown: None,
             topology: 0,
             topology_stale: false,
             animation: Animation::default(),
@@ -802,6 +831,23 @@ impl<S: Surfaces> Hud<S> {
     fn request(&mut self, command: Command) -> ResultOf<()> {
         match command {
             Command::Wake => Ok(()),
+            Command::Answer(answer) => {
+                self.answer = answer;
+                self.answer_view = None;
+                self.answer_shown = None;
+                match self.scene.clone() {
+                    Some(scene) => self.present(scene, false),
+                    None => Ok(()),
+                }
+            }
+            Command::DraftSent(command) => {
+                if self.command.trim() == command.trim() {
+                    self.command.clear();
+                    self.marked = None;
+                    self.windows.clear_editor();
+                }
+                Ok(())
+            }
             Command::FrameTap(state) => {
                 if state == FrameTapState::Sharing
                     && (self.hidden != 0
@@ -1385,6 +1431,7 @@ impl<S: Surfaces> Hud<S> {
             card.scroll = previous.scroll.min(card.overflow);
         }
         let transient = self.windows.supports_transient_canvas();
+        let answer_moved = self.place_answer(&scene, workspace, layout.bounds)?;
 
         let share = self.options.share_annotations
             && !scene.shapes.is_empty()
@@ -1392,6 +1439,7 @@ impl<S: Surfaces> Hud<S> {
             && self.context.presentation == HudPresentation::None
             && !self.windows.clean_recording();
         let full = self.canvas.is_none()
+            || answer_moved
             || self.passive.is_some() != share
             || workspace != self.workspace
             || self.canvas_presentation != self.context.presentation
@@ -1427,7 +1475,6 @@ impl<S: Surfaces> Hud<S> {
         if authoritative {
             self.desired_editing = scene.pill == PillState::Editing;
             if !self.desired_editing {
-                self.command.clear();
                 self.marked = None;
                 self.windows.editor_draft("", None);
             }
@@ -1453,6 +1500,155 @@ impl<S: Surfaces> Hud<S> {
         Ok(())
     }
 
+    fn answer_visible(&self, state: &PillState) -> bool {
+        self.context.presentation == HudPresentation::None
+            && !matches!(state, PillState::Reviewing(_))
+    }
+
+    /// Choose a place once. Keep it until the bar or its display changes.
+    /// Returns whether the canvas must be redrawn for it.
+    fn place_answer(&mut self, scene: &Scene, workspace: Rect, pill: Rect) -> ResultOf<bool> {
+        let Some(answer) = self.answer.clone() else {
+            return Ok(self.renderer.answer.take().is_some());
+        };
+        if !self.answer_visible(&scene.pill) {
+            // Model text never stands beside a trusted card.
+            let drawn = self.renderer.answer.take().is_some();
+            if drawn {
+                self.answer_view = None;
+            }
+            return Ok(drawn);
+        }
+        let area = |d: &crate::desktop::MonitorInfo| {
+            d.work_area
+                .and_then(|work| layout::intersection(d.bounds, work))
+                .unwrap_or(d.bounds)
+        };
+        if let Some(view) = &self.answer_view
+            && (view.pill == pill || !answer::overlap(view.bounds, pill))
+            && self
+                .renderer
+                .displays
+                .iter()
+                .any(|d| area(d) == view.area && d.scale_factor as f32 == view.scale)
+        {
+            return Ok(false);
+        }
+        // Leave room for the open command box, so opening it moves nothing.
+        let mut open = Scene {
+            pill: PillState::Editing,
+            ..scene.clone()
+        };
+        open.shapes.clear();
+        let mut open = self.layout(&open, workspace)?;
+        self.chrome.place_pill(&mut open, &self.options);
+        let Some(display) = answer::host(&answer, &self.renderer.displays, pill) else {
+            return Ok(false);
+        };
+        let (area, scale) = (area(display), display.scale_factor as f32);
+        let gap = (8. * scale).round() as u32;
+        let inner = Rect {
+            x: area.x + gap as i32,
+            y: area.y + gap as i32,
+            width: area.width.saturating_sub(2 * gap),
+            height: area.height.saturating_sub(2 * gap),
+        };
+        let native = self.windows.text_size(&answer.text, scale, 1).is_some();
+        let (margin_x, margin_y) = answer::margins(scale, native);
+        let mut size = (0, 0);
+        // A long answer gets wider before it gets taller than half the screen.
+        for width in [320., 480., 640.] {
+            let width = ((width * scale) as u32)
+                .min(inner.width.saturating_sub(margin_x))
+                .max(1);
+            let text = match self.windows.text_size(&answer.text, scale, width) {
+                Some(size) => size,
+                None => self.renderer.answer_text(&answer.text, scale, width),
+            };
+            size = (
+                (text.0 + margin_x).min(inner.width).max(1),
+                (text.1 + margin_y)
+                    .max((32. * scale) as u32)
+                    .min(inner.height)
+                    .max(1),
+            );
+            if size.1 <= inner.height / 2 {
+                break;
+            }
+        }
+        let bounds = answer::place(
+            &answer,
+            size,
+            &answer::Space {
+                area: inner,
+                gap,
+                pill: open.bounds,
+                keep_out: &[pill, open.bounds],
+            },
+        );
+        let copied = self.answer_view.as_ref().is_some_and(|view| view.copied);
+        self.answer_view = Some(AnswerView {
+            bounds,
+            area,
+            scale,
+            pill,
+            copied,
+        });
+        if !native {
+            self.renderer.answer = Some((bounds, answer.text, scale));
+        }
+        Ok(!native)
+    }
+
+    /// Put the native label and command box where this frame needs them.
+    fn show_text(&mut self) {
+        let state = self.scene.as_ref().unwrap().pill.clone();
+        let layout = self.layout.as_ref().unwrap();
+        let editor = layout
+            .editor
+            .filter(|_| state == PillState::Editing && self.desired_editing);
+        let placeholder = I18nCatalog::new(self.options.locale).text(MsgKey::PlaceholderInput);
+        let mut result = self.windows.show_editor(editor.map(|field| EditorField {
+            bounds: Rect {
+                x: layout.bounds.x + field.x,
+                y: layout.bounds.y + field.y,
+                ..field
+            },
+            scale: layout.scale,
+            placeholder,
+        }));
+        let visible = self.answer_visible(&state) && self.renderer.answer.is_none();
+        if let Some(answer) = &self.answer
+            && let Some(view) = self.answer_view.as_ref().filter(|_| visible)
+        {
+            let interactive = state != PillState::Running;
+            let wanted = (view.bounds, interactive, view.copied);
+            if self.answer_shown != Some(wanted) {
+                let size = (view.bounds.width, view.bounds.height);
+                let (body, copy, close) = answer::parts(size, view.scale);
+                result = result.and_then(|()| {
+                    let face = self.renderer.answer_face(size, view.scale, view.copied)?;
+                    self.windows.show_answer(Some(AnswerLabel {
+                        bounds: view.bounds,
+                        scale: view.scale,
+                        face: &face,
+                        text: &answer.text,
+                        body,
+                        copy,
+                        close,
+                        interactive,
+                    }))
+                });
+                self.answer_shown = result.is_ok().then_some(wanted);
+            }
+        } else if self.answer_shown.take().is_some() || self.answer.is_none() {
+            result = result.and(self.windows.show_answer(None));
+        }
+        if let Err(error) = result {
+            tracing::warn!("HUD text field: {error}");
+        }
+    }
+
     fn retire_cues(&mut self) -> bool {
         let minimum = self.shared.minimum_generation.load(Ordering::Acquire);
         if !self.live || self.retired || self.context.generation_id >= minimum {
@@ -1463,7 +1659,6 @@ impl<S: Surfaces> Hud<S> {
         self.chrome.cancel_drag();
         if self.desired_editing {
             self.desired_editing = false;
-            self.command.clear();
             self.marked = None;
             self.windows.editor_draft("", None);
         }
@@ -1710,6 +1905,7 @@ impl<S: Surfaces> Hud<S> {
             }
             self.last_panel_gen = Some(self.chrome.panel_gen);
         }
+        self.show_text();
         Ok(())
     }
 
@@ -1748,7 +1944,8 @@ impl<S: Surfaces> Hud<S> {
         self.windows.editor_draft("", None);
         self.desired_editing = false;
         self.set_focus(false)?;
-        Ok(std::mem::take(&mut self.command))
+        // The draft survives until its command starts.
+        Ok(self.command.clone())
     }
 
     fn emit(&mut self, event: OverlayEvent) -> ResultOf<()> {
@@ -1961,6 +2158,22 @@ impl<S: Surfaces> Hud<S> {
                         active,
                     )?;
                 }
+                // Local text, whatever the bar is doing right now.
+                UiInput::Draft(text) => self.command = text,
+                UiInput::AnswerClose => {
+                    self.answer = None;
+                    self.answer_view = None;
+                    redraw = true;
+                }
+                UiInput::AnswerCopy => {
+                    if let (Some(answer), Some(view)) = (&self.answer, &mut self.answer_view) {
+                        match self.windows.copy_text(&answer.full) {
+                            Ok(()) => view.copied = true,
+                            Err(error) => tracing::warn!("Copy answer: {error}"),
+                        }
+                        repaint = true;
+                    }
+                }
                 _ if self.hidden != 0 => {}
                 UiInput::Press(x, y)
                     if Chrome::allows_panel(&state, &self.context.presentation) =>
@@ -2118,7 +2331,17 @@ impl<S: Surfaces> Hud<S> {
             scene.shapes.clear();
             return self.present(scene, false);
         }
-        if redraw || self.chrome.sharing != self.context.sharing() {
+        // The bar can be dragged, or grow, onto the label.
+        let covered = !self.chrome.dragging()
+            && self.answer_visible(&state)
+            && self
+                .answer_view
+                .as_ref()
+                .zip(self.layout.as_ref())
+                .is_some_and(|(view, layout)| {
+                    view.pill != layout.bounds && answer::overlap(view.bounds, layout.bounds)
+                });
+        if redraw || covered || self.chrome.sharing != self.context.sharing() {
             return self.present(self.scene.clone().unwrap(), false);
         }
         if self.hidden != 0 {
@@ -2413,7 +2636,7 @@ mod integration_tests {
     }
 
     #[test]
-    fn replacing_an_editing_generation_resets_native_composition_and_draft() {
+    fn replacing_an_editing_generation_resets_native_composition_and_keeps_the_draft() {
         let mut hud = Hud::new(Display::default(), Events::default());
         let editing = |generation_id| {
             Some(HudContext {
@@ -2442,7 +2665,7 @@ mod integration_tests {
         hud.present_context(scene(PillState::Editing), editing(2))
             .unwrap();
         assert_eq!(hud.windows.focus_changes, [false, true]);
-        assert!(hud.command.is_empty() && hud.marked.is_none());
+        assert!(hud.command == "draft" && hud.marked.is_none());
     }
 
     #[test]

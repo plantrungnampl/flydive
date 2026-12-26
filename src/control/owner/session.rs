@@ -1,5 +1,6 @@
 //! Owner transitions, execution authority and completed-turn records.
 use super::*;
+use crate::overlay::{Answer, Clutter};
 use crate::telemetry::history::{
     HistoryAction, HistoryDescriptor, HistoryPoint, HistoryStep, HistoryVersion,
 };
@@ -108,7 +109,7 @@ impl Owner {
                 self.listen();
             }
         }
-        self.finish_command();
+        let answer = self.finish_command();
         if was_running
             && let Err(error) = self
                 .overlay
@@ -117,6 +118,37 @@ impl Owner {
         {
             self.report_error(error);
         }
+        if let Some(answer) = answer {
+            self.show_answer(answer).await;
+        }
+    }
+
+    /// Only a complete turn with something to say replaces the label.
+    async fn show_answer(&mut self, mut answer: Answer) {
+        let focused = self.desktop.focused_input().await;
+        let within = |field: Rect| {
+            self.spot.is_some_and(|spot| {
+                field.contains(
+                    spot.x.saturating_add_unsigned(spot.width / 2),
+                    spot.y.saturating_add_unsigned(spot.height / 2),
+                )
+            })
+        };
+        answer.near = match focused {
+            Some(field)
+                if field.protected
+                    || within(field.bounds)
+                    || (self.spot.is_none() && self.command_acted) =>
+            {
+                Some(field.bounds)
+            }
+            _ => self.spot,
+        };
+        if let Some(frame) = &self.last {
+            answer.window = frame.active_window.as_ref().and_then(|w| w.bounds);
+            answer.clutter = Some(Clutter::new(frame.bounds, &frame.frame));
+        }
+        self.overlay.set_answer(Some(answer));
     }
 
     pub(super) async fn reset_session(
@@ -715,6 +747,7 @@ impl Owner {
         if self.turn.is_none() {
             self.motion.clear();
             self.still_notice = None;
+            self.spot = None;
             self.turn_id += 1;
             let origin = ProposalOrigin {
                 turn_id: self.turn_id,
@@ -811,7 +844,9 @@ impl Owner {
         }
     }
 
-    pub(super) fn finish_command(&mut self) {
+    /// Returns the answer to show. An interrupted turn has none.
+    pub(super) fn finish_command(&mut self) -> Option<Answer> {
+        let mut answer = None;
         self.release_voice_grant();
         let turn = self.turn.take();
         self.motion.clear();
@@ -841,9 +876,15 @@ impl Owner {
                     .as_ref()
                     .map(|o| o.text.clone())
                     .unwrap_or_default();
-                self.context.commit_turn(self.turn_id, &user, &t.answer);
+                answer = Answer::new(&t.answer);
+                let kept: String = t
+                    .answer
+                    .chars()
+                    .take(crate::models::brain::history::SessionMemory::MAX_CHARS)
+                    .collect();
+                self.context.commit_turn(self.turn_id, &user, &kept);
                 if self.report.outcome.is_success() && !blocked(self.status.state) {
-                    self.speak_final(&t.answer);
+                    self.speak_final(&kept);
                 }
             }
             self.context.retire_objective(self.turn_id);
@@ -914,6 +955,7 @@ impl Owner {
         if let Some(reply) = self.terminal.take() {
             let _ = reply.send(Ok(report));
         }
+        answer
     }
 
     pub(super) fn record_work(&mut self, work: &Work) {
@@ -938,6 +980,9 @@ impl Owner {
             });
         }
         self.decider_calls_saved += work.decider_calls_saved;
+        if let Some(point) = work.pointed {
+            self.spot = Some(canvas::around(point));
+        }
         if let Some(step) = &mut self.active_step
             && work.location.is_some()
         {

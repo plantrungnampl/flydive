@@ -69,6 +69,9 @@ impl Owner {
                 .then(|| instant::parse(&text))
                 .flatten()
         };
+        if matches!(instant, Some(Update::Ready(Action::Clear))) {
+            self.overlay.set_answer(None);
+        }
         self.admit_command(origin, text, reply, instant).await;
     }
 
@@ -147,6 +150,7 @@ impl Owner {
                     }
                     self.overlay
                         .set_companion_outcome(CommandOutcome::Completed);
+                    self.overlay.draft_sent(&text);
                     match reply {
                         Some(CommandReply::Accepted(tx)) => {
                             let _ = tx.send(Ok(()));
@@ -255,6 +259,9 @@ impl Owner {
         reply: Option<Reply<()>>,
     ) {
         self.instant_turn = true;
+        if let Some(command) = &self.hud_command {
+            self.overlay.draft_sent(command);
+        }
         self.submit(
             Envelope {
                 session_id: self.status.session_id.clone(),
@@ -923,9 +930,13 @@ impl Owner {
             }
             BrainEvent::TextDelta(text) => {
                 if let Some(turn) = self.turn.as_mut().filter(|turn| turn.origin == origin) {
-                    turn.answer.extend(text.chars().take(
-                        SessionMemory::MAX_CHARS.saturating_sub(turn.answer.chars().count()),
-                    ));
+                    // The answer label can copy all of this. Memory and speech
+                    // take only their own, shorter part of it.
+                    const MAX_CHARS: usize = 20_000;
+                    turn.answer.extend(
+                        text.chars()
+                            .take(MAX_CHARS.saturating_sub(turn.answer.chars().count())),
+                    );
                 }
                 let _ = self.events.send(SessionEvent::Text(text));
             }

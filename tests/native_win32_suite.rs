@@ -3176,3 +3176,403 @@ mod capture {
         }
     }
 }
+
+#[cfg(windows)]
+mod text_boxes {
+    use flydive::{
+        desktop::{DesktopBackend, Rect},
+        overlay::{Answer, NativeOverlay, Overlay, PillState, Scene},
+    };
+    use std::{
+        ptr::{null, null_mut},
+        time::{Duration, Instant},
+    };
+    use windows_sys::{
+        Win32::{
+            Foundation::{HWND, POINT, RECT},
+            Graphics::Gdi::ScreenToClient,
+            System::{
+                DataExchange::{
+                    CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard,
+                    SetClipboardData,
+                },
+                Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock},
+            },
+            UI::{
+                HiDpi::{
+                    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow,
+                    SetThreadDpiAwarenessContext,
+                },
+                Input::KeyboardAndMouse::*,
+                WindowsAndMessaging::*,
+            },
+        },
+        core::w,
+    };
+
+    const TEXT: u32 = 13;
+
+    /// How much of `window` a capture shows as the background of our boxes.
+    fn visible_part(frame: &flydive::desktop::Observation, window: HWND) -> f32 {
+        let r = bounds(window);
+        let (mut ours, mut all) = (0, 0);
+        for y in r.top.max(0)..r.bottom {
+            for x in r.left.max(0)..r.right {
+                let pixel = frame
+                    .frame
+                    .get_pixel(x.abs_diff(frame.bounds.x), y.abs_diff(frame.bounds.y));
+                ours += u32::from(pixel.0[..3] == [0x14, 0x15, 0x18]);
+                all += 1;
+            }
+        }
+        ours as f32 / all as f32
+    }
+
+    fn clipboard() -> Option<String> {
+        unsafe {
+            assert_ne!(OpenClipboard(null_mut()), 0);
+            let memory = GetClipboardData(TEXT);
+            let text = (!memory.is_null()).then(|| {
+                let units = GlobalLock(memory).cast::<u16>();
+                let length = (0..).take_while(|&i| *units.add(i) != 0).count();
+                let text = String::from_utf16_lossy(std::slice::from_raw_parts(units, length));
+                GlobalUnlock(memory);
+                text
+            });
+            CloseClipboard();
+            text
+        }
+    }
+
+    struct Restore(String);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            unsafe {
+                assert_ne!(OpenClipboard(null_mut()), 0);
+                let units: Vec<u16> = self.0.encode_utf16().chain([0]).collect();
+                let memory = GlobalAlloc(GMEM_MOVEABLE, units.len() * 2);
+                std::ptr::copy_nonoverlapping(
+                    units.as_ptr(),
+                    GlobalLock(memory).cast(),
+                    units.len(),
+                );
+                GlobalUnlock(memory);
+                EmptyClipboard();
+                SetClipboardData(TEXT, memory);
+                CloseClipboard();
+            }
+        }
+    }
+
+    fn send(input: INPUT) {
+        assert_eq!(
+            unsafe { SendInput(1, &input, size_of::<INPUT>() as i32) },
+            1
+        );
+        std::thread::sleep(Duration::from_millis(8));
+    }
+
+    fn key(code: u16, unit: u16, flags: u32) {
+        send(INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: code,
+                    wScan: unit,
+                    dwFlags: flags,
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        });
+    }
+
+    fn write(text: &str) {
+        for unit in text.encode_utf16() {
+            key(0, unit, KEYEVENTF_UNICODE);
+            key(0, unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP);
+        }
+    }
+
+    fn chord(keys: &[u16]) {
+        let extended = |code| {
+            if [VK_HOME, VK_END, VK_LEFT, VK_RIGHT].contains(&code) {
+                KEYEVENTF_EXTENDEDKEY
+            } else {
+                0
+            }
+        };
+        for code in keys {
+            key(*code, 0, extended(*code));
+        }
+        for code in keys.iter().rev() {
+            key(*code, 0, extended(*code) | KEYEVENTF_KEYUP);
+        }
+    }
+
+    fn button(flags: u32) {
+        send(INPUT {
+            r#type: INPUT_MOUSE,
+            Anonymous: INPUT_0 {
+                mi: MOUSEINPUT {
+                    dwFlags: flags,
+                    ..Default::default()
+                },
+            },
+        });
+    }
+
+    fn click((x, y): (i32, i32), times: usize) {
+        unsafe { SetCursorPos(x, y) };
+        for _ in 0..times {
+            button(MOUSEEVENTF_LEFTDOWN);
+            button(MOUSEEVENTF_LEFTUP);
+        }
+    }
+
+    fn until(what: &str, condition: impl Fn() -> bool) {
+        let end = Instant::now() + Duration::from_secs(3);
+        while !condition() {
+            assert!(Instant::now() < end, "never: {what}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn bounds(window: HWND) -> RECT {
+        let mut r = RECT::default();
+        assert_ne!(unsafe { GetWindowRect(window, &mut r) }, 0);
+        r
+    }
+
+    fn text(window: HWND) -> String {
+        let mut units = [0u16; 512];
+        let length = unsafe { GetWindowTextW(window, units.as_mut_ptr(), 512) };
+        String::from_utf16_lossy(&units[..length as usize])
+    }
+
+    /// Our two text popups, told apart by the read-only style.
+    fn boxes() -> (HWND, HWND) {
+        let (mut editor, mut label) = (null_mut(), null_mut());
+        let mut popup = null_mut();
+        loop {
+            popup = unsafe { FindWindowExW(null_mut(), popup, w!("FlyDive.Text"), null()) };
+            if popup.is_null() {
+                return (editor, label);
+            }
+            let edit = unsafe { FindWindowExW(popup, null_mut(), w!("EDIT"), null()) };
+            if unsafe { GetWindowLongW(edit, GWL_STYLE) } & ES_READONLY != 0 {
+                label = edit;
+            } else {
+                editor = edit;
+            }
+        }
+    }
+
+    fn foreground() -> HWND {
+        unsafe { GetForegroundWindow() }
+    }
+
+    /// Another program's text field, on its own thread.
+    fn behind() -> HWND {
+        let (send, receive) = std::sync::mpsc::channel();
+        std::thread::spawn(move || unsafe {
+            SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            let window = CreateWindowExW(
+                WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+                w!("EDIT"),
+                null(),
+                WS_POPUP | WS_VISIBLE | WS_BORDER,
+                200,
+                500,
+                500,
+                160,
+                null_mut(),
+                null_mut(),
+                null_mut(),
+                null(),
+            );
+            send.send(window as usize).unwrap();
+            let mut msg = MSG::default();
+            while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        });
+        receive.recv().unwrap() as HWND
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "types and clicks on the real desktop, and needs a clipboard that holds text"]
+    async fn real_keys_and_clicks_edit_copy_and_keep_the_draft() {
+        unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+        let _restore = Restore(clipboard().expect("a clipboard that holds text"));
+        let behind = behind();
+        let hud = NativeOverlay::new().unwrap();
+        let mut scene = Scene {
+            revision: 1,
+            bounds: Rect {
+                x: 0,
+                y: 0,
+                width: unsafe { GetSystemMetrics(SM_CXSCREEN) } as u32,
+                height: unsafe { GetSystemMetrics(SM_CYSCREEN) } as u32,
+            },
+            shapes: vec![],
+            pill: PillState::Ready,
+        };
+        hud.present(scene.clone()).await.unwrap();
+        click((400, 580), 1);
+        until("the other program has the keyboard", || {
+            foreground() == behind
+        });
+
+        scene.pill = PillState::Editing;
+        hud.present(scene.clone()).await.unwrap();
+        let (editor, label) = boxes();
+        let editor_popup = unsafe { GetParent(editor) };
+        until("the command box has the keyboard", || {
+            foreground() == editor_popup
+        });
+        write("Gửi Phương lời chào");
+        until("Vietnamese text arrives", || {
+            text(editor) == "Gửi Phương lời chào"
+        });
+        // Ctrl+Shift+Left twice selects two words.
+        chord(&[VK_CONTROL, VK_SHIFT, VK_LEFT]);
+        chord(&[VK_CONTROL, VK_SHIFT, VK_LEFT]);
+        chord(&[VK_CONTROL, u16::from(b'C')]);
+        until("Ctrl+C copies the selection", || {
+            clipboard().as_deref() == Some("lời chào")
+        });
+        chord(&[VK_END]);
+        write(", ");
+        chord(&[VK_CONTROL, u16::from(b'V')]);
+        until("Ctrl+V pastes at the caret", || {
+            text(editor) == "Gửi Phương lời chào, lời chào"
+        });
+        // A double click selects the first word, typing replaces it.
+        let r = bounds(editor);
+        click((r.left + 8, (r.top + r.bottom) / 2), 2);
+        write("Nhắn ");
+        until("typing replaces the double-clicked word", || {
+            text(editor) == "Nhắn Phương lời chào, lời chào"
+        });
+        chord(&[VK_CONTROL, u16::from(b'A')]);
+        chord(&[VK_CONTROL, u16::from(b'X')]);
+        until("Ctrl+X cuts everything", || text(editor).is_empty());
+        chord(&[VK_CONTROL, u16::from(b'V')]);
+        let draft = "Nhắn Phương lời chào, lời chào";
+        until("the cut text comes back", || text(editor) == draft);
+
+        // Click outside, as the person did, then open the box again.
+        click((400, 580), 1);
+        until("the other program has the keyboard", || {
+            foreground() == behind
+        });
+        scene.pill = PillState::Paused;
+        hud.present(scene.clone()).await.unwrap();
+        assert_eq!(unsafe { IsWindowVisible(editor) }, 0);
+        assert_eq!(foreground(), behind);
+        scene.pill = PillState::Editing;
+        hud.present(scene.clone()).await.unwrap();
+        until("the command box has the keyboard again", || {
+            foreground() == editor_popup
+        });
+        assert_eq!(text(editor), draft);
+        write("!");
+        until("the caret kept its place", || {
+            text(editor) == format!("{draft}!")
+        });
+        assert_eq!(text(behind), "", "keys leaked into the other program");
+
+        // The answer label.
+        let answer = format!(
+            "Nhập mật khẩu vào ô bên cạnh.\nSau đó nhấn Enter.{}",
+            " Cứ từ từ.".repeat(70)
+        );
+        let mut shown = Answer::new(&answer).unwrap();
+        assert!(shown.text.len() < shown.full.len());
+        shown.near = Some(Rect {
+            x: 200,
+            y: 500,
+            width: 500,
+            height: 160,
+        });
+        hud.set_answer(Some(shown));
+        scene.pill = PillState::Ready;
+        hud.present(scene.clone()).await.unwrap();
+        until("the label shows", || {
+            foreground() == behind && unsafe { IsWindowVisible(label) != 0 }
+        });
+        let r = bounds(label);
+        assert!(r.left > 700, "beside the field, not on it");
+        unsafe { SetCursorPos(r.left + 1, r.top + 8) };
+        button(MOUSEEVENTF_LEFTDOWN);
+        unsafe { SetCursorPos(r.right + 30, r.top + 8) };
+        std::thread::sleep(Duration::from_millis(60));
+        button(MOUSEEVENTF_LEFTUP);
+        until("a click gives the label the keyboard", || {
+            foreground() == unsafe { GetParent(label) }
+        });
+        chord(&[VK_CONTROL, u16::from(b'C')]);
+        until("the dragged line is copied", || {
+            clipboard().as_deref() == Some("Nhập mật khẩu vào ô bên cạnh.")
+        });
+        until("the keyboard goes back", || foreground() == behind);
+        write("ok");
+        until("the other program types again", || text(behind) == "ok");
+        assert_ne!(unsafe { IsWindowVisible(label) }, 0);
+
+        // A running command clicks through it.
+        let middle = POINT {
+            x: (r.left + r.right) / 2,
+            y: (r.top + r.bottom) / 2,
+        };
+        assert_eq!(unsafe { WindowFromPoint(middle) }, label);
+        scene.pill = PillState::Running;
+        hud.present(scene.clone()).await.unwrap();
+        let mut client = middle;
+        unsafe { ScreenToClient(label, &mut client) };
+        let hit = unsafe { WindowFromPoint(middle) };
+        assert!(hit != label && hit != unsafe { GetParent(label) });
+
+        // Neither box reaches a screenshot, not even with a draft in it.
+        scene.pill = PillState::Editing;
+        hud.present(scene.clone()).await.unwrap();
+        until("the draft shows again", || {
+            foreground() == editor_popup && unsafe { IsWindowVisible(label) != 0 }
+        });
+        let desktop = flydive::desktop::Win32Desktop::new().unwrap();
+        let frame = desktop.observe(Default::default()).await.unwrap();
+        for window in [editor_popup, unsafe { GetParent(label) }] {
+            let part = visible_part(&frame, window);
+            assert!(part < 0.2, "a capture shows {part} of a private box");
+        }
+        scene.pill = PillState::Ready;
+        hud.present(scene).await.unwrap();
+        until("the other program has the keyboard", || {
+            foreground() == behind
+        });
+
+        // The two buttons, in the top right corner.
+        let popup = unsafe { GetParent(label) };
+        let r = bounds(popup);
+        let scale = unsafe { GetDpiForWindow(popup) } as f32 / 96.;
+        let at = |from_right: f32| {
+            (
+                r.right - (from_right * scale) as i32,
+                r.top + (16. * scale) as i32,
+            )
+        };
+        click(at(40.), 1);
+        until("the copy button copies the whole answer", || {
+            clipboard().is_some_and(|text| text.replace("\r\n", "\n") == answer)
+        });
+        assert_ne!(unsafe { IsWindowVisible(popup) }, 0);
+        click(at(16.), 1);
+        until("the close button closes the label", || unsafe {
+            IsWindowVisible(popup) == 0
+        });
+        assert_eq!(foreground(), behind);
+        unsafe { PostMessageW(behind, WM_CLOSE, 0, 0) };
+    }
+}

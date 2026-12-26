@@ -431,6 +431,15 @@ impl Driver for Win32Desktop {
         })
     }
 
+    async fn focused_input(&self) -> Option<FocusedInput> {
+        use semantic::SemanticProvider;
+        // The person can be selecting text in our own answer label.
+        if foreground_identity()?.1.process_id == Some(std::process::id()) {
+            return None;
+        }
+        self.semantics.as_ref()?.focused_input().await.ok()?
+    }
+
     fn pointer(&self) -> Result<Option<(i32, i32, bool, bool)>, DesktopError> {
         let pixels = PhysicalPixels::enter().map_err(backend)?;
         let point = pixels.cursor().map_err(backend)?;
