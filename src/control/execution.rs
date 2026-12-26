@@ -203,7 +203,7 @@ impl RefusalCode {
     pub(crate) fn advice(self) -> Option<&'static str> {
         Some(match self {
             Self::PreflightUnavailable => {
-                "FlyDive stopped this step because it could not check where it would land. If a password, permission or administrator prompt is open, leave it alone and ask the user to answer it. Otherwise only this step was stopped, and the mouse, the keyboard and other targets may still work. Do not repeat it unchanged. Look at the latest screenshot, then reach the same goal another way, such as semantic_action launch_app or focus_window, a keyboard shortcut or a menu."
+                "FlyDive stopped this step because it could not check where it would land. If a password, permission or administrator prompt is open, leave it alone and ask the user to answer it. Otherwise only this step was stopped. Other targets, the keyboard and the other tools may still work. Do not repeat it unchanged. Look at the latest screenshot, then choose another way to the same goal."
             }
             Self::StaleTarget => {
                 "FlyDive stopped this step because the screen changed after the screenshot it was based on. If a password, permission or administrator prompt has opened, leave it alone and ask the user to answer it. Otherwise look at the latest screenshot, then choose the target again or reach the same goal another way."

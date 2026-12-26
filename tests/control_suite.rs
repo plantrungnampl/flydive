@@ -3534,10 +3534,7 @@ async fn a_step_refused_for_a_changed_screen_returns_a_fresh_frame_and_is_not_re
             let payload = result.wire_payload();
             assert_eq!(payload["reason"], code);
             let advice = payload["advice"].as_str().unwrap();
-            assert!(
-                advice.contains("reach the same goal another way"),
-                "{advice}"
-            );
+            assert!(advice.contains("another way"), "{advice}");
             assert!(
                 matches!(&inputs[3], BrainInput::Observation { observation, .. }
                 if Some(observation.observation_id) == second.observation_id)
