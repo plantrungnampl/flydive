@@ -981,6 +981,10 @@ async fn only_a_matching_hud_click_or_exclusively_consumed_physical_chord_can_co
         assert!(io.applied.lock().unwrap().is_empty());
         io.physical(key("Ctrl"));
         io.physical(key("Enter"));
+        io.physical(InputKind::Key {
+            key: "Ctrl".into(),
+            pressed: false,
+        });
         if !keyboard {
             assert_eq!(control.status().await.unwrap().review_id, Some(id));
             assert!(io.applied.lock().unwrap().is_empty());

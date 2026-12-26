@@ -102,7 +102,7 @@ pub(super) struct Takeover {
 impl Owner {
     // Never sample a backend input mutex on the release path. A down still
     // in flight has no trustworthy count until its driver settles.
-    fn begin_takeover(
+    pub(super) fn begin_takeover(
         &mut self,
         source: InputSource,
         input_class: &'static str,
@@ -468,6 +468,9 @@ impl Owner {
             InputKind::Key { key, pressed } if physical && self.status.state == Reviewing => {
                 match key.to_ascii_lowercase().as_str() {
                     "ctrl" | "control" | "control_l" | "control_r" => {
+                        if let Some(pending) = &self.pending {
+                            pending.hold_ctrl(pressed);
+                        }
                         self.review_ctrl = pressed && self.job.is_none();
                         return;
                     }
@@ -494,8 +497,15 @@ impl Owner {
                     && (self.pending.as_ref().is_some_and(Pending::rechecking)
                         || self.overlay.active_trusted().is_none())
                 {
-                    self.motion.exceeds(event, self.config.deadband_px)
+                    let moved = self.motion.exceeds(event, self.config.deadband_px);
+                    if moved && let Some(pending) = &self.pending {
+                        pending.pointer_moved();
+                    }
+                    moved && !self.approved_and_unsent()
                 } else {
+                    if let Some(pending) = &self.pending {
+                        pending.pointer_moved();
+                    }
                     self.motion.clear();
                     false
                 }
@@ -537,6 +547,20 @@ impl Owner {
                 self.present_or_report().await;
             }
         }
+    }
+
+    /// The user has approved this step and no input has gone out yet.
+    fn approved_and_unsent(&self) -> bool {
+        self.pending.as_ref().map_or_else(
+            || {
+                self.active_step.as_ref().is_some_and(|s| s.confirmed)
+                    && self
+                        .attempt
+                        .as_ref()
+                        .is_some_and(|a| !a.sending.load(std::sync::atomic::Ordering::Relaxed))
+            },
+            Pending::rechecking,
+        )
     }
 
     /// The quiet time to wait after this event.

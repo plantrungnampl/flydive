@@ -234,7 +234,7 @@ async fn motion_resets_on_pause_resume_and_physical_f8() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn review_allows_motion_until_acceptance_then_both_rechecks_relinquish() {
+async fn review_allows_motion_and_both_rechecks_relinquish_to_a_click() {
     use flydive::control::{Action, GrantOwner, Update};
     use std::sync::atomic::Ordering;
     for capture in 1..=2 {
@@ -274,9 +274,13 @@ async fn review_allows_motion_until_acceptance_then_both_rechecks_relinquish() {
                 io.resume_capture.notify_one();
             }
         }
-        edge(6.);
+        edge(20.);
         assert_eq!(owner.status().await.unwrap().state, SessionState::Reviewing);
-        edge(1.);
+        io.physical(InputKind::Button {
+            button: flydive::desktop::MouseButton::Left,
+            pressed: true,
+            on_overlay: false,
+        });
         let paused = owner.status().await.unwrap();
         assert_eq!(paused.pause_cause, Some(PauseCause::PhysicalTakeover));
         assert!(paused.execution_epoch > review.execution_epoch && paused.grant_owner.is_none());

@@ -527,10 +527,12 @@ async fn enter_kept_by_the_key_hook_confirms_only_the_card_it_was_pressed_on() {
     let enter = |presentation_id| InputKind::Confirm { presentation_id };
     desktop.inject(InputSource::Physical, enter(presentation_id + 1));
     desktop.inject(InputSource::ExternalInjected, enter(presentation_id));
-    desktop.inject_physical(InputKind::Key {
-        key: "Ctrl".into(),
-        pressed: true,
-    });
+    for pressed in [true, false] {
+        desktop.inject_physical(InputKind::Key {
+            key: "Ctrl".into(),
+            pressed,
+        });
+    }
     assert_eq!(owner.status().await.unwrap().state, SessionState::Reviewing);
     assert!(desktop.recorded().is_empty());
 

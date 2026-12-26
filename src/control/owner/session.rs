@@ -1159,7 +1159,7 @@ fn landed_actions(turn: &Turn) -> impl Iterator<Item = HistoryAction> {
 pub(super) struct Step {
     action: HistoryAction,
     pub location: Option<Location>,
-    confirmed: bool,
+    pub(super) confirmed: bool,
 }
 
 impl Step {

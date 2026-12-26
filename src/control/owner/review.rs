@@ -56,11 +56,49 @@ pub(super) struct Pending {
     pub(super) withdrawn: bool,
     /// Reserved for the interval between physical acceptance and dispatch.
     rechecking: bool,
+    settle: Arc<Settle>,
+}
+
+/// How long the pointer must rest after an approval before the last check.
+const POINTER_REST: Duration = Duration::from_millis(250);
+/// How long an approved step waits for the user's hands before it gives up.
+const SETTLE_LIMIT: Duration = Duration::from_secs(3);
+
+/// What an approved step waits for: a resting pointer and a released Ctrl,
+/// which would otherwise join the keys that FlyDive sends.
+#[derive(Default)]
+struct Settle(std::sync::Mutex<(Option<Instant>, bool)>);
+
+impl Settle {
+    async fn wait(&self) -> Result<(), ControlError> {
+        let limit = Instant::now() + SETTLE_LIMIT;
+        loop {
+            let (moved, ctrl) = *self.0.lock().unwrap();
+            let now = Instant::now();
+            let rest = moved.map_or(now, |at| at + POINTER_REST);
+            if rest <= now && !ctrl {
+                return Ok(());
+            }
+            if now >= limit {
+                return Err(ControlError::Blocked(Paused));
+            }
+            let next = if ctrl { now + POINTER_REST / 10 } else { rest };
+            tokio::time::sleep_until(next.min(limit)).await;
+        }
+    }
 }
 
 impl Pending {
     pub(super) fn rechecking(&self) -> bool {
         self.rechecking
+    }
+
+    pub(super) fn pointer_moved(&self) {
+        self.settle.0.lock().unwrap().0 = Some(Instant::now());
+    }
+
+    pub(super) fn hold_ctrl(&self, down: bool) {
+        self.settle.0.lock().unwrap().1 = down;
     }
 
     pub(super) fn withdraw(&mut self, id: Option<&str>) -> bool {
@@ -215,6 +253,7 @@ impl Owner {
             options: reply.options,
             withdrawn: false,
             rechecking: false,
+            settle: Default::default(),
         });
         let mut scene = self.scene();
         let context = self.hud_context();
@@ -358,6 +397,7 @@ impl Owner {
             return;
         };
         let entry = pending.entry.clone();
+        let settle = pending.settle.clone();
         let baseline = (pin.observation_id, pin.bounds);
         let mut work = self.work();
         let nodes = work.semantic.as_ref().map(|_| pending.update.clone());
@@ -390,6 +430,8 @@ impl Owner {
                 }
                 work.recheck_policy_target(&after).await?;
                 work.recheck_entry(entry.as_ref()).await?;
+                // The card stays up, so its Enter still cannot reach the app.
+                work.wait(settle.wait()).await?;
                 work.wait(work.overlay.present_hud(scene, context)).await?;
                 // Keep the original evidence, withdrawal and deadline live
                 // through the last capture, before handing off to execution.
@@ -454,6 +496,13 @@ impl Owner {
                 return;
             }
             Err(ControlError::ReviewRejected(reason)) => reason,
+            // The user is still using the mouse. Nothing was carried out.
+            Err(error @ ControlError::Blocked(Paused)) => {
+                self.begin_takeover(InputSource::Physical, "motion", true);
+                let _ = self.pause_for(PauseCause::PhysicalTakeover).await;
+                self.finish_review(approval, Some(reply), Err(error));
+                return;
+            }
             Err(error) => {
                 self.report_error(&error);
                 let _ = self

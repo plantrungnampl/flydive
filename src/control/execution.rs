@@ -115,6 +115,8 @@ pub(super) struct Attempt {
     pub resolved: OnceLock<ResolvedAction>,
     pub semantic: Option<Arc<work::SemanticBinding>>,
     pub hold: Option<HoldSpec>,
+    /// Set once the target passed its last check and input may go out.
+    pub sending: std::sync::atomic::AtomicBool,
     pub dispatch: OnceLock<crate::surface::external::Dispatch>,
     pub release: tokio_util::sync::CancellationToken,
     pub phase: Mutex<HoldState>,
@@ -128,6 +130,7 @@ impl Attempt {
             effect,
             deadline,
             hold: None,
+            sending: Default::default(),
             dispatch: OnceLock::new(),
             release: Default::default(),
             phase: Mutex::new(HoldState::Free),
@@ -428,6 +431,7 @@ impl Work {
             .gate
             .recheck(&mut self.policy.state.lock().unwrap(), bound, &live)
             .map_err(|code| a.refuse(code))?;
+        a.sending.store(true, std::sync::atomic::Ordering::Relaxed);
         Ok(target)
     }
 }

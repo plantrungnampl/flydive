@@ -8621,7 +8621,7 @@ mod m1 {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn motion_restarts_at_review_acceptance_even_with_the_card_visible() {
+    async fn a_key_takes_over_after_review_acceptance_even_with_the_card_visible() {
         let io = Arc::new(Harness::default());
         let c = io.start_with_config(settings()).await;
         c.command("manage files".into()).await.unwrap();
@@ -8638,8 +8638,9 @@ mod m1 {
         io.confirm(review.review_id.unwrap());
         until_logged(&io, "capturing").await;
         edge();
+        edge();
         assert_eq!(c.status().await.unwrap().state, SessionState::Reviewing);
-        io.physical(InputKind::Motion { dx: 1., dy: 0. });
+        io.physical(key("a"));
         assert_eq!(
             until_state(&c, SessionState::Paused).await.pause_cause,
             Some(PauseCause::PhysicalTakeover)
@@ -8648,9 +8649,123 @@ mod m1 {
         assert!(io.applied.lock().unwrap().is_empty());
     }
 
+    async fn until_applied(io: &Harness) {
+        timeout(Duration::from_secs(5), async {
+            while io.applied.lock().unwrap().is_empty() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("nothing was applied");
+    }
+
+    async fn approved_delete(io: &Arc<Harness>) -> ControlHandle {
+        let c = io.start_with_config(settings()).await;
+        let review = review(&c, delete()).await;
+        io.confirm(review);
+        c
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_approved_step_waits_for_the_pointer_to_rest_and_looks_again() {
+        let io = Arc::new(Harness::default());
+        let c = approved_delete(&io).await;
+        let started = Instant::now();
+        for _ in 0..10 {
+            io.physical(InputKind::Motion { dx: 40., dy: 0. });
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            assert_eq!(c.status().await.unwrap().state, SessionState::Reviewing);
+        }
+        assert!(io.applied.lock().unwrap().is_empty());
+        io.trace.lock().unwrap().clear();
+        until_applied(&io).await;
+        assert!(started.elapsed() >= Duration::from_millis(1_150));
+        assert!(io.trace.lock().unwrap().contains(&"hide"));
+        assert_eq!(c.status().await.unwrap().pause_cause, None);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_pointer_that_never_rests_pauses_the_approved_step() {
+        let io = Arc::new(Harness::default());
+        let c = approved_delete(&io).await;
+        let mut outcomes = c.review_outcomes();
+        for _ in 0..32 {
+            io.physical(InputKind::Motion { dx: 40., dy: 0. });
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        let status = until_state(&c, SessionState::Paused).await;
+        assert_eq!(status.pause_cause, Some(PauseCause::PhysicalTakeover));
+        assert!(outcomes.try_recv().unwrap().1.is_err());
+        assert!(io.applied.lock().unwrap().is_empty());
+    }
+
     #[tokio::test]
-    async fn motion_during_either_accepted_recheck_revokes_immediately_with_visible_card() {
-        for capture in 1..=2 {
+    async fn motion_takes_over_again_once_an_approved_step_sends_input() {
+        let io = Arc::new(Harness::default());
+        let c = io.start_with_config(settings()).await;
+        let review = review(&c, delete()).await;
+        let sending = io.actuator.lock().await;
+        io.trace.lock().unwrap().clear();
+        io.confirm(review);
+        until_state(&c, SessionState::Running).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        io.physical(InputKind::Motion { dx: 40., dy: 0. });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        drop(sending);
+        let status = until_state(&c, SessionState::Paused).await;
+        assert_eq!(status.pause_cause, Some(PauseCause::PhysicalTakeover));
+        assert!(io.applied.lock().unwrap().is_empty());
+    }
+
+    // Ctrl+Enter approves. Ctrl still down would join the approved key.
+    #[tokio::test(start_paused = true)]
+    async fn an_approved_step_waits_for_ctrl_to_be_released() {
+        let io = Arc::new(Harness::default());
+        let c = io.start_with_config(settings()).await;
+        let review = review(&c, delete()).await;
+        let ctrl = |pressed| InputKind::Key {
+            key: "Ctrl".into(),
+            pressed,
+        };
+        io.physical(ctrl(true));
+        c.status().await.unwrap();
+        io.confirm(review);
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert_eq!(c.status().await.unwrap().state, SessionState::Reviewing);
+        assert!(io.applied.lock().unwrap().is_empty());
+        io.physical(ctrl(false));
+        until_applied(&io).await;
+        assert_eq!(c.status().await.unwrap().pause_cause, None);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn escape_ends_the_wait_for_a_resting_pointer_at_once() {
+        let io = Arc::new(Harness::default());
+        let c = approved_delete(&io).await;
+        io.physical(InputKind::Motion { dx: 40., dy: 0. });
+        c.status().await.unwrap();
+        let pressed = Instant::now();
+        io.physical(key("Escape"));
+        until_state(&c, SessionState::Paused).await;
+        assert!(pressed.elapsed() < Duration::from_millis(100));
+        assert!(io.applied.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn input_during_either_accepted_recheck_revokes_immediately_with_visible_card() {
+        let press = InputKind::Button {
+            button: MouseButton::Left,
+            pressed: true,
+            on_overlay: false,
+        };
+        for (capture, takeover) in [
+            (1, press.clone()),
+            (2, press),
+            (1, InputKind::Scroll { delta: 1 }),
+            (2, InputKind::Scroll { delta: 1 }),
+            (1, key("a")),
+            (2, key("a")),
+        ] {
             let io = Arc::new(Harness::default());
             let c = io.start_with_config(settings()).await;
             let status = c.status().await.unwrap();
@@ -8677,7 +8792,10 @@ mod m1 {
                 on_overlay: false,
             });
             assert_eq!(c.status().await.unwrap().state, SessionState::Reviewing);
-            io.physical(InputKind::Motion { dx: 7., dy: 0. });
+            // Moving the pointer away from Confirm is not a takeover.
+            io.physical(InputKind::Motion { dx: 40., dy: 0. });
+            assert_eq!(c.status().await.unwrap().state, SessionState::Reviewing);
+            io.physical(takeover);
             let paused = until_state(&c, SessionState::Paused).await;
             assert_eq!(paused.pause_cause, Some(PauseCause::PhysicalTakeover));
             assert_eq!(paused.grant_owner, None);
