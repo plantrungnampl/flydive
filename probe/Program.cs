@@ -66,6 +66,8 @@ static class P{
  static string Seen(){lock(path){var s=string.Join(" ",path.Take(6))+(path.Count>6?" +"+(path.Count-6):"");path.Clear();return s;}}
  static void Watch(){PT l;GetCursorPos(out l);while(!stop){PT p;GetCursorPos(out p);if(p.x!=l.x||p.y!=l.y){lock(path)path.Add(p.x+","+p.y);l=p;}Thread.Sleep(0);}}
  static void Shot(string n){using var b=new System.Drawing.Bitmap(WF.SystemInformation.VirtualScreen.Width,WF.SystemInformation.VirtualScreen.Height);using(var g=System.Drawing.Graphics.FromImage(b))g.CopyFromScreen(0,0,0,0,b.Size);b.Save(Dir+"/"+n+".png");}
+ static System.Drawing.Bitmap Grab(){var b=new System.Drawing.Bitmap(WF.SystemInformation.VirtualScreen.Width,WF.SystemInformation.VirtualScreen.Height);using(var g=System.Drawing.Graphics.FromImage(b))g.CopyFromScreen(0,0,0,0,b.Size);return b;}
+ static string Diff(System.Drawing.Bitmap a){using var b=Grab();int l=9999,t=9999,r=-1,m=-1,n=0;for(int y=200;y<640;y+=1)for(int x=270;x<1000;x++)if(a.GetPixel(x,y)!=b.GetPixel(x,y)){n++;l=Math.Min(l,x);t=Math.Min(t,y);r=Math.Max(r,x);m=Math.Max(m,y);}return $"{n}px [{l},{t}..{r},{m}]";}
  static void Fg(IntPtr h){keybd_event(0x12,0,0,IntPtr.Zero);keybd_event(0x12,0,2,IntPtr.Zero);SetForegroundWindow(h);Thread.Sleep(300);}
  static IntPtr WaitWin(Func<IntPtr,bool> f){for(int i=0;i<100;i++){IntPtr r=IntPtr.Zero;EnumWindows((h,l)=>{if(IsWindowVisible(h)&&f(h)){r=h;return false;}return true;},IntPtr.Zero);if(r!=IntPtr.Zero)return r;Thread.Sleep(200);}return IntPtr.Zero;}
  delegate bool EP(IntPtr h,IntPtr l);[DllImport("user32")]static extern bool EnumWindows(EP p,IntPtr l);[DllImport("user32")]static extern bool IsWindowVisible(IntPtr h);
@@ -96,7 +98,7 @@ static class P{
  }
  static void Excalidraw((string,Func<Way>)[] ways){Log("=== excalidraw");Process.Start(Chrome(),"--app=https://excalidraw.com --user-data-dir="+Path.GetFullPath("prof-b")+" --no-first-run --no-default-browser-check --window-position=0,0 --window-size=1020,740");
   var h=WaitWin(x=>Cls(x).StartsWith("Chrome_Widget")&&Txt(x).Contains("xcalidraw"));if(h==IntPtr.Zero){Log("none");Shot("ex");return;}Thread.Sleep(9000);Fg(h);int i=0;
-  foreach(var (n,mk) in ways){SetCursorPos(1000,760);var w=mk();Thread.Sleep(200);Seen();Click(w,500,700);Thread.Sleep(300);keybd_event((byte)'R',0,0,IntPtr.Zero);keybd_event((byte)'R',0,2,IntPtr.Zero);Thread.Sleep(300);int x=290+i*140;Drag(w,x,250,x+100,350+i*40);Thread.Sleep(600);Log(n+" cursor["+Seen()+"]");Shot("ex-"+i+"-"+n);w.End();i++;}}
+  foreach(var (n,mk) in ways){SetCursorPos(1000,760);var w=mk();Thread.Sleep(200);Seen();Click(w,500,700);Thread.Sleep(300);keybd_event((byte)'R',0,0,IntPtr.Zero);keybd_event((byte)'R',0,2,IntPtr.Zero);Thread.Sleep(300);int x=290+i*140;var before=Grab();Drag(w,x,250,x+100,350+i*40);Thread.Sleep(600);Log(n+" cursor["+Seen()+"] changed "+Diff(before));Shot("ex-"+i+"-"+n);w.End();i++;}}
 
  static int Wpf(){var app=new W.Application();var log=new List<string>();var win=new W.Window{Title="WPF",Left=0,Top=0,Width=520,Height=620};int n=0,mv=0;void Put(string s){log.Add(s);win.Title="WPF"+(++n)+" "+string.Join(" ",log.TakeLast(14));}
   var c=new WC.Canvas();var area=new WC.Canvas{Width=300,Height=300,Background=W.Media.Brushes.Lavender};c.Children.Add(area);
