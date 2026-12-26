@@ -18,6 +18,8 @@ pub struct UnfinishedRequest {
     pub omitted: usize,
     /// Actions that were cut off after some of their input was sent.
     pub unknown: Vec<HistoryAction>,
+    /// The last interruption was a system prompt, which the user answered.
+    pub prompted: bool,
 }
 
 pub struct Objective {
@@ -130,8 +132,10 @@ impl SessionContext {
                 actions: Vec::new(),
                 omitted: 0,
                 unknown: Vec::new(),
+                prompted: false,
             },
         };
+        request.prompted = false;
         request.actions.extend(actions);
         let excess = request
             .actions
@@ -162,6 +166,14 @@ impl SessionContext {
                 request.unknown.remove(0);
             }
             request.unknown.push(action);
+            self.context_revision += 1;
+        }
+    }
+
+    /// A system prompt cut off the newest request.
+    pub fn mark_prompted(&mut self) {
+        if let Some(request) = self.unfinished.last_mut() {
+            request.prompted = true;
             self.context_revision += 1;
         }
     }

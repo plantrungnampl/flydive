@@ -12,17 +12,48 @@ pub(super) enum InputUse {
 /// Restarts in a row that may land no action before the command waits for the user.
 const MAX_AUTO_RESUMES: u8 = 10;
 
+/// How often to look for a system prompt while a request runs.
+pub(super) const PROMPT_POLL: Duration = Duration::from_millis(250);
+
+/// The quiet time after a system prompt closes, so that its program can open.
+const PROMPT_SETTLE: Duration = Duration::from_secs(2);
+
+/// After this long the user has moved on, so only Resume continues the request.
+const PROMPT_LIMIT: Duration = Duration::from_secs(5 * 60);
+
+/// System prompts in a row, with no action between them, that a request may meet.
+const MAX_PROMPT_RESUMES: u8 = 3;
+
 /// How long a key or button counts as held when its release never arrives.
 const HELD_INPUT_LIMIT: Duration = Duration::from_secs(60);
 
-/// A request waiting for the user to stop using the mouse and keyboard.
-/// Escape, pause, resume or another interruption drops it.
+/// A request waiting for the user to stop using the mouse and keyboard, or to
+/// answer a system prompt. Escape, pause, resume or another interruption drops it.
 pub(super) struct AutoResume {
     pub(super) at: Instant,
     pause: PauseId,
-    origin: CommandOrigin,
-    text: String,
+    after: Waiting,
     restarts: u8,
+}
+
+enum Waiting {
+    Stillness {
+        origin: CommandOrigin,
+        text: String,
+    },
+    /// Continues as Resume does. The request is kept as the suspended one.
+    Prompt {
+        since: Instant,
+    },
+}
+
+impl AutoResume {
+    pub(super) fn notice(&self) -> crate::i18n::MsgKey {
+        match self.after {
+            Waiting::Stillness { .. } => crate::i18n::MsgKey::PauseAutoResume,
+            Waiting::Prompt { .. } => crate::i18n::MsgKey::PauseSystemPrompt,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -541,8 +572,7 @@ impl Owner {
                 self.auto_resume = Some(AutoResume {
                     at: Instant::now() + quiet,
                     pause,
-                    origin,
-                    text,
+                    after: Waiting::Stillness { origin, text },
                     restarts,
                 });
                 self.present_or_report().await;
@@ -572,8 +602,79 @@ impl Owner {
             InputKind::Key { pressed: true, .. } | InputKind::Button { pressed: true, .. } => {
                 HELD_INPUT_LIMIT
             }
-            _ => Duration::from_secs(self.config.auto_resume_secs.into()),
+            _ => {
+                let quiet = Duration::from_secs(self.config.auto_resume_secs.into());
+                match &self.auto_resume {
+                    Some(wait) if matches!(wait.after, Waiting::Prompt { .. }) => {
+                        quiet.max(PROMPT_SETTLE)
+                    }
+                    _ => quiet,
+                }
+            }
         }
+    }
+
+    /// Whether a system prompt could interrupt a local request now, or already has.
+    /// Clients learn of it from the action that fails.
+    pub(super) fn watches_prompt(&self) -> bool {
+        match &self.auto_resume {
+            Some(wait) => matches!(wait.after, Waiting::Prompt { .. }),
+            None => {
+                self.status.state == Running
+                    && !self.remote.active()
+                    && self
+                        .command_origin
+                        .is_some_and(|o| o.can_remember() && o != CommandOrigin::Cli)
+            }
+        }
+    }
+
+    pub(super) async fn check_prompt(&mut self) {
+        let quiet = self.quiet_after(&InputKind::Scroll { delta: 0 });
+        let Some(wait) = &mut self.auto_resume else {
+            self.pause_for_open_prompt().await;
+            return;
+        };
+        if let Waiting::Prompt { since } = wait.after
+            && self.desktop.system_prompt() == Some(true)
+        {
+            wait.at = Instant::now() + quiet;
+            if since.elapsed() > PROMPT_LIMIT {
+                self.cancel_auto_resume().await;
+            }
+        }
+    }
+
+    /// Wait while the user answers a system prompt, then carry on. False when
+    /// no prompt is open or a client is in control, and nothing changed.
+    pub(super) async fn pause_for_open_prompt(&mut self) -> bool {
+        if self.remote.active()
+            || matches!(self.status.state, Paused | Editing | Terminated)
+            || self.desktop.system_prompt() != Some(true)
+        {
+            return false;
+        }
+        let restarts = if self.landed_action() {
+            1
+        } else {
+            self.auto_resumes + 1
+        };
+        let paused = self.pause_for(PauseCause::SystemPrompt).await;
+        // Drawing can fail behind the prompt. The request is still kept then.
+        if (paused.is_ok() || self.suspended.is_some())
+            && restarts <= MAX_PROMPT_RESUMES
+            && let Some(pause) = self.pause
+        {
+            let since = Instant::now();
+            self.auto_resume = Some(AutoResume {
+                at: since + PROMPT_SETTLE,
+                pause,
+                after: Waiting::Prompt { since },
+                restarts,
+            });
+            self.present_or_report().await;
+        }
+        true
     }
 
     fn extend_auto_resume(&mut self, event: &InputEvent) {
@@ -673,12 +774,27 @@ impl Owner {
             || self.pause != Some(wait.pause)
             || self.holding.is_some()
             || self.overlay.active_trusted().is_some()
-            || self.resume().await.is_err()
         {
             self.present_or_report().await;
             return;
         }
-        self.auto_resumes = wait.restarts;
-        self.admit_command(wait.origin, wait.text, None, None).await;
+        let resumed = match wait.after {
+            Waiting::Stillness { origin, text } => {
+                let resumed = self.resume().await;
+                if resumed.is_ok() {
+                    self.auto_resumes = wait.restarts;
+                    self.admit_command(origin, text, None, None).await;
+                }
+                resumed
+            }
+            Waiting::Prompt { .. } => {
+                let resumed = self.resume_request().await;
+                self.auto_resumes = wait.restarts;
+                resumed
+            }
+        };
+        if resumed.is_err() {
+            self.present_or_report().await;
+        }
     }
 }

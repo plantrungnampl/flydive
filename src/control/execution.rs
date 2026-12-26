@@ -182,6 +182,7 @@ impl RefusalCode {
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::ConfirmationUnavailable => crate::ui_copy::ERR_REVIEW_UNAVAILABLE,
+            Self::ElevatedWindow => crate::ui_copy::ERR_ELEVATED_WINDOW,
             Self::PolicyDenied => "policy_denied",
             Self::PolicyUnavailable => "policy_unavailable",
             Self::StaleTarget => "stale_target",
@@ -267,6 +268,26 @@ impl Work {
         })
     }
 
+    /// Input the system would silently drop must not look like a step that ran.
+    fn refuse_elevated(
+        &self,
+        a: &Attempt,
+        step: &ResolvedStep,
+        anchor: Option<(i32, i32)>,
+    ) -> Result<(), ControlError> {
+        let point = match step {
+            ResolvedStep::Click { .. }
+            | ResolvedStep::Scroll { .. }
+            | ResolvedStep::Drag { .. } => anchor,
+            ResolvedStep::Key { .. } | ResolvedStep::Text(_) => None,
+            _ => return Ok(()),
+        };
+        if self.binding.kind == SurfaceKind::Native && self.desktop.refuses_input(point) {
+            return Err(a.refuse(RefusalCode::ElevatedWindow));
+        }
+        Ok(())
+    }
+
     pub async fn evaluate(
         &self,
         frame: &Observation,
@@ -283,6 +304,7 @@ impl Work {
             | ResolvedStep::Drag { from: t, .. } => Some(t.point),
             _ => None,
         };
+        self.refuse_elevated(a, &pin.step, anchor)?;
         let target = self.target(frame, anchor).await?;
         let action = if a.effect == Effect::ExternalInput {
             PolicyAction::External(
@@ -391,6 +413,9 @@ impl Work {
             .get()
             .ok_or_else(|| a.refuse(RefusalCode::StaleContext))?;
         let mut live = bound.request().clone();
+        if let PolicyAction::Native(step) = &live.action {
+            self.refuse_elevated(a, step, anchor)?;
+        }
         let target = self.target(frame, anchor).await?;
         if self.desktop.binding() != self.binding {
             return Err(a.refuse(RefusalCode::SurfaceRevoked));

@@ -4,6 +4,7 @@ mod focus;
 pub(crate) mod gdi;
 mod input;
 mod launcher;
+mod prompt;
 
 use std::{
     io,
@@ -456,6 +457,14 @@ impl Driver for Win32Desktop {
             return None;
         }
         self.semantics.as_ref()?.focused_input().await.ok()?
+    }
+
+    fn system_prompt(&self) -> Option<bool> {
+        Some(prompt::system_prompt())
+    }
+
+    fn refuses_input(&self, point: Option<(i32, i32)>) -> bool {
+        prompt::refuses_input(point)
     }
 
     fn pointer(&self) -> Result<Option<(i32, i32, bool, bool)>, DesktopError> {
