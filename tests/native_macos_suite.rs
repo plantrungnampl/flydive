@@ -1377,9 +1377,16 @@ fn ax_worker_retains_native_capacity_until_the_query_really_returns() {
     assert!(function_body(ax, "fn snapshot<'a>(").contains("native(&SNAPSHOT,"));
     assert!(function_body(ax, "fn focused_entry(").contains("native(&ENTRY,"));
     let entry = function_body(ax, "async fn text_entry(");
-    assert!(entry.contains(".run(STATELESS_TIMEOUT,"));
-    assert!(entry.contains("native(&ENTRY,"));
-    assert!(entry.contains("unwrap_or(TextEntryEvidence::Unavailable)"));
+    assert!(entry.contains("probe(bundle, false)") && !entry.contains("accessibility::entry"));
+    let probe = function_body(ax, "async fn probe(");
+    assert!(probe.contains(".run(STATELESS_TIMEOUT,"));
+    assert!(probe.contains("native(&ENTRY,"));
+    assert!(probe.contains("unwrap_or(TextEntryEvidence::Unavailable)"));
+    let wake = function_body(ax, "async fn wake(");
+    assert!(wake.contains("timeout(STATELESS_TIMEOUT, request)"));
+    assert!(wake.contains("native(&ENTRY,"));
+    // An app that is still building its tree never gets the benefit of doubt.
+    assert!(entry.contains("if unsettled && evidence == TextEntryEvidence::Clear"));
 }
 
 #[test]

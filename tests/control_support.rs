@@ -84,6 +84,9 @@ pub struct Harness {
     pub label: Mutex<Option<String>>,
     pub labelled: Mutex<Vec<(i32, i32)>>,
     pub fail_capture: AtomicBool,
+    /// The app that the next click brings to the front, and the one there now.
+    pub opens: Mutex<Option<String>>,
+    pub front: Mutex<Option<String>>,
     /// A prompt that only the user can answer is on screen.
     pub prompt: AtomicBool,
     /// The target runs as administrator.
@@ -277,7 +280,13 @@ impl DesktopBackend for Harness {
                     editable: Some(true),
                     id: self.window.load(Ordering::Relaxed).to_string(),
                     title: "Draft".into(),
-                    app: Some("Editor".into()),
+                    app: Some(
+                        self.front
+                            .lock()
+                            .unwrap()
+                            .clone()
+                            .unwrap_or("Editor".into()),
+                    ),
                     bounds: Some(bounds),
                 }),
                 pointer: None,
@@ -307,6 +316,13 @@ impl DesktopBackend for Harness {
                 return Err(error);
             }
             self.log("apply");
+            if matches!(
+                primitive,
+                Primitive::Click { .. } | Primitive::Release { .. }
+            ) && let Some(app) = self.opens.lock().unwrap().take()
+            {
+                *self.front.lock().unwrap() = Some(app);
+            }
             self.applied
                 .lock()
                 .unwrap()

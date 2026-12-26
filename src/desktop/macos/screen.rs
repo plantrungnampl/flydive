@@ -611,6 +611,30 @@ fn press_receiver(screens: &[Screen], point: CGPoint) -> Option<u32> {
     }
 }
 
+/// Whether a press here lands on the wallpaper. Its window is a desktop element,
+/// which Quartz leaves out of the list. Every ordinary window, prompt, menu and
+/// panel is listed, so none of them is ever taken for the desktop.
+fn on_desktop(screens: &[Screen], point: CGPoint) -> bool {
+    let _pool = Pool::new();
+    let listed = |options, receiver: u32| {
+        window::copy_window_info(options, 0).map(|list| {
+            list.iter().any(|dict| unsafe {
+                window_number(*dict, window::kCGWindowNumber.cast()) as u32 == receiver
+            })
+        })
+    };
+    let Some(receiver) = press_receiver(screens, point) else {
+        return false;
+    };
+    let visible = window::kCGWindowListOptionOnScreenOnly;
+    // Present in the full list, so a window that just closed does not count.
+    listed(
+        visible | window::kCGWindowListExcludeDesktopElements,
+        receiver,
+    ) == Some(false)
+        && listed(visible, receiver) == Some(true)
+}
+
 // Quartz returns front-to-back dictionaries. For an effect edge, every window
 // above the foreground that covers the actual anchor is a potential occluder.
 pub(super) fn front_window(
@@ -749,7 +773,11 @@ pub(super) fn preflight(driver: &MacDesktop, target: &TargetBinding) -> CheckRes
         None => None,
     };
     let Some(front) = front_window(&displays, driver.exclusions(), point, false) else {
-        return CheckResult::Unavailable;
+        return if point.is_some_and(|point| on_desktop(&displays, point)) {
+            CheckResult::Desktop
+        } else {
+            CheckResult::Unavailable
+        };
     };
     let binding = driver.binding();
     let live = SurfaceEvidence {
@@ -850,6 +878,34 @@ mod tests {
             let found = front_window(&displays, &[], Some(point), false).expect(app);
             assert_eq!(found.identity, front);
             assert_eq!(found.hit.unwrap().app.as_deref(), Some(app));
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a point of bare desktop: FLYDIVE_DESKTOP_POINT=x,y in points"]
+    fn only_bare_desktop_is_reported_as_the_desktop() {
+        let displays = screens().unwrap();
+        let point = std::env::var("FLYDIVE_DESKTOP_POINT").unwrap();
+        let (x, y) = point.split_once(',').unwrap();
+        let bare = CGPoint::new(x.parse().unwrap(), y.parse().unwrap());
+        assert!(on_desktop(&displays, bare));
+        let bounds = active_window(&displays, &[]).unwrap().0.bounds.unwrap();
+        let (x, y) = (
+            bounds.x.saturating_add_unsigned(bounds.width / 2),
+            bounds.y.saturating_add_unsigned(bounds.height / 2),
+        );
+        let display = displays.iter().find(|s| s.pixels.contains(x, y)).unwrap();
+        assert!(!on_desktop(&displays, display.to_point(x, y)));
+        // The Dock and the menu bar are listed windows, not the desktop.
+        let screen = displays.iter().find(|s| s.primary).unwrap().points;
+        for (x, y) in [
+            (20., 12.),
+            (screen.size.width / 2., screen.size.height - 35.),
+        ] {
+            assert!(!on_desktop(
+                &displays,
+                CGPoint::new(screen.origin.x + x, screen.origin.y + y)
+            ));
         }
     }
 

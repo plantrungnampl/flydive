@@ -473,6 +473,20 @@ pub enum Verdict {
     Uncertain { reason: String },
 }
 
+impl Verdict {
+    /// Add a sentence to the reason without changing the verdict.
+    pub(crate) fn with_note(mut self, note: &str) -> Self {
+        let (Self::Confirmed { reason }
+        | Self::Contradicted { reason }
+        | Self::Uncertain { reason }) = &mut self;
+        if !reason.is_empty() {
+            reason.push_str(if reason.ends_with('.') { " " } else { ". " });
+        }
+        reason.push_str(note);
+        self
+    }
+}
+
 #[derive(Debug, Error)]
 pub enum ModelError {
     #[error("Unsupported exchange operation: {0:?}")]

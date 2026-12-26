@@ -3502,6 +3502,7 @@ async fn a_step_refused_for_a_changed_screen_returns_a_fresh_frame_and_is_not_re
             flydive::desktop::CheckResult::Unavailable,
             "preflight_unavailable",
         ),
+        (flydive::desktop::CheckResult::Desktop, "outside_window"),
     ] {
         let io = Arc::new(Harness::default());
         let control = io.start().await;
@@ -3554,6 +3555,45 @@ async fn a_step_refused_for_a_changed_screen_returns_a_fresh_frame_and_is_not_re
             io.applied.lock().unwrap().as_slice(),
             [(id, Primitive::Key { .. })] if Some(*id) == second.observation_id
         ));
+    }
+}
+
+#[tokio::test]
+async fn a_click_that_brings_up_another_app_tells_the_model_which_one() {
+    let io = Arc::new(Harness::default());
+    let control = io.start().await;
+    control.command("open the chat".into()).await.unwrap();
+    until_inputs(&io, 2).await;
+    let click = |x| {
+        Update::Ready(Action::Click {
+            target: Target::Point(NormPoint { x, y: 0.5 }),
+            button: MouseButton::Left,
+            count: 1,
+        })
+    };
+    for (x, opens) in [(0.25, Some("Terminal")), (0.75, None)] {
+        let offset = io.brain_inputs.lock().unwrap().len();
+        *io.opens.lock().unwrap() = opens.map(str::to_owned);
+        queue_brain_update(&io, &control, click(x)).await;
+        until_inputs(&io, offset + 1).await;
+        let inputs = io.brain_inputs.lock().unwrap();
+        let BrainInput::ToolResult {
+            result: ResultMsg::Verified(evidence),
+            ..
+        } = &inputs[offset]
+        else {
+            panic!("expected a verified click: {:?}", inputs[offset]);
+        };
+        let Verdict::Confirmed { reason } = &evidence.verdict else {
+            panic!("the verdict itself must not change");
+        };
+        assert_eq!(
+            reason,
+            opens.map_or(
+                "matched",
+                |_| "matched. The app in front is now \"Terminal\"."
+            )
+        );
     }
 }
 
