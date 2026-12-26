@@ -203,10 +203,10 @@ impl RefusalCode {
     fn advice(self) -> Option<&'static str> {
         Some(match self {
             Self::PreflightUnavailable => {
-                "FlyDive stopped this step because it could not check where it would land. Only this step was stopped. The mouse, the keyboard and other targets may still work. Do not repeat it unchanged. Look at the latest screenshot, then reach the same goal another way, such as semantic_action launch_app or focus_window, a keyboard shortcut or a menu."
+                "FlyDive stopped this step because it could not check where it would land. If a password, permission or administrator prompt is open, leave it alone and ask the user to answer it. Otherwise only this step was stopped, and the mouse, the keyboard and other targets may still work. Do not repeat it unchanged. Look at the latest screenshot, then reach the same goal another way, such as semantic_action launch_app or focus_window, a keyboard shortcut or a menu."
             }
             Self::StaleTarget | Self::StaleContext | Self::ObservationExpired => {
-                "FlyDive stopped this step because the screen changed after the screenshot it was based on. Nothing is broken. Look at the latest screenshot, then choose the target again or reach the same goal another way."
+                "FlyDive stopped this step because the screen changed after the screenshot it was based on. If a password, permission or administrator prompt has opened, leave it alone and ask the user to answer it. Otherwise look at the latest screenshot, then choose the target again or reach the same goal another way."
             }
             Self::StreamStalled => {
                 "FlyDive stopped this step because it has no recent picture of the screen. Wait a moment, inspect the screen, then go on."
@@ -583,6 +583,21 @@ mod tests {
             let advice = RefusalCode::advice_for(code.label()).unwrap();
             assert!(advice.contains(rule), "{advice}");
             assert!(!advice.contains("another way"), "{advice}");
+        }
+    }
+
+    #[test]
+    fn advice_to_go_another_way_leaves_system_prompts_to_the_user() {
+        // A click on a macOS permission prompt is refused with the first code.
+        for code in [
+            RefusalCode::PreflightUnavailable,
+            RefusalCode::StaleTarget,
+            RefusalCode::StaleContext,
+        ] {
+            let advice = code.advice().unwrap();
+            let prompt = advice.find("prompt").unwrap();
+            assert!(advice[prompt..].contains("leave it alone and ask the user"));
+            assert!(prompt < advice.find("another way").unwrap(), "{advice}");
         }
     }
 }

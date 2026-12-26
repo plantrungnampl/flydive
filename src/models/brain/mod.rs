@@ -185,7 +185,7 @@ pub(in crate::models) fn base_instructions(
             Open a web address with semantic_action open_url. Do not type it into an address bar and press Enter. \
             When a step fails or is refused, only that step failed. Read its advice, then try a different way to the same goal, such as semantic_action launch_app or focus_window, a keyboard shortcut or a menu. \
             If three different ways fail, stop and tell the user what you tried and what is left to do. \
-            Never look for a way around something the user cancelled, a confirmation, a private field, an administrator prompt or the user's settings. \
+            Never look for a way around something the user cancelled, a confirmation, a private field, a password, permission or administrator prompt, or the user's settings. \
             When a password, code or other private input is needed, leave its window open, stop, and ask the user in one short sentence to type it.",
         ),
     };
@@ -386,7 +386,7 @@ mod base_instruction_tests {
             Open a web address with semantic_action open_url. Do not type it into an address bar and press Enter. \
             When a step fails or is refused, only that step failed. Read its advice, then try a different way to the same goal, such as semantic_action launch_app or focus_window, a keyboard shortcut or a menu. \
             If three different ways fail, stop and tell the user what you tried and what is left to do. \
-            Never look for a way around something the user cancelled, a confirmation, a private field, an administrator prompt or the user's settings. \
+            Never look for a way around something the user cancelled, a confirmation, a private field, a password, permission or administrator prompt, or the user's settings. \
             When a password, code or other private input is needed, leave its window open, stop, and ask the user in one short sentence to type it."
         );
     }
