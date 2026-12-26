@@ -161,10 +161,18 @@ impl Harness {
     }
 
     pub fn physical(&self, kind: InputKind) {
+        self.event(InputSource::Physical, kind);
+    }
+
+    pub fn external(&self, kind: InputKind) {
+        self.event(InputSource::ExternalInjected, kind);
+    }
+
+    fn event(&self, source: InputSource, kind: InputKind) {
         self.input.push(InputEvent {
             server_time_ms: None,
             at: Instant::now(),
-            source: InputSource::Physical,
+            source,
             kind,
         });
     }

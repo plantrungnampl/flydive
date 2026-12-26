@@ -31,7 +31,7 @@ verify = { provider = "shared", model = "deepseek-reasoner" }
 # execution_mode = "standard"  # standard, step_confirm, dry_run, guide
 model_timeout_secs = 60
 action_block_enabled = false
-# auto_resume_secs = 2    # continue after an accidental mouse move; 0 waits for you
+# auto_resume_secs = 3    # continue once you stop using the mouse and keyboard; 0 waits for you
 unknown_text_focus = "block"
 interrupt_on_external_input = false
 wayland_monitor = false

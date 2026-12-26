@@ -9,16 +9,20 @@ pub(super) enum InputUse {
     Actuating,
 }
 
-/// Restarts one command may use before it waits for the user.
-const MAX_AUTO_RESUMES: u8 = 3;
+/// Restarts in a row that may land no action before the command waits for the user.
+const MAX_AUTO_RESUMES: u8 = 10;
 
-/// A request waiting for the pointer to stay still. Any click, key, scroll,
-/// pause, resume or interruption drops it.
+/// How long a key or button counts as held when its release never arrives.
+const HELD_INPUT_LIMIT: Duration = Duration::from_secs(60);
+
+/// A request waiting for the user to stop using the mouse and keyboard.
+/// Escape, pause, resume or another interruption drops it.
 pub(super) struct AutoResume {
     pub(super) at: Instant,
     pause: PauseId,
     origin: CommandOrigin,
     text: String,
+    restarts: u8,
 }
 
 #[derive(Default)]
@@ -395,6 +399,11 @@ impl Owner {
     }
 
     pub(super) async fn input(&mut self, event: InputEvent) {
+        if event.is_interrupting_escape(self.config.interrupt_on_external_input) {
+            self.cancel_auto_resume().await;
+        } else {
+            self.extend_auto_resume(&event);
+        }
         if !event
             .source
             .may_interrupt(self.config.interrupt_on_external_input)
@@ -411,24 +420,11 @@ impl Owner {
         } else {
             PauseCause::ExternalInput
         };
-        match event.kind {
-            InputKind::Motion { .. } if physical => {
-                let still = self.auto_resume_delay();
-                if let Some(wait) = &mut self.auto_resume {
-                    wait.at = Instant::now() + still;
-                }
-            }
-            InputKind::Motion { .. }
-            | InputKind::Key { pressed: false, .. }
-            | InputKind::Button { pressed: false, .. }
-            | InputKind::Scroll { delta: 0 } => {}
-            _ => self.cancel_auto_resume().await,
-        }
         // Physical events can queue while a local speech interruption drains.
         let running = self.active_automated_control(event.at);
         let key_down = matches!(event.kind, InputKind::Key { pressed: true, .. });
         let source = event.source;
-        let brushed = physical && matches!(event.kind, InputKind::Motion { .. });
+        let quiet = self.quiet_after(&event.kind);
         let input_class = match event.kind {
             InputKind::Motion { .. } => "motion",
             InputKind::Button { .. } => "button",
@@ -513,34 +509,66 @@ impl Owner {
             && !self.remote.active()
             && self.config.execution_mode != ExecutionMode::Guide;
         if takeover && (running || key_takeover || self.status.state == Reviewing) {
-            let resume = brushed.then(|| self.resumable_request()).flatten();
+            let resume = physical.then(|| self.resumable_request()).flatten();
             self.begin_takeover(source, input_class, running);
             if self.pause_for(cause).await.is_ok()
-                && let (Some((origin, text)), Some(pause)) = (resume, self.pause)
+                && let (Some((origin, text, restarts)), Some(pause)) = (resume, self.pause)
             {
                 self.auto_resume = Some(AutoResume {
-                    at: Instant::now() + self.auto_resume_delay(),
+                    at: Instant::now() + quiet,
                     pause,
                     origin,
                     text,
+                    restarts,
                 });
                 self.present_or_report().await;
             }
         }
     }
 
-    fn auto_resume_delay(&self) -> Duration {
-        Duration::from_secs(self.config.auto_resume_secs.into())
+    /// The quiet time to wait after this event.
+    fn quiet_after(&self, kind: &InputKind) -> Duration {
+        match kind {
+            // A held key or button may send nothing more until its release.
+            InputKind::Key { pressed: true, .. } | InputKind::Button { pressed: true, .. } => {
+                HELD_INPUT_LIMIT
+            }
+            _ => Duration::from_secs(self.config.auto_resume_secs.into()),
+        }
     }
 
-    /// The local Brain request that a brush of the pointer may restart.
-    fn resumable_request(&self) -> Option<(CommandOrigin, String)> {
+    fn extend_auto_resume(&mut self, event: &InputEvent) {
+        // Input methods inject the characters they compose, so injected keys
+        // are the user typing. Injected motion alone can be a pointer jiggler.
+        let user = match event.source {
+            InputSource::Physical => true,
+            InputSource::ExternalInjected => !matches!(event.kind, InputKind::Motion { .. }),
+            InputSource::Synthetic => false,
+        };
+        let at = Instant::now() + self.quiet_after(&event.kind);
+        if user && let Some(wait) = &mut self.auto_resume {
+            wait.at = match event.kind {
+                InputKind::Key { .. } | InputKind::Button { .. } => at,
+                // Dragging or scrolling does not end a hold.
+                InputKind::Motion { .. } | InputKind::Scroll { .. } => wait.at.max(at),
+            };
+        }
+    }
+
+    /// The local Brain request that a physical takeover may restart, with the
+    /// restarts in a row it will then have used without landing an action.
+    fn resumable_request(&self) -> Option<(CommandOrigin, String, u8)> {
         // A CLI caller has already been told that its command was cancelled.
         let origin = self
             .command_origin
             .filter(|origin| *origin != CommandOrigin::Cli)?;
+        let used = if self.landed_action() {
+            0
+        } else {
+            self.auto_resumes
+        };
         (self.config.auto_resume_secs != 0
-            && self.auto_resumes < MAX_AUTO_RESUMES
+            && used < MAX_AUTO_RESUMES
             && self.status.state == Running
             && self.pending.is_none()
             && self.config.execution_mode != ExecutionMode::Guide
@@ -548,7 +576,7 @@ impl Owner {
             && !self.answered())
         .then(|| self.unfinished_request())
         .flatten()
-        .map(|text| (origin, text))
+        .map(|text| (origin, text, used + 1))
     }
 
     pub(super) async fn cancel_auto_resume(&mut self) {
@@ -578,7 +606,7 @@ impl Owner {
             self.present_or_report().await;
             return;
         }
-        self.auto_resumes += 1;
+        self.auto_resumes = wait.restarts;
         self.admit_command(wait.origin, wait.text, None, None).await;
     }
 }

@@ -389,7 +389,7 @@ impl Default for RoleRoutes {
 pub struct ControlSettings {
     #[serde(skip_serializing_if = "default_hold_limit")]
     pub max_hold_ms: u16,
-    /// Still time after a pointer-only takeover. Zero waits for the user.
+    /// Quiet time after the user takes over. Zero waits for the user.
     #[serde(skip_serializing_if = "auto_resume_off")]
     pub auto_resume_secs: u16,
     pub interrupt_on_external_input: bool,

@@ -282,7 +282,7 @@ fn live_context(live: &LiveContext, item: &BrainInput) -> Option<String> {
         }
         if live.objective.as_ref() == Some(&request.text) {
             lines.push(format!(
-                "The current objective was already started, then interrupted by the user's own input. Actions carried out so far: {done}. Continue from the current screen and do not repeat finished steps."
+                "The current objective was already started, then interrupted by the user's own input. Actions carried out so far: {done}. The user may have changed the screen since. Continue from what it shows now and do not repeat finished steps."
             ));
         } else {
             earlier = true;

@@ -203,6 +203,21 @@ impl Desk {
         });
     }
 
+    fn release(&self, key: &str) {
+        self.io.physical(InputKind::Key {
+            key: key.into(),
+            pressed: false,
+        });
+    }
+
+    fn mouse(&self, pressed: bool) {
+        self.io.physical(InputKind::Button {
+            button: MouseButton::Left,
+            pressed,
+            on_overlay: false,
+        });
+    }
+
     fn announces_restart(&self) -> bool {
         *self.io.notice.lock().unwrap() == Some(MsgKey::PauseAutoResume)
     }
@@ -383,32 +398,106 @@ async fn auto_resume_is_off_unless_configured() {
 }
 
 #[tokio::test]
-async fn deliberate_input_during_the_wait_leaves_it_paused() {
-    let button = InputKind::Button {
-        button: MouseButton::Left,
-        pressed: true,
-        on_overlay: false,
-    };
-    for kind in [
-        button,
-        InputKind::Scroll { delta: 1 },
-        InputKind::Key {
-            key: "a".into(),
-            pressed: true,
+async fn using_the_computer_only_suspends_the_task() {
+    let uses: [fn(&Desk); 3] = [
+        |desk| {
+            desk.mouse(true);
+            desk.mouse(false);
         },
-        InputKind::Key {
-            key: "Escape".into(),
-            pressed: true,
+        |desk| desk.io.physical(InputKind::Scroll { delta: 1 }),
+        |desk| {
+            desk.press("a");
+            desk.release("a");
         },
-    ] {
+    ];
+    for user in uses {
         let desk = Desk::new(1, []).await;
         desk.begin(1).await;
-        desk.nudge();
+        user(&desk);
         desk.paused().await;
-        desk.io.physical(kind);
-        desk.assert_stays_paused().await;
-        assert!(!desk.announces_restart());
+        until(|| desk.announces_restart()).await;
+        let request = desk.chat.nth(2).await;
+        assert!(text(&request).contains(FIRST));
+        assert!(has_image(&request));
+        until_state(&desk.control, SessionState::Running).await;
     }
+}
+
+#[tokio::test]
+async fn each_use_of_the_computer_starts_the_wait_again() {
+    let desk = Desk::new(1, []).await;
+    desk.begin(1).await;
+    desk.nudge();
+    desk.paused().await;
+    for _ in 0..4 {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        desk.press("a");
+        desk.release("a");
+    }
+    assert_eq!(desk.chat.count(), 1);
+    desk.chat.nth(2).await;
+}
+
+#[tokio::test]
+async fn a_held_button_or_key_is_not_quiet() {
+    let desk = Desk::new(1, []).await;
+    desk.begin(1).await;
+    desk.mouse(true);
+    desk.paused().await;
+    desk.nudge();
+    desk.assert_stays_paused().await;
+    desk.press("shift");
+    desk.assert_stays_paused().await;
+    desk.release("shift");
+    desk.chat.nth(2).await;
+}
+
+#[tokio::test]
+async fn characters_from_an_input_method_count_as_typing() {
+    let desk = Desk::new(1, []).await;
+    desk.begin(1).await;
+    desk.nudge();
+    desk.paused().await;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    desk.io.external(InputKind::Key {
+        key: "a".into(),
+        pressed: false,
+    });
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    assert_eq!(desk.chat.count(), 1);
+    desk.chat.nth(2).await;
+}
+
+#[tokio::test]
+async fn escape_during_the_wait_drops_the_request() {
+    let desk = Desk::new(1, []).await;
+    desk.begin(1).await;
+    desk.mouse(true);
+    desk.mouse(false);
+    desk.paused().await;
+    desk.press("Escape");
+    desk.release("Escape");
+    desk.assert_stays_paused().await;
+    assert!(!desk.announces_restart());
+    desk.control.resume().await.unwrap();
+    assert!(!text(&desk.next(SECOND).await).contains(FIRST));
+}
+
+#[tokio::test]
+async fn input_over_a_confirmation_card_waits_for_the_user() {
+    let settings = ControlConfig {
+        auto_resume_secs: 1,
+        execution_mode: ExecutionMode::StepConfirm,
+        ..config()
+    };
+    let desk = Desk::with(settings, [click()]).await;
+    desk.control.command(FIRST.into()).await.unwrap();
+    until_state(&desk.control, SessionState::Reviewing).await;
+    desk.press("a");
+    desk.release("a");
+    desk.paused().await;
+    desk.assert_stays_paused().await;
+    assert!(desk.io.applied.lock().unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -482,10 +571,10 @@ async fn callers_that_were_told_it_stopped_do_not_restart() {
 }
 
 #[tokio::test]
-async fn the_fourth_nudge_waits_for_the_user() {
+async fn ten_restarts_without_an_action_wait_for_the_user() {
     let desk = Desk::new(1, []).await;
     desk.begin(1).await;
-    for n in 2..=4 {
+    for n in 2..=11 {
         desk.nudge();
         desk.paused().await;
         desk.chat.nth(n).await;
@@ -499,7 +588,24 @@ async fn the_fourth_nudge_waits_for_the_user() {
     desk.next(SECOND).await;
     desk.nudge();
     desk.paused().await;
-    desk.chat.nth(6).await;
+    desk.chat.nth(13).await;
+}
+
+#[tokio::test]
+async fn a_landed_action_renews_the_restarts() {
+    let desk = Desk::new(1, []).await;
+    desk.begin(1).await;
+    let mut seen = 1;
+    for round in 0..12 {
+        desk.nudge();
+        desk.paused().await;
+        if round == 5 {
+            desk.chat.reply(click());
+            seen += 1;
+        }
+        seen += 1;
+        desk.chat.nth(seen).await;
+    }
 }
 
 #[tokio::test]

@@ -569,6 +569,12 @@ impl Owner {
                 .is_some_and(|turn| turn.steps.iter().any(|step| step.confirmed))
     }
 
+    pub(super) fn landed_action(&self) -> bool {
+        self.turn
+            .as_ref()
+            .is_some_and(|turn| landed_actions(turn).next().is_some())
+    }
+
     pub(super) async fn drain_cancelled(
         &mut self,
         flush_playback: bool,
