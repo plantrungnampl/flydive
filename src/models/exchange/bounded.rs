@@ -288,7 +288,7 @@ fn live_context(live: &LiveContext, item: &BrainInput) -> Option<String> {
         }
         if live.objective.as_ref() == Some(&request.text) {
             let cause = if request.prompted {
-                "by a system prompt, such as a request for an administrator password. Only the user can answer it, and it has closed"
+                "at least once by a system prompt, such as a request for an administrator password. Only the user can answer it, and it has closed"
             } else {
                 "by the user's own input"
             };
@@ -1118,6 +1118,11 @@ pub(in crate::models) mod tests {
         context.mark_prompted();
         let text = live_context(&context.interactive_projection(), &input).unwrap();
         assert!(text.contains("system prompt") && !text.contains("the user's own input"));
+        assert!(text.contains("the user declined it. Do not start it again."));
+
+        // The user's own input afterwards does not undo what they declined.
+        context.keep_unfinished("then save", []);
+        let text = live_context(&context.interactive_projection(), &input).unwrap();
         assert!(text.contains("the user declined it. Do not start it again."));
 
         context.clear_unfinished();

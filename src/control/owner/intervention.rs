@@ -21,7 +21,7 @@ const PROMPT_SETTLE: Duration = Duration::from_secs(2);
 /// After this long the user has moved on, so only Resume continues the request.
 const PROMPT_LIMIT: Duration = Duration::from_secs(5 * 60);
 
-/// System prompts in a row, with no action between them, that a request may meet.
+/// Times in a row that a request continues after a system prompt without landing an action.
 const MAX_PROMPT_RESUMES: u8 = 3;
 
 /// How long a key or button counts as held when its release never arrives.

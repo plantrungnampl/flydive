@@ -272,17 +272,25 @@ impl Work {
     fn refuse_elevated(
         &self,
         a: &Attempt,
-        step: &ResolvedStep,
+        action: &PolicyAction,
         anchor: Option<(i32, i32)>,
     ) -> Result<(), ControlError> {
-        let point = match step {
-            ResolvedStep::Click { .. }
-            | ResolvedStep::Scroll { .. }
-            | ResolvedStep::Drag { .. } => anchor,
-            ResolvedStep::Key { .. } | ResolvedStep::Text(_) => None,
+        let (point, end) = match action {
+            // A release that is dropped would leave the button down.
+            PolicyAction::Native(ResolvedStep::Drag { to, .. }) => (anchor, Some(to.point)),
+            PolicyAction::Native(ResolvedStep::Click { .. } | ResolvedStep::Scroll { .. })
+            | PolicyAction::Hold(HoldSpec {
+                inputs: HeldGroup::Button { .. },
+                ..
+            }) => (anchor, None),
+            PolicyAction::Native(ResolvedStep::Key { .. } | ResolvedStep::Text(_))
+            | PolicyAction::Hold(_) => (None, None),
             _ => return Ok(()),
         };
-        if self.binding.kind == SurfaceKind::Native && self.desktop.refuses_input(point) {
+        if self.binding.kind == SurfaceKind::Native
+            && (self.desktop.refuses_input(point)
+                || end.is_some_and(|end| self.desktop.refuses_input(Some(end))))
+        {
             return Err(a.refuse(RefusalCode::ElevatedWindow));
         }
         Ok(())
@@ -304,8 +312,6 @@ impl Work {
             | ResolvedStep::Drag { from: t, .. } => Some(t.point),
             _ => None,
         };
-        self.refuse_elevated(a, &pin.step, anchor)?;
-        let target = self.target(frame, anchor).await?;
         let action = if a.effect == Effect::ExternalInput {
             PolicyAction::External(
                 pin.gesture(a.hold.as_ref())
@@ -316,6 +322,8 @@ impl Work {
         } else {
             PolicyAction::Native(pin.step.clone())
         };
+        self.refuse_elevated(a, &action, anchor)?;
+        let target = self.target(frame, anchor).await?;
         let entry = self
             .entry
             .as_ref()
@@ -413,9 +421,7 @@ impl Work {
             .get()
             .ok_or_else(|| a.refuse(RefusalCode::StaleContext))?;
         let mut live = bound.request().clone();
-        if let PolicyAction::Native(step) = &live.action {
-            self.refuse_elevated(a, step, anchor)?;
-        }
+        self.refuse_elevated(a, &live.action, anchor)?;
         let target = self.target(frame, anchor).await?;
         if self.desktop.binding() != self.binding {
             return Err(a.refuse(RefusalCode::SurfaceRevoked));

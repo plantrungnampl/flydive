@@ -1232,7 +1232,8 @@ async fn an_administrator_prompt_holds_the_request_until_the_user_answers() {
     let request = desk.after_prompt(3).await;
     assert!(request.contains(FIRST) && request.contains(STARTED));
     assert!(request.contains(r#"carried out so far: [\"click\"]"#));
-    assert!(request.contains("system prompt") && request.contains("declined"));
+    assert!(request.contains("system prompt"));
+    assert!(request.contains("the user declined it. Do not start it again."));
     until_state(&desk.control, SessionState::Running).await;
     assert_eq!(desk.applied(), applied);
 }
@@ -1344,5 +1345,27 @@ async fn a_window_that_runs_as_administrator_is_reported_and_never_touched() {
             (SessionState::Running, None),
             "{action}"
         );
+    }
+}
+
+#[tokio::test]
+async fn a_drag_that_ends_on_an_administrator_window_never_starts() {
+    let drag = || {
+        tool(
+            "drag",
+            json!({"from":{"point":{"x":0.2,"y":0.5}},"to":{"point":{"x":0.9,"y":0.5}}}),
+        )
+    };
+    for (edge, applied) in [(None, 1), (Some(320), 0)] {
+        let desk = Desk::new(0, [drag()]).await;
+        *desk.io.elevated_right_of.lock().unwrap() = edge;
+        desk.begin(2).await;
+        let request = text(&desk.chat.nth(2).await);
+        assert_eq!(
+            request.contains("runs as administrator"),
+            edge.is_some(),
+            "{request}"
+        );
+        assert_eq!(desk.applied(), applied, "{edge:?}");
     }
 }

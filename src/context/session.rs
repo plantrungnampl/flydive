@@ -18,7 +18,7 @@ pub struct UnfinishedRequest {
     pub omitted: usize,
     /// Actions that were cut off after some of their input was sent.
     pub unknown: Vec<HistoryAction>,
-    /// The last interruption was a system prompt, which the user answered.
+    /// A system prompt interrupted it at least once. The user may have declined.
     pub prompted: bool,
 }
 
@@ -135,7 +135,6 @@ impl SessionContext {
                 prompted: false,
             },
         };
-        request.prompted = false;
         request.actions.extend(actions);
         let excess = request
             .actions

@@ -88,6 +88,8 @@ pub struct Harness {
     pub prompt: AtomicBool,
     /// The target runs as administrator.
     pub elevated: AtomicBool,
+    /// The same, for the window that covers everything right of this x.
+    pub elevated_right_of: Mutex<Option<i32>>,
     /// Returned once by the next action instead of applying it.
     pub fail_apply: Mutex<Option<DesktopError>>,
     /// Capture works, but nothing can be injected, as on native Wayland today.
@@ -315,8 +317,10 @@ impl DesktopBackend for Harness {
         Some(self.prompt.load(Ordering::Relaxed))
     }
 
-    fn refuses_input(&self, _: Option<(i32, i32)>) -> bool {
+    fn refuses_input(&self, point: Option<(i32, i32)>) -> bool {
+        let edge = *self.elevated_right_of.lock().unwrap();
         self.elevated.load(Ordering::Relaxed)
+            || matches!((point, edge), (Some((x, _)), Some(edge)) if x > edge)
     }
 
     fn review_scroll_owner(&self, _: &InputEvent) -> Option<u64> {
