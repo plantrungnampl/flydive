@@ -14,7 +14,7 @@ jobs:
           persist-credentials: false
       - run: dotnet build probe/probe.csproj -c Release -o out
       - run: ./out/probe.exe drive
-        timeout-minutes: 8
+        timeout-minutes: 3
       - if: always()
         shell: pwsh
         run: |
