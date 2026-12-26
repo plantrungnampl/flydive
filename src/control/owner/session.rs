@@ -797,6 +797,17 @@ impl Owner {
                         let _ = reply.send(Err(interrupted));
                     }
                 }
+                Completion::Refreshed(mut reply, result) => {
+                    // The step itself is settled. Only its answer was withdrawn.
+                    if matches!(
+                        result,
+                        Ok(ResultMsg::AppliedUnverified { .. } | ResultMsg::Verified(_))
+                    ) {
+                        self.record_outcome(CommandOutcome::AppliedUnverified);
+                    }
+                    reply.tool = None;
+                    self.respond(reply, result);
+                }
                 Completion::Observed(reply, _) => {
                     let _ = reply.send(Err(interrupted));
                 }

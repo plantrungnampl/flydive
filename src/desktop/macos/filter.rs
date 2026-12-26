@@ -1,12 +1,13 @@
 use super::InputSource;
 
-// Also passed by value to the capture bridge. Zero denotes an ordered-out surface.
+// Canvas, bar, panel and answer label. Zero denotes an ordered-out surface.
+// Also passed by value to the capture bridge.
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct FilterCacheState {
     pub generation: u64,
     pub display: u32,
-    pub ids: [u32; 3],
+    pub ids: [u32; 4],
 }
 impl FilterCacheState {
     pub fn covers(self, next: Self) -> bool {
@@ -16,11 +17,11 @@ impl FilterCacheState {
     }
 }
 
-pub fn covers_ids(old: [u32; 3], next: [u32; 3]) -> bool {
+pub fn covers_ids(old: [u32; 4], next: [u32; 4]) -> bool {
     old == next || next.into_iter().all(|id| id == 0 || old.contains(&id))
 }
 
-pub fn active_ids(mut ids: [u32; 3]) -> ([u32; 3], usize) {
+pub fn active_ids(mut ids: [u32; 4]) -> ([u32; 4], usize) {
     ids.sort_unstable();
     let hidden = ids.partition_point(|&id| id == 0);
     ids.rotate_left(hidden);
@@ -28,8 +29,8 @@ pub fn active_ids(mut ids: [u32; 3]) -> ([u32; 3], usize) {
 }
 
 // A visible window can have no interactive region (TrayOnly).
-pub fn valid_hud(ids: [u32; 3], pill_surface: bool, panel: bool) -> bool {
-    ids[0] != 0 && pill_surface == (ids[1] != 0) && panel == (ids[2] != 0)
+pub fn valid_hud(ids: [u32; 4], pill_surface: bool, panel: bool, label: bool) -> bool {
+    ids[0] != 0 && pill_surface == (ids[1] != 0) && panel == (ids[2] != 0) && label == (ids[3] != 0)
 }
 
 pub fn event_source(pid: i64, data: i64, marker: i64) -> InputSource {
@@ -42,11 +43,11 @@ pub fn event_source(pid: i64, data: i64, marker: i64) -> InputSource {
     }
 }
 
-pub fn on_overlay(ids: [u32; 3], target: i64, inside: bool) -> bool {
+pub fn on_overlay(ids: [u32; 4], target: i64, inside: bool) -> bool {
     if target == 0 {
         inside
     } else {
-        target == i64::from(ids[1]) || target == i64::from(ids[2])
+        ids[1..].iter().any(|id| target == i64::from(*id))
     }
 }
 
@@ -55,12 +56,13 @@ pub enum Hit {
     Panel,
     Pill,
     TrustedPill,
+    Label,
 }
 
 // This only exempts a click from takeover. AppKit authenticates the decision.
 pub fn button_on_overlay(
     source: InputSource,
-    ids: [u32; 3],
+    ids: [u32; 4],
     target: i64,
     recipient: i64,
     hit: Hit,
@@ -72,6 +74,7 @@ pub fn button_on_overlay(
     let inside = match hit {
         Hit::Pill | Hit::TrustedPill => ids[1] != 0,
         Hit::Panel => ids[2] != 0,
+        Hit::Label => ids[3] != 0,
         Hit::Outside => false,
     };
     // The annotated window can disagree with the recipient on a trusted click.

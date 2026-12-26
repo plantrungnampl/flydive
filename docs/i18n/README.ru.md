@@ -72,7 +72,7 @@ irm https://raw.githubusercontent.com/plantrungnampl/flydive/main/scripts/instal
 | Linux ARM64 | [`flydive-aarch64-unknown-linux-gnu.tar.gz`](https://github.com/plantrungnampl/flydive/releases/latest/download/flydive-aarch64-unknown-linux-gnu.tar.gz) | `aarch64-unknown-linux-gnu` |
 
 - **Windows**: бинарники пока не имеют подписи Authenticode. Сверьте хэш по [`SHA256SUMS`](https://github.com/plantrungnampl/flydive/releases/latest/download/SHA256SUMS) и при предупреждении SmartScreen нажмите **Подробнее -> Выполнить в любом случае**.
-- **macOS**: после проверки `SHA256SUMS` снимите карантин (`xattr -d com.apple.quarantine "$(command -v flydive)"`) и выдайте разрешения Screen Recording и Accessibility. См. [docs/macos.md](../../docs/macos.md).
+- **macOS**: после проверки `SHA256SUMS` снимите карантин (`xattr -d com.apple.quarantine "$(command -v flydive)"`) и выдайте разрешения Screen Recording, Accessibility и Input Monitoring. См. [docs/macos.md](../../docs/macos.md).
 - **Linux X11 / Wayland**: релизные архивы включают `--features wayland` и собраны под `GLIBC 2.39` (Ubuntu 24.04). Пользователям KDE Plasma следует один раз выполнить `flydive register`. См. [docs/wayland.md](../../docs/wayland.md).
 
 </details>
@@ -137,7 +137,7 @@ FlyDive разделен на четыре слоя: точки входа (`ui`
 | --- | --- | --- | --- |
 | **Linux X11** | `13.8 MiB` | Захват 1080p `5.74 ms`, отклик `Stop` `10.74 ms`, указатель Dexter `24.83 ms` | Полный захват, ввод, HUD и подтверждение; GPU-воркеры опциональны |
 | **Linux Wayland** | `13.8 MiB` | KWin `ScreenShot2` `21.24 ms`, живое переключение масштаба Sway `1.0 <-> 1.5` | Включен в релизы Linux; подтверждение остается fail-closed там, где недоступен физический источник (`--session x11` запускает XWayland) |
-| **macOS Apple Silicon** | `10.2 MiB` | Освобождение управления `5.57–10.63 ms p50` на 5 сценариях (Apple M4) | Снять карантин и выдать разрешения Screen Recording + Accessibility |
+| **macOS Apple Silicon** | `10.2 MiB` | Освобождение управления `5.57–10.63 ms p50` на 5 сценариях (Apple M4) | Снять карантин и выдать разрешения Screen Recording + Accessibility + Input Monitoring |
 | **Windows 10/11** | `11.4 MiB` | Многослойный HUD (`100%`/`150%` DPI), восстановление трея, запуск демона из TUI `~872 ms` | Одновременные мониторы со смешанным DPI запланированы в `v0.4.x` |
 
 Подробная методика, тесты Decider и заметки по платформам находятся в [docs/benchmarks.md](../../docs/benchmarks.md).

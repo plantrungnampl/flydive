@@ -115,7 +115,7 @@ impl RecordingBackend for MacRecorder {
                 let excluded = if req.settings.include_hud {
                     None
                 } else {
-                    Some(HUD.lock().unwrap().visible.map_or([0; 3], |hud| hud.ids))
+                    Some(HUD.lock().unwrap().visible.map_or([0; 4], |hud| hud.ids))
                 };
                 let protected = is_protected_input_active();
                 let mut handle = std::ptr::null_mut();

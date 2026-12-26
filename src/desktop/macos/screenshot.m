@@ -19,7 +19,7 @@ typedef struct {
 #pragma clang diagnostic ignored "-Wunguarded-availability-new"
 typedef struct {
     uint64_t generation;
-    uint32_t display, ids[3];
+    uint32_t display, ids[4];
 } DDFilterKey;
 extern bool dd_filter_covers(DDFilterKey old, DDFilterKey next);
 extern bool dd_hud_window_retired(uint64_t generation, uint32_t id);
@@ -207,7 +207,7 @@ static NSArray<SCWindow *> *match_exclusions(SCShareableContent *content,
                                              DDFilterKey *key, size_t count) {
     if (!count) return @[];
 
-    SCWindow *found[3] = {nil};
+    SCWindow *found[4] = {nil};
     size_t remaining = count;
     for (SCWindow *window in content.windows) {
         uint32_t id = window.windowID;
@@ -237,7 +237,7 @@ int64_t dd_screenshots(DDScreenshot *screens, size_t count, const uint32_t *excl
                        size_t excluded_count, uint64_t generation, uint32_t *failure) {
     *failure = 0;
     if (!count) return 0;
-    if (excluded_count > 3 || (excluded_count && !excluded_ids)) return INT64_MIN;
+    if (excluded_count > 4 || (excluded_count && !excluded_ids)) return INT64_MIN;
     @autoreleasepool {
         if (!dd_has_screenshots()) return ENOTSUP;
         dispatch_time_t deadline = dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC);

@@ -144,6 +144,7 @@ impl StepFailure {
                 R::ObservationExpired => "The screenshot was too old",
                 R::StreamStalled => "The screen source stopped sending images",
                 R::PreflightUnavailable => "The target could not be checked before acting",
+                R::OutsideWindow => "The point is outside every window",
                 R::PolicyDenied => "A policy rule does not allow it",
                 R::PolicyUnavailable => "The policy check did not answer",
                 R::SurfaceRevoked => "Access to the surface was withdrawn",

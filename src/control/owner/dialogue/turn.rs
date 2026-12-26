@@ -519,11 +519,47 @@ impl Owner {
         }
     }
 
+    /// An input that could not be confirmed blocks every later click by
+    /// coordinates until a newer screenshot exists. The model cannot know that,
+    /// so its answer must bring that screenshot. Without any current frame the
+    /// model already has to inspect, which unblocks it too.
+    fn needs_baseline(&self, reply: &Destination) -> bool {
+        self.reconcile_after.is_some()
+            && self.last.is_some()
+            && !reply.refreshed
+            && self.model_step(reply)
+            && self.status.state == Running
+            && self.job.is_none()
+            && self.pending.is_none()
+            && self.holding.is_none()
+            && self.held.clear()
+    }
+
+    fn refresh_baseline(
+        &mut self,
+        mut reply: Destination,
+        result: Result<ResultMsg, ControlError>,
+    ) {
+        reply.refreshed = true;
+        let mut work = self.work_for(&reply);
+        self.active_command = reply.active_tool();
+        self.job = Some(Box::pin(async move {
+            if work.capture(work.capture_request.clone()).await.is_err() {
+                tracing::warn!(target: "flydive::control", "refresh_after_unconfirmed_input_failed");
+            }
+            (work, Completion::Refreshed(reply, result))
+        }));
+    }
+
     pub(in crate::control::owner) fn respond(
         &mut self,
         mut reply: Destination,
         mut result: Result<ResultMsg, ControlError>,
     ) {
+        if self.needs_baseline(&reply) {
+            self.refresh_baseline(reply, result);
+            return;
+        }
         if let Some(lease) = reply.grant.take() {
             self.authority.release(lease.id);
         }

@@ -55,24 +55,104 @@ async fn native<T: Send + 'static>(
 // Existing admission, per-character and per-key probes bypass the coordinator.
 // Give them the same bounded execution and never convert a failure into NoValue.
 pub(in crate::desktop) async fn text_entry(apps: &[String]) -> TextEntryEvidence {
-    static DRIVER: LazyLock<Capacity> = LazyLock::new(Capacity::default);
+    let excluded = |evidence: &TextEntryEvidence| {
+        matches!(evidence, TextEntryEvidence::UnknownFocus { application, .. }
+            if app_excluded(apps, || Some(application)))
+    };
     let bundle = !apps.is_empty();
-    let evidence = DRIVER
-        .run(STATELESS_TIMEOUT, || {
-            Box::pin(native(&ENTRY, HelperKind::SemanticEntry, move || {
-                Ok(accessibility::entry(bundle)
-                    .map(|(evidence, _)| evidence)
-                    .unwrap_or_else(ProtectedEntryReason::evidence))
-            }))
-        })
-        .await
-        .unwrap_or(TextEntryEvidence::Unavailable);
-    if let TextEntryEvidence::UnknownFocus { application, .. } = &evidence
-        && app_excluded(apps, || Some(application))
+    let mut evidence = probe(bundle, false).await;
+    let mut unsettled = false;
+    if matches!(evidence, TextEntryEvidence::UnknownFocus { .. })
+        && !excluded(&evidence)
+        && wake().await
     {
+        evidence = await_focus(bundle).await;
+        unsettled = evidence == TextEntryEvidence::Unavailable;
+    }
+    if !matches!(
+        evidence,
+        TextEntryEvidence::Clear | TextEntryEvidence::Protected
+    ) {
+        // Sample once more to log why. The newest answer is the one that counts,
+        // except that a wait without a steady answer never ends in permission.
+        evidence = probe(bundle, true).await;
+        if unsettled && evidence == TextEntryEvidence::Clear {
+            evidence = TextEntryEvidence::Unavailable;
+        }
+    }
+    if excluded(&evidence) {
         return TextEntryEvidence::Unavailable;
     }
     evidence
+}
+
+async fn probe(bundle: bool, explain: bool) -> TextEntryEvidence {
+    static DRIVER: LazyLock<Capacity> = LazyLock::new(Capacity::default);
+    DRIVER
+        .run(STATELESS_TIMEOUT, || {
+            Box::pin(native(&ENTRY, HelperKind::SemanticEntry, move || {
+                Ok(match accessibility::entry(bundle, explain) {
+                    Ok((evidence, _)) => evidence,
+                    Err(reason) => {
+                        if explain {
+                            tracing::warn!(?reason, "Typing refused: no focused window to check");
+                        }
+                        reason.evidence()
+                    }
+                })
+            }))
+        })
+        .await
+        .unwrap_or(TextEntryEvidence::Unavailable)
+}
+
+/// Electron apps report no focused control until a client asks for their
+/// accessibility tree. True when the app in front accepted the first request.
+async fn wake() -> bool {
+    let request = native(&ENTRY, HelperKind::SemanticEntry, || {
+        Ok(accessibility::request_tree())
+    });
+    let Ok(Ok(Ok(Some(status)))) = tokio::time::timeout(STATELESS_TIMEOUT, request).await else {
+        return false;
+    };
+    tracing::warn!(
+        status,
+        "The app reported no focused field. Its accessibility tree was requested"
+    );
+    status == 0
+}
+
+/// The app builds its tree in the background. Typing stays refused unless a
+/// focused control that is not private turns up. While the tree is incomplete
+/// the page can stand in for the field, so the answer has to hold for a while.
+async fn await_focus(bundle: bool) -> TextEntryEvidence {
+    const LIMIT: Duration = Duration::from_secs(2);
+    const POLL: Duration = Duration::from_millis(100);
+    const SETTLED: u32 = 4;
+    let started = Instant::now();
+    let mut clear = 0;
+    loop {
+        tokio::time::sleep(POLL).await;
+        let evidence = probe(bundle, false).await;
+        clear = if evidence == TextEntryEvidence::Clear {
+            clear + 1
+        } else {
+            0
+        };
+        let found = clear >= SETTLED || evidence == TextEntryEvidence::Protected;
+        if found || started.elapsed() >= LIMIT {
+            tracing::warn!(
+                found,
+                waited_ms = started.elapsed().as_millis() as u64,
+                "Waited for the focused field"
+            );
+            return if found {
+                evidence
+            } else {
+                TextEntryEvidence::Unavailable
+            };
+        }
+    }
 }
 
 fn evidence(
@@ -126,7 +206,7 @@ impl SemanticProvider for Ax {
         Box::pin(native(&ENTRY, HelperKind::SemanticEntry, move || {
             Ok(evidence(
                 origin.elapsed().as_micros() as u64,
-                accessibility::entry(false),
+                accessibility::entry(false, false),
             ))
         }))
     }

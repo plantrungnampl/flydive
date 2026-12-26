@@ -72,7 +72,7 @@ FlyDive는 아직 사전 빌드 릴리스가 없습니다. [GitHub Releases](htt
 | Linux ARM64 | [`flydive-aarch64-unknown-linux-gnu.tar.gz`](https://github.com/plantrungnampl/flydive/releases/latest/download/flydive-aarch64-unknown-linux-gnu.tar.gz) | `aarch64-unknown-linux-gnu` |
 
 - **Windows**: Authenticode 서명 전이므로 [`SHA256SUMS`](https://github.com/plantrungnampl/flydive/releases/latest/download/SHA256SUMS)를 확인하고 SmartScreen이 표시되면 **추가 정보 -> 실행**을 선택하세요.
-- **macOS**: 검증 후 `xattr -d com.apple.quarantine "$(command -v flydive)"`를 실행하고 화면 기록 및 손쉬운 사용 권한을 허용하세요. 자세한 내용은 [docs/macos.md](../macos.md).
+- **macOS**: 검증 후 `xattr -d com.apple.quarantine "$(command -v flydive)"`를 실행하고 화면 기록, 손쉬운 사용 및 입력 모니터링 권한을 허용하세요. 자세한 내용은 [docs/macos.md](../macos.md).
 - **Linux X11 / Wayland**: `--features wayland`가 포함되며 `GLIBC 2.39`(Ubuntu 24.04) 기준입니다. KDE Plasma 사용자는 `flydive register`를 한 번 실행하세요. 자세한 내용은 [docs/wayland.md](../wayland.md).
 
 </details>
@@ -130,7 +130,7 @@ FlyDive는 진입점 계층(`ui`, `cli`, `mcp`, `uplink`, 네이티브 HUD), 단
 | --- | --- | --- | --- |
 | **Linux X11** | `13.8 MiB` | `5.74 ms` 1080p 캡처, `10.74 ms` Stop 응답, `24.83 ms` Dexter | GPU Worker는 선택 사항(CUDA 전용) |
 | **Linux Wayland** | `13.8 MiB` | KWin `ScreenShot2` `21.24 ms`, Sway `1.0 <-> 1.5` 스케일 전환 | 하드웨어 출처 미검증 시 Confirm/ACP 카드 거부 |
-| **macOS Apple Silicon** | `10.2 MiB` | Apple M4 5개 케이스 제어권 해제 `5.57–10.63 ms p50` | quarantine 해제 및 화면 기록/손쉬운 사용 권한 필요 |
+| **macOS Apple Silicon** | `10.2 MiB` | Apple M4 5개 케이스 제어권 해제 `5.57–10.63 ms p50` | quarantine 해제 및 화면 기록/손쉬운 사용/입력 모니터링 권한 필요 |
 | **Windows 10/11** | `11.4 MiB` | 레이어드 HUD, 트레이 복구, TUI에서 `~872 ms` 데몬 시작 | 다중 모니터 동시 혼합 DPI 검증 대기 |
 
 전체 방법론, Decider 벤치마크, 알려진 한계는 [docs/benchmarks.md](../benchmarks.md)를 참고하세요.

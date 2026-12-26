@@ -8,7 +8,9 @@ FlyDive ships prebuilt archives for macOS Apple Silicon (`aarch64-apple-darwin`,
   ```sh
   xattr -d com.apple.quarantine "$(command -v flydive)"
   ```
-- **Screen Recording and Accessibility**: macOS prompts separately for Screen Recording (display capture) and Accessibility (pointer and keyboard control). After enabling FlyDive in System Settings -> Privacy & Security, quit and reopen your terminal or coding agent host so the updated permissions apply.
+- **Screen Recording, Accessibility and Input Monitoring**: FlyDive needs all three: Screen Recording (display capture), Accessibility (pointer and keyboard control) and Input Monitoring (noticing when you use the mouse or keyboard yourself). macOS grants them to the app that starts FlyDive, such as Terminal or your coding agent host, so enable that app in System Settings -> Privacy & Security. Add it with **+** if it is not listed.
+- **After changing a permission**: run `flydive daemon stop`, quit and reopen that app, then check with `flydive doctor`.
+- **"Physical monitor failed; restore it before resuming."**: run `flydive doctor` from the same app. If `Physical input monitoring` is unavailable, grant Input Monitoring as above; **Resume** alone shows the same message until then. If that check passes, macOS stopped the input monitor for another reason: press **Resume**, and restart FlyDive if the message returns.
 - **Notch, safe-area HUD, and menu bar tray**: FlyDive reads `NSScreen.safeAreaInsets` and AppKit `visibleFrame` automatically to keep the pill, popover, and bottom-right companion inside the usable display area. Add extra top padding with `--hud-top-offset <PX>`. Left-clicking the monochrome template `NSStatusBar` icon opens Quick Controls; right-clicking opens the native menu.
 - **Headless runs (`--headless` / `--hud auto`)**: `flydive run --headless`, `flydive mcp --headless`, and `flydive mcp --print-config` skip AppKit initialization when you do not need the floating HUD.
 
@@ -27,6 +29,7 @@ FlyDive ships prebuilt archives for macOS Apple Silicon (`aarch64-apple-darwin`,
 ## Focused text-entry checks and IME
 
 - **AX focus evidence**: FlyDive distinguishes unsupported attributes (`-25205`) from `kAXErrorNoValue` (`-25212`) across both the system-wide and foreground-application focus queries. Secure input, secure fields, conflicting focus, timeouts, `-25205`, and mixed results always block text entry while keeping key and button releases unblocked.
+- **Electron apps**: These apps report no focused control until a client asks for their accessibility tree. When both focus queries return `-25212` on a text entry, FlyDive sets the app's `AXManualAccessibility` attribute once, as Electron documents for assistive tools, and waits up to two seconds for the focused field. The app keeps its tree until it quits. The same checks then apply, so password fields stay blocked, and typing stays blocked if no field turns up. The log records only the status code and the waiting time.
 - **UnknownFocus confirmation**: By default (`[control] unknown_text_focus = "block"`), ambiguous focus blocks typing, printable keys, and paste. Opting into `"confirm"` offers a named single-operation local confirmation card only when both queries return `-25212` for the same stable foreground application and window, rechecking focus before each character and dismissing idle reviews on focus drift or protection.
 - **Inline IME composition**: `NSTextInputClient` preedit, underline, selection range, replacement range, UTF-16 surrogate pairs, single commit, Escape cancellation, and hide/restore preservation use dual-architecture (`x86_64` `objc_msgSend_stret`, `arm64` `objc_msgSend`) calling conventions.
 

@@ -23,15 +23,19 @@ pub(crate) use filter::valid_hud;
 pub(crate) use screen::Screen;
 pub(crate) use screen::{capture_capabilities, screens};
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub(crate) struct Hud {
-    pub(crate) ids: [u32; 3],
+    pub(crate) ids: [u32; 4],
     pub(crate) ids_complete: bool,
     pub(crate) pill: Option<CGRect>,
     pub(crate) pill_surface: Option<CGRect>,
     pub(crate) pill_ignoring: bool,
     pub(crate) trusted_pill: bool,
     pub(crate) panel: Option<CGRect>,
+    /// The answer label, while it takes the mouse.
+    pub(crate) label: Option<CGRect>,
+    /// Clicks pass through the answer label.
+    pub(crate) label_ignoring: bool,
 }
 
 #[derive(Default)]
@@ -39,7 +43,7 @@ pub(crate) struct HudState {
     pub(crate) visible: Option<Hud>,
     generation: u64,
     // Keep the IDs published at the start of this generation as windows hide.
-    shown_ids: [u32; 3],
+    shown_ids: [u32; 4],
     show_pending: bool,
 }
 
@@ -50,8 +54,8 @@ impl HudState {
     }
 
     pub(crate) fn publish(&mut self, visible: Option<Hud>) {
-        let previous = self.visible.as_ref().map_or([0; 3], |hud| hud.ids);
-        let next = visible.as_ref().map_or([0; 3], |hud| hud.ids);
+        let previous = self.visible.as_ref().map_or([0; 4], |hud| hud.ids);
+        let next = visible.as_ref().map_or([0; 4], |hud| hud.ids);
         if self.show_pending
             || visible.as_ref().is_some_and(|hud| !hud.ids_complete)
             || !filter::covers_ids(previous, next)
@@ -65,7 +69,7 @@ impl HudState {
         self.show_pending = false;
     }
 
-    fn post_capture_covered(&self, before: ([u32; 3], u64)) -> bool {
+    fn post_capture_covered(&self, before: ([u32; 4], u64)) -> bool {
         self.snapshot().is_some_and(|(ids, generation)| {
             generation == before.1 && filter::covers_ids(before.0, ids)
         })
@@ -79,19 +83,27 @@ impl HudState {
                 .is_some_and(|(visible, current)| current == generation && !visible.contains(&id))
     }
 
-    fn snapshot(&self) -> Option<([u32; 3], u64)> {
+    /// Whether one of our own windows lets every press through.
+    fn passes_clicks(&self, id: u32) -> bool {
+        id != 0
+            && self.snapshot().is_some_and(|(ids, _)| {
+                ids[0] == id || ids[3] == id && self.visible.is_some_and(|hud| hud.label_ignoring)
+            })
+    }
+
+    fn snapshot(&self) -> Option<([u32; 4], u64)> {
         let visible = self.visible.as_ref();
         if self.show_pending || visible.is_some_and(|hud| !hud.ids_complete) {
             return None;
         }
-        Some((visible.map_or([0; 3], |hud| hud.ids), self.generation))
+        Some((visible.map_or([0; 4], |hud| hud.ids), self.generation))
     }
 }
 
 pub(crate) static HUD: Mutex<HudState> = Mutex::new(HudState {
     visible: None,
     generation: 0,
-    shown_ids: [0; 3],
+    shown_ids: [0; 4],
     show_pending: false,
 });
 
@@ -665,8 +677,8 @@ impl Driver for MacDesktop {
             self.exclusions(),
             Some(display.to_point(x, y)),
             false,
-        )
-        .map(|(_, identity)| identity)
+        )?
+        .hit
     }
 
     fn preflight_target<'a>(&'a self, target: &'a TargetBinding) -> BoxFuture<'a, CheckResult> {
@@ -933,52 +945,56 @@ mod tests {
     #[test]
     fn hud_snapshot_detects_transient_visibility_and_requires_both_ids() {
         let mut state = HudState::default();
-        assert_eq!(state.snapshot(), Some(([0; 3], 0)));
+        assert_eq!(state.snapshot(), Some(([0; 4], 0)));
         state.begin_show();
         assert_eq!(state.snapshot(), None);
         state.publish(Some(Hud {
-            ids: [1, 0, 0],
+            ids: [1, 0, 0, 0],
             ids_complete: false,
             panel: None,
             pill: Some(CGRect::default()),
             pill_surface: Some(CGRect::default()),
             pill_ignoring: false,
             trusted_pill: false,
+            ..Default::default()
         }));
         assert_eq!(state.snapshot(), None);
         let hud = Hud {
-            ids: [1, 2, 0],
+            ids: [1, 2, 0, 0],
             ids_complete: true,
             panel: None,
             pill: Some(CGRect::default()),
             pill_surface: Some(CGRect::default()),
             pill_ignoring: false,
             trusted_pill: false,
+            ..Default::default()
         };
         state.publish(Some(hud));
         let shown = state.snapshot().unwrap();
         assert!(state.post_capture_covered(shown));
         state.publish(Some(Hud {
-            ids: [1, 0, 0],
+            ids: [1, 0, 0, 0],
             ids_complete: true,
             panel: None,
             pill: None,
             pill_surface: None,
             pill_ignoring: false,
             trusted_pill: false,
+            ..Default::default()
         }));
         assert!(state.post_capture_covered(shown));
         assert!(state.window_retired(shown.1, 2));
         assert!(!state.window_retired(shown.1, 1));
         assert!(!state.window_retired(shown.1, 3));
         state.publish(Some(Hud {
-            ids: [1, 2, 3],
+            ids: [1, 2, 3, 0],
             ids_complete: true,
             panel: Some(CGRect::default()),
             pill: Some(CGRect::default()),
             pill_surface: Some(CGRect::default()),
             pill_ignoring: false,
             trusted_pill: false,
+            ..Default::default()
         }));
         assert!(!state.post_capture_covered(shown));
         state.publish(None);
@@ -996,17 +1012,42 @@ mod tests {
     }
 
     #[test]
+    fn only_the_canvas_and_a_quiet_answer_label_pass_clicks() {
+        let mut state = HudState::default();
+        assert!(!state.passes_clicks(0));
+        let hud = Hud {
+            ids: [1, 2, 3, 4],
+            ids_complete: true,
+            label_ignoring: true,
+            ..Default::default()
+        };
+        state.publish(Some(hud));
+        assert_eq!(
+            [1, 2, 3, 4, 5].map(|id| state.passes_clicks(id)),
+            [true, false, false, true, false]
+        );
+        state.publish(Some(Hud {
+            label_ignoring: false,
+            ..hud
+        }));
+        assert!(!state.passes_clicks(4));
+        state.begin_show();
+        assert!(!state.passes_clicks(1));
+    }
+
+    #[test]
     fn tray_only_panel_geometry_does_not_block_capture() {
         let mut state = HudState::default();
-        let ids = [1, 0, 3];
+        let ids = [1, 0, 3, 0];
         state.publish(Some(Hud {
             ids,
-            ids_complete: valid_hud(ids, false, true),
+            ids_complete: valid_hud(ids, false, true, false),
             pill: None,
             pill_surface: Some(CGRect::default()),
             pill_ignoring: false,
             trusted_pill: false,
             panel: None,
+            ..Default::default()
         }));
         assert!(state.snapshot().is_some());
     }
@@ -1015,18 +1056,19 @@ mod tests {
     fn incomplete_visible_ids_invalidate_a_capture_even_if_the_hud_hides() {
         let mut state = HudState::default();
         let hud = Hud {
-            ids: [1, 2, 0],
+            ids: [1, 2, 0, 0],
             ids_complete: true,
             pill: None,
             pill_surface: None,
             pill_ignoring: false,
             trusted_pill: false,
             panel: None,
+            ..Default::default()
         };
         state.publish(Some(hud));
         let before = state.snapshot().unwrap();
         state.publish(Some(Hud {
-            ids: [1, 0, 0],
+            ids: [1, 0, 0, 0],
             ids_complete: false,
             ..hud
         }));

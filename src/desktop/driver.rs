@@ -500,6 +500,9 @@ impl<D: Driver> Action<'_, D> {
             CheckResult::Unavailable => Err(DesktopError::Preflight(
                 crate::control::RefusalCode::PreflightUnavailable,
             )),
+            CheckResult::Desktop => Err(DesktopError::Preflight(
+                crate::control::RefusalCode::OutsideWindow,
+            )),
         }
     }
 

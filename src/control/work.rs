@@ -327,6 +327,27 @@ impl Work {
             })
     }
 
+    /// A step refused because the screen changed must not leave the model with
+    /// the screenshot from before the change. It would aim every later step at
+    /// a window that is no longer there. The refused step is never repeated.
+    pub(super) async fn refresh_after_refusal(&mut self) {
+        let refusal = self
+            .attempt
+            .as_ref()
+            .and_then(|a| a.progress.lock().unwrap().refusal);
+        if matches!(
+            refusal,
+            Some(
+                RefusalCode::StaleTarget
+                    | RefusalCode::PreflightUnavailable
+                    | RefusalCode::OutsideWindow
+            )
+        ) && self.capture(self.capture_request.clone()).await.is_err()
+        {
+            tracing::warn!(target: "flydive::control", "refresh_after_refusal_failed");
+        }
+    }
+
     pub(super) async fn apply_now(
         &self,
         id: u64,
@@ -1048,6 +1069,15 @@ impl Work {
                             started_at,
                             completed_at: Instant::now(),
                         };
+                        // Already sent, so running out of time here must not
+                        // report a failure that invites a second dispatch.
+                        if cfg!(target_os = "macos")
+                            && native::settle_foreground(self, &before, SETTLE_OPEN)
+                                .await
+                                .is_err()
+                        {
+                            tracing::debug!(target: "flydive::control", "settle_foreground_stopped");
+                        }
                         let win32 = cfg!(windows)
                             || self.desktop.capabilities().intervention.is_some_and(|cap| {
                                 cap.source == InterventionSource::Win32LowLevelHook
@@ -1121,11 +1151,24 @@ impl Work {
                 grounded.then(|| receipt.started_at.saturating_duration_since(started_at));
             return Ok(executed(receipt, grounding));
         }
+        // A Dock icon brings another window to the front a moment later. A
+        // screenshot from before that would look as if nothing had happened.
+        if cfg!(target_os = "macos")
+            && let Some((x, y)) = self.pointed
+            && let Some(window) = before.active_window.as_ref().and_then(|w| w.bounds)
+            && !window.contains(x, y)
+            && native::settle_foreground(self, &before, SETTLE_CLICK)
+                .await
+                .is_err()
+        {
+            tracing::debug!(target: "flydive::control", "settle_foreground_stopped");
+        }
         let after = match self.after(receipt).await {
             Ok(frame) => frame,
             Err(failure) => return Ok(failure),
         };
         let observation_id = after.observation_id;
+        let arrived = arrived_app(&before, &after);
         let check = Check {
             target_roi,
             before,
@@ -1153,6 +1196,11 @@ impl Work {
                 }
             }
         };
+        // "The region changed" is also true when the wrong app opened.
+        let verdict = match arrived {
+            Some(app) => verdict.with_note(&format!("The app in front is now {app:?}.")),
+            None => verdict,
+        };
         Ok(ResultMsg::Verified(Evidence {
             observation_id,
             verdict,
@@ -1160,6 +1208,19 @@ impl Work {
             completed_at: Some(receipt.completed_at),
         }))
     }
+}
+
+/// How long to wait for the window that `open` or a click outside the front
+/// window brings up.
+const SETTLE_OPEN: Duration = Duration::from_millis(1500);
+const SETTLE_CLICK: Duration = Duration::from_millis(600);
+
+/// The app that came to the front between two frames. Its name is shown on the
+/// screen anyway. Titles stay out, since they can carry private content.
+fn arrived_app(before: &Observation, after: &Observation) -> Option<String> {
+    let app = |frame: &Observation| frame.active_window.as_ref()?.app.clone();
+    let current = app(after).filter(|name| !name.trim().is_empty())?;
+    (app(before).as_ref() != Some(&current)).then(|| current.chars().take(64).collect())
 }
 
 pub(super) fn executed(receipt: Receipt, grounding: Option<Duration>) -> ResultMsg {

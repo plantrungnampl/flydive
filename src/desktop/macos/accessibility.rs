@@ -11,6 +11,8 @@ unsafe extern "C" {
         max_values: isize,
         values: *mut CFRef,
     ) -> i32;
+    fn AXUIElementSetAttributeValue(element: CFRef, attribute: CFRef, value: CFRef) -> i32;
+    static kCFBooleanTrue: CFRef;
     fn CFArrayGetTypeID() -> usize;
     fn CFRetain(value: CFRef) -> CFRef;
 }
@@ -40,8 +42,11 @@ fn identity(
     })
 }
 
+/// `explain` logs why typing would be refused: result kinds only, never what a
+/// control is called or contains.
 pub(in crate::desktop) fn entry(
     bundle: bool,
+    explain: bool,
 ) -> Result<(TextEntryEvidence, WindowIdentity), ProtectedEntryReason> {
     check_trust()?;
     let _pool = objc::Pool::new();
@@ -52,11 +57,49 @@ pub(in crate::desktop) fn entry(
     let (_, after) = system.foreground()?;
     check_trust()?;
     let window = identity(&before, bundle)?;
+    let kinds = [&system_focus, &app_focus].map(|focus| match focus {
+        Ok(Some(_)) => "control".into(),
+        Ok(None) => "none".into(),
+        Err(reason) => format!("{reason:?}"),
+    });
     let mut evidence = protected::merge_focus(before, system_focus, app_focus, after);
+    if explain && evidence != TextEntryEvidence::Clear {
+        tracing::warn!(
+            system = kinds[0],
+            application = kinds[1],
+            "Typing refused: the focused field could not be confirmed"
+        );
+    }
     if let TextEntryEvidence::UnknownFocus { application, .. } = &mut evidence {
         application.clone_from(window.app.as_ref().ok_or(QueryFailed)?);
     }
     Ok((evidence, window))
+}
+
+/// Ask the app in front for its accessibility tree, as Electron documents for
+/// assistive tools. Once per process: None when it was asked before. Other apps
+/// answer that they do not know the attribute, and nothing changes in them.
+pub(in crate::desktop) fn request_tree() -> Result<Option<i32>, ProtectedEntryReason> {
+    use std::sync::atomic::{AtomicI32, Ordering};
+    static ASKED: AtomicI32 = AtomicI32::new(0);
+    check_trust()?;
+    let (app, focus) = OwnedCF::system()?.foreground()?;
+    if ASKED.swap(focus.pid, Ordering::Relaxed) == focus.pid {
+        return Ok(None);
+    }
+    unsafe {
+        let key =
+            CFStringCreateWithCString(std::ptr::null(), c"AXManualAccessibility".as_ptr(), UTF8);
+        if key.is_null() {
+            return Err(QueryFailed);
+        }
+        let key = OwnedCF(key);
+        Ok(Some(AXUIElementSetAttributeValue(
+            app.0,
+            key.0,
+            kCFBooleanTrue,
+        )))
+    }
 }
 
 pub(in crate::desktop) fn root(

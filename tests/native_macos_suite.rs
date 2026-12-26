@@ -192,19 +192,19 @@ fn filters_survive_only_unchanged_or_shrinking_visibility() {
         generation,
         ids,
     };
-    let all = key(1, 1, [9, 2, 4]);
-    let pair = key(1, 1, [2, 9, 0]);
-    let hidden = key(1, 1, [0; 3]);
-    assert!(all.covers(key(1, 1, [4, 9, 2])));
+    let all = key(1, 1, [9, 2, 4, 0]);
+    let pair = key(1, 1, [2, 9, 0, 0]);
+    let hidden = key(1, 1, [0; 4]);
+    assert!(all.covers(key(1, 1, [4, 9, 2, 0])));
     assert!(all.covers(pair));
     assert!(pair.covers(hidden));
     assert!(!hidden.covers(pair));
     assert!(!pair.covers(all));
-    assert!(!pair.covers(key(1, 1, [9, 7, 0])));
-    assert!(!pair.covers(key(2, 1, [9, 0, 0])));
-    assert!(!pair.covers(key(1, 2, [9, 2, 0])));
-    assert!(!pair.covers(key(1, 2, [9, 0, 0])));
-    assert!(!pair.covers(key(1, 0, [9, 0, 0])));
+    assert!(!pair.covers(key(1, 1, [9, 7, 0, 0])));
+    assert!(!pair.covers(key(2, 1, [9, 0, 0, 0])));
+    assert!(!pair.covers(key(1, 2, [9, 2, 0, 0])));
+    assert!(!pair.covers(key(1, 2, [9, 0, 0, 0])));
+    assert!(!pair.covers(key(1, 0, [9, 0, 0, 0])));
 }
 #[path = "../src/overlay/macos/wake.rs"]
 mod wake;
@@ -303,26 +303,23 @@ fn status_item_keeps_distinct_recording_tags_when_the_menu_refreshes() {
 #[test]
 fn ordered_out_ids_are_omitted_but_missing_live_ids_fail_closed() {
     use filter::{active_ids, valid_hud};
-    assert_eq!(active_ids([0; 3]), ([0; 3], 0));
-    assert_eq!(active_ids([6, 0, 2]), ([2, 6, 0], 2));
-    assert_eq!(active_ids([3, 9, 1]), ([1, 3, 9], 3));
+    assert_eq!(active_ids([0; 4]), ([0; 4], 0));
+    assert_eq!(active_ids([6, 0, 2, 0]), ([2, 6, 0, 0], 2));
+    assert_eq!(active_ids([3, 9, 1, 7]), ([1, 3, 7, 9], 4));
     for (pill_surface, hit_region) in [(true, true), (false, false), (true, false)] {
-        for panel in [false, true] {
-            let ids = [
-                3,
-                if pill_surface { 9 } else { 0 },
-                if panel { 1 } else { 0 },
-            ];
-            assert!(valid_hud(ids, pill_surface, panel));
+        for (panel, label) in [(false, false), (true, false), (false, true), (true, true)] {
+            let shown = |on, id| if on { id } else { 0 };
+            let ids = [3, shown(pill_surface, 9), shown(panel, 1), shown(label, 5)];
+            assert!(valid_hud(ids, pill_surface, panel, label));
             assert_eq!(
                 active_ids(ids).1,
-                1 + usize::from(pill_surface) + usize::from(panel)
+                1 + usize::from(pill_surface) + usize::from(panel) + usize::from(label)
             );
             assert_eq!(filter::on_overlay(ids, 0, hit_region), hit_region);
-            for index in 0..3 {
+            for index in 0..4 {
                 let mut invalid = ids;
                 invalid[index] = if ids[index] == 0 { 7 } else { 0 };
-                assert!(!valid_hud(invalid, pill_surface, panel));
+                assert!(!valid_hud(invalid, pill_surface, panel, label));
             }
         }
     }
@@ -342,10 +339,12 @@ fn quartz_distinguishes_hardware_our_marker_and_other_event_generators() {
 #[test]
 fn monitor_falls_back_to_geometry_only_for_unknown_targets() {
     use filter::on_overlay;
-    let shown = [1, 2, 3];
-    assert!(on_overlay(shown, 2, false));
-    assert!(on_overlay(shown, 3, false));
-    assert!(!on_overlay([1, 2, 0], 3, true));
+    let shown = [1, 2, 3, 4];
+    for id in 2..=4 {
+        assert!(on_overlay(shown, id, false));
+    }
+    assert!(!on_overlay([1, 2, 0, 0], 3, true));
+    assert!(!on_overlay([1, 2, 3, 0], 4, true));
     assert!(!on_overlay(shown, 1, true));
     assert!(on_overlay(shown, 0, true));
     assert!(!on_overlay(shown, 0, false));
@@ -357,13 +356,15 @@ fn mismatched_quartz_window_needs_a_physical_hit_on_our_live_trusted_pill() {
     use filter::Hit::*;
     let own = i64::from(std::process::id());
     let hit = |source, target, recipient, region| {
-        filter::button_on_overlay(source, [1, 2, 3], target, recipient, region)
+        filter::button_on_overlay(source, [1, 2, 3, 4], target, recipient, region)
     };
     assert!(hit(Physical, 9, own, TrustedPill));
     assert!(hit(Physical, 2, 0, TrustedPill));
     assert!(hit(Physical, 0, 0, Panel));
+    assert!(hit(Physical, 0, 0, Label));
+    assert!(hit(Physical, 4, own, Label));
     assert!(!hit(Physical, 9, 0, TrustedPill));
-    for region in [Pill, Panel, Outside] {
+    for region in [Pill, Panel, Label, Outside] {
         assert!(!hit(Physical, 9, own, region));
     }
     for target in [0, 2, 9] {
@@ -373,7 +374,7 @@ fn mismatched_quartz_window_needs_a_physical_hit_on_our_live_trusted_pill() {
     }
     assert!(!filter::button_on_overlay(
         Physical,
-        [1, 0, 3],
+        [1, 0, 3, 0],
         9,
         own,
         TrustedPill
@@ -1376,9 +1377,16 @@ fn ax_worker_retains_native_capacity_until_the_query_really_returns() {
     assert!(function_body(ax, "fn snapshot<'a>(").contains("native(&SNAPSHOT,"));
     assert!(function_body(ax, "fn focused_entry(").contains("native(&ENTRY,"));
     let entry = function_body(ax, "async fn text_entry(");
-    assert!(entry.contains(".run(STATELESS_TIMEOUT,"));
-    assert!(entry.contains("native(&ENTRY,"));
-    assert!(entry.contains("unwrap_or(TextEntryEvidence::Unavailable)"));
+    assert!(entry.contains("probe(bundle, false)") && !entry.contains("accessibility::entry"));
+    let probe = function_body(ax, "async fn probe(");
+    assert!(probe.contains(".run(STATELESS_TIMEOUT,"));
+    assert!(probe.contains("native(&ENTRY,"));
+    assert!(probe.contains("unwrap_or(TextEntryEvidence::Unavailable)"));
+    let wake = function_body(ax, "async fn wake(");
+    assert!(wake.contains("timeout(STATELESS_TIMEOUT, request)"));
+    assert!(wake.contains("native(&ENTRY,"));
+    // An app that is still building its tree never gets the benefit of doubt.
+    assert!(entry.contains("if unsettled && evidence == TextEntryEvidence::Clear"));
 }
 
 #[test]

@@ -392,7 +392,7 @@ struct DrawUpdate<'a> {
 }
 
 /// A selectable label. Its text and button rectangles are local pixels.
-#[allow(dead_code)] // Only Windows has native text boxes.
+#[allow(dead_code)] // Linux draws the answer on the canvas.
 struct AnswerLabel<'a> {
     pub bounds: Rect,
     pub scale: f32,
