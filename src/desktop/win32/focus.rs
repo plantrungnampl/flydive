@@ -58,7 +58,7 @@ pub(super) fn process_id(hwnd: HWND) -> Option<u32> {
     (thread != 0 && pid != 0).then_some(pid)
 }
 
-fn process_name(pid: u32) -> Option<String> {
+pub(super) fn process_name(pid: u32) -> Option<String> {
     let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
     if handle.is_null() {
         return None;

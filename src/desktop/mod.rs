@@ -323,6 +323,18 @@ pub trait DesktopBackend: Send + Sync {
     fn user_pointer(&self) -> Option<(i32, i32)> {
         None
     }
+    /// Whether the system waits for the user on a prompt that nothing else can
+    /// see or answer, such as a request for an administrator password. None
+    /// when the platform cannot tell.
+    fn system_prompt(&self) -> Option<bool> {
+        None
+    }
+    /// Whether the system drops our input to the window at a physical pixel, or
+    /// to the foreground window for the keyboard. A Windows program that runs
+    /// as administrator does.
+    fn refuses_input(&self, _point: Option<(i32, i32)>) -> bool {
+        false
+    }
     fn release_all_inputs(&self) -> BoxFuture<'_, Result<(), DesktopError>>;
     fn capabilities(&self) -> Capabilities;
     /// Native shortcut for pasting the current clipboard contents.

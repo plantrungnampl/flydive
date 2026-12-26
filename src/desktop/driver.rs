@@ -189,6 +189,12 @@ pub(super) trait Driver: Clone + Send + Sync + 'static {
     fn user_pointer(&self) -> Option<(i32, i32)> {
         None
     }
+    fn system_prompt(&self) -> Option<bool> {
+        None
+    }
+    fn refuses_input(&self, _point: Option<(i32, i32)>) -> bool {
+        false
+    }
     fn caps(&self) -> Capabilities;
     fn capture_backend(&self) -> Option<&'static str> {
         None
@@ -1001,6 +1007,12 @@ impl<D: Driver> DesktopBackend for D {
     }
     fn focused_input(&self) -> BoxFuture<'_, Option<FocusedInput>> {
         Box::pin(Driver::focused_input(self))
+    }
+    fn system_prompt(&self) -> Option<bool> {
+        Driver::system_prompt(self)
+    }
+    fn refuses_input(&self, point: Option<(i32, i32)>) -> bool {
+        Driver::refuses_input(self, point)
     }
 
     fn shares_mouse(&self) -> bool {

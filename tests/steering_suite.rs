@@ -1211,3 +1211,184 @@ async fn an_approved_enter_is_never_sent_twice_after_resume() {
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(desk.applied(), 1);
 }
+
+impl Desk {
+    fn prompt(&self, open: bool) {
+        self.io.prompt.store(open, Ordering::Relaxed);
+    }
+
+    async fn waits_for_prompt(&self) {
+        until(|| *self.io.notice.lock().unwrap() == Some(MsgKey::PauseSystemPrompt)).await;
+        let status = self.control.status().await.unwrap();
+        assert_eq!(
+            (status.state, status.pause_cause, status.error_pause),
+            (SessionState::Paused, Some(PauseCause::SystemPrompt), false)
+        );
+    }
+
+    /// The wait after a prompt is longer than the one other tests use.
+    async fn after_prompt(&self, requests: usize) -> String {
+        timeout(Duration::from_secs(8), async {
+            while self.chat.count() < requests {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the request did not continue");
+        text(&self.chat.nth(requests).await)
+    }
+}
+
+#[tokio::test]
+async fn an_administrator_prompt_holds_the_request_until_the_user_answers() {
+    let desk = Desk::new(0, [click()]).await;
+    desk.begin(2).await;
+    desk.prompt(true);
+    desk.waits_for_prompt().await;
+    // Typing the password takes longer than the quiet time after the prompt.
+    tokio::time::sleep(Duration::from_millis(2_600)).await;
+    assert_eq!(desk.chat.count(), 2);
+    desk.waits_for_prompt().await;
+    let applied = desk.applied();
+
+    desk.prompt(false);
+    let request = desk.after_prompt(3).await;
+    assert!(request.contains(FIRST) && request.contains(STARTED));
+    assert!(request.contains(r#"carried out so far: [\"click\"]"#));
+    assert!(request.contains("system prompt"));
+    assert!(request.contains("the user declined it. Do not start it again."));
+    until_state(&desk.control, SessionState::Running).await;
+    assert_eq!(desk.applied(), applied);
+}
+
+#[tokio::test]
+async fn a_screenshot_that_fails_behind_a_prompt_is_not_an_error() {
+    let desk = Desk::new(0, []).await;
+    desk.prompt(true);
+    let _ = desk.control.command(FIRST.into()).await;
+    desk.waits_for_prompt().await;
+    assert_eq!(desk.chat.count(), 0);
+    desk.prompt(false);
+    assert!(desk.after_prompt(1).await.contains(FIRST));
+}
+
+#[tokio::test]
+async fn using_the_computer_after_a_prompt_only_delays_the_request() {
+    let desk = Desk::new(0, []).await;
+    desk.begin(1).await;
+    desk.prompt(true);
+    desk.waits_for_prompt().await;
+    desk.prompt(false);
+    for _ in 0..5 {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        desk.nudge();
+    }
+    assert_eq!(desk.chat.count(), 1);
+    desk.after_prompt(2).await;
+}
+
+#[tokio::test]
+async fn escape_during_a_prompt_drops_the_request() {
+    let desk = Desk::new(0, []).await;
+    desk.begin(1).await;
+    desk.prompt(true);
+    desk.waits_for_prompt().await;
+    desk.press("Escape");
+    until(|| *desk.io.notice.lock().unwrap() != Some(MsgKey::PauseSystemPrompt)).await;
+    desk.prompt(false);
+    tokio::time::sleep(Duration::from_millis(2_600)).await;
+    desk.assert_nothing_to_carry_on().await;
+}
+
+#[tokio::test]
+async fn a_prompt_after_an_approved_step_continues_and_asks_again() {
+    let desk = enter_card().await;
+    let old = desk.io.last_review();
+    desk.prompt(true);
+    desk.io.confirm(old.review_id);
+    desk.waits_for_prompt().await;
+    assert_eq!(desk.applied(), 0);
+    desk.chat.reply(enter());
+    desk.prompt(false);
+    desk.after_prompt(2).await;
+    // The spent approval covers nothing in the new turn.
+    desk.next_card((old.review_id, old.presentation_id)).await;
+    assert_eq!(desk.applied(), 0);
+}
+
+#[tokio::test]
+async fn prompts_in_a_row_without_an_action_wait_for_the_user() {
+    let desk = Desk::new(0, []).await;
+    desk.begin(1).await;
+    for requests in 2..=4 {
+        desk.prompt(true);
+        desk.waits_for_prompt().await;
+        desk.prompt(false);
+        desk.after_prompt(requests).await;
+    }
+    desk.prompt(true);
+    desk.paused().await;
+    desk.prompt(false);
+    tokio::time::sleep(Duration::from_millis(2_600)).await;
+    assert_eq!(desk.chat.count(), 4);
+    desk.carry_on().await;
+}
+
+#[tokio::test]
+async fn a_command_line_request_is_not_repeated_after_a_prompt() {
+    let desk = Desk::new(0, []).await;
+    desk.prompt(true);
+    let control = desk.control.clone();
+    let result = control
+        .command_with_origin(CommandOrigin::Cli, FIRST.into())
+        .await;
+    assert_eq!(result.unwrap(), CommandOutcome::Cancelled);
+    desk.waits_for_prompt().await;
+    desk.prompt(false);
+    until_state(&desk.control, SessionState::Ready).await;
+    assert_eq!(desk.chat.count(), 0);
+}
+
+#[tokio::test]
+async fn a_window_that_runs_as_administrator_is_reported_and_never_touched() {
+    let point = || tool("click", json!({"target":"0.5,0.5"}));
+    for (action, reply) in [("click", click()), ("point", point()), ("enter", enter())] {
+        let desk = Desk::new(0, [reply]).await;
+        desk.io.elevated.store(true, Ordering::Relaxed);
+        desk.begin(2).await;
+        let request = text(&desk.chat.nth(2).await);
+        assert!(
+            request.contains("runs as administrator"),
+            "{action}: {request}"
+        );
+        assert_eq!(desk.applied(), 0, "{action}");
+        let status = desk.control.status().await.unwrap();
+        assert_eq!(
+            (status.state, status.pause_cause),
+            (SessionState::Running, None),
+            "{action}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_drag_that_ends_on_an_administrator_window_never_starts() {
+    let drag = || {
+        tool(
+            "drag",
+            json!({"from":{"point":{"x":0.2,"y":0.5}},"to":{"point":{"x":0.9,"y":0.5}}}),
+        )
+    };
+    for (edge, applied) in [(None, 1), (Some(320), 0)] {
+        let desk = Desk::new(0, [drag()]).await;
+        *desk.io.elevated_right_of.lock().unwrap() = edge;
+        desk.begin(2).await;
+        let request = text(&desk.chat.nth(2).await);
+        assert_eq!(
+            request.contains("runs as administrator"),
+            edge.is_some(),
+            "{request}"
+        );
+        assert_eq!(desk.applied(), applied, "{edge:?}");
+    }
+}

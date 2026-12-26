@@ -243,8 +243,8 @@ impl HudContext {
     pub(crate) fn pause_notice(&self) -> Option<crate::i18n::MsgKey> {
         self.notice
             .filter(|key| {
-                use crate::i18n::MsgKey::{PauseAutoResume, PauseResumable};
-                matches!(key, PauseAutoResume | PauseResumable)
+                use crate::i18n::MsgKey::{PauseAutoResume, PauseResumable, PauseSystemPrompt};
+                matches!(key, PauseAutoResume | PauseResumable | PauseSystemPrompt)
             })
             .or_else(|| {
                 self.pause_cause

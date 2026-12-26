@@ -3925,6 +3925,16 @@ pub fn lookup(locale: Locale, key: MsgKey) -> &'static str {
             "Мониторинг ввода прерван. Восстановите его перед продолжением.",
             "Eingabeüberwachung unterbrochen. Vor dem Fortsetzen wiederherstellen.",
         ],
+        PauseSystemPrompt => [
+            "Answer the Windows prompt to continue.",
+            "请先处理 Windows 提示，然后继续。",
+            "Windows の確認に答えると続行します。",
+            "Windows 확인 창에 답하면 계속합니다.",
+            "Responda al aviso de Windows para seguir.",
+            "Responda ao aviso do Windows para seguir.",
+            "Ответьте на запрос Windows, и я продолжу.",
+            "Windows-Abfrage beantworten, dann weiter.",
+        ],
         PauseNoProgress => [
             "Stopped advancing after three ineffective actions.",
             "连续三次操作无进展，已暂停。",
@@ -8122,6 +8132,16 @@ pub fn lookup_ascii(locale: Locale, key: MsgKey) -> &'static str {
             "O monitor fisico falhou; restaure-o antes de retomar.",
             "Monitoring vvoda prervan. Vosstanovite ego pered prodolzheniem.",
             "Eingabeueberwachung unterbrochen. Vor dem Fortsetzen wiederherstellen.",
+        ],
+        PauseSystemPrompt => [
+            "Answer the Windows prompt to continue.",
+            "Qing xian chuli Windows tishi, ranhou jixu.",
+            "Windows no kakunin ni kotaeru to zokkou shimasu.",
+            "Windows hwagin chang-e dapamyeon gyesokhamnida.",
+            "Responda al aviso de Windows para seguir.",
+            "Responda ao aviso do Windows para seguir.",
+            "Otvette na zapros Windows, i ya prodolzhu.",
+            "Windows-Abfrage beantworten, dann weiter.",
         ],
         PauseNoProgress => [
             "Stopped advancing after three ineffective actions.",

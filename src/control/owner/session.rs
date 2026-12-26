@@ -401,6 +401,14 @@ impl Owner {
         error: impl std::fmt::Display,
         detail: FailureDetail,
     ) {
+        // A prompt blanks the screen for us, so the failure says nothing else.
+        if !matches!(
+            self.status.pause_cause,
+            Some(PauseCause::MonitorLost | PauseCause::Review(ReviewRejection::Expired))
+        ) && self.pause_for_open_prompt().await
+        {
+            return;
+        }
         self.status.error_pause = self.status.pause_cause.is_none();
         self.record_outcome(CommandOutcome::Failed);
         self.report.failure = Some(detail);
@@ -486,7 +494,10 @@ impl Owner {
             (Paused, cause) => matches!(
                 cause,
                 Some(
-                    PauseCause::Operator | PauseCause::PhysicalTakeover | PauseCause::ExternalInput
+                    PauseCause::Operator
+                        | PauseCause::PhysicalTakeover
+                        | PauseCause::ExternalInput
+                        | PauseCause::SystemPrompt
                 )
             ),
             _ => false,
@@ -620,6 +631,9 @@ impl Owner {
             self.context.keep_unfinished(&text, actions);
             if let Some(action) = unknown {
                 self.context.mark_unknown(action);
+            }
+            if self.status.pause_cause == Some(PauseCause::SystemPrompt) {
+                self.context.mark_prompted();
             }
             self.suspended = self
                 .command_origin

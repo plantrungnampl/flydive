@@ -1681,6 +1681,8 @@ mod bounded_hold {
         downs: AtomicUsize,
         releases: AtomicUsize,
         released_at: Mutex<Vec<MonoInstant>>,
+        /// The next answers about whether the target runs as administrator.
+        elevated: Mutex<Vec<bool>>,
     }
 
     impl DesktopBackend for HoldDesktop {
@@ -1709,6 +1711,9 @@ mod bounded_hold {
         }
         fn supports_hold(&self) -> bool {
             true
+        }
+        fn refuses_input(&self, _: Option<(i32, i32)>) -> bool {
+            self.elevated.lock().unwrap().pop().unwrap_or(false)
         }
         fn press_group(
             &self,
@@ -2159,6 +2164,21 @@ mod bounded_hold {
                 .unwrap(),
             ExternalReply::Result(RequestState::Refused(RefusalCode::ResultUnavailable))
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_hold_is_refused_when_its_window_becomes_elevated() {
+        for answers in [vec![true], vec![true, false]] {
+            let desktop = Arc::new(HoldDesktop::default());
+            *desktop.elevated.lock().unwrap() = answers;
+            let owner = start(&desktop, config()).await;
+            let (client, source) = client(&owner).await;
+            assert_eq!(
+                owner.request(hold(client, 2, source, 30)).await.unwrap(),
+                ExternalReply::Result(RequestState::Refused(RefusalCode::ElevatedWindow))
+            );
+            assert_eq!(desktop.downs.load(Ordering::SeqCst), 0);
+        }
     }
 
     #[tokio::test(start_paused = true)]
