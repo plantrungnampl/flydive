@@ -133,6 +133,18 @@ struct Frame {
 }
 
 #[cfg(target_os = "macos")]
+struct AnswerFrame {
+    display: appkit::Display,
+    primary_height: f64,
+    bounds: Rect,
+    face: Pixmap,
+    text: String,
+    /// Text, copy button and close button in local pixels.
+    parts: [Rect; 3],
+    interactive: bool,
+}
+
+#[cfg(target_os = "macos")]
 fn disconnected() -> OverlayError {
     OverlayError::Unavailable("run_with_appkit".into())
 }
@@ -225,6 +237,53 @@ impl Surfaces for Panels {
         let (marked, selected) = marked.map_or((0..0, caret..caret), |e| marked_ranges(draft, e));
         render::EDITOR_RANGES.set(Some(render::EditorRanges { marked, selected }));
         render::CANDIDATE.set(None);
+    }
+    fn text_size(&mut self, text: &str, scale: f32, width: u32) -> Option<(u32, u32)> {
+        let text = text.to_owned();
+        self.call(move |_| Ok(appkit::answer_size(&text, scale, width)))
+            .ok()
+    }
+    fn show_answer(&mut self, label: Option<AnswerLabel<'_>>) -> ResultOf<()> {
+        let Some(label) = label else {
+            return self.call(|w| {
+                w.hide_answer();
+                Ok(())
+            });
+        };
+        if self.displays.borrow().is_empty() {
+            self.workspace()?;
+        }
+        let displays = self.displays.borrow();
+        let (x, y) = (
+            label
+                .bounds
+                .x
+                .saturating_add_unsigned(label.bounds.width / 2),
+            label
+                .bounds
+                .y
+                .saturating_add_unsigned(label.bounds.height / 2),
+        );
+        let display = displays
+            .iter()
+            .find(|d| d.screen.pixels.contains(x, y))
+            .copied()
+            .ok_or_else(|| OverlayError::Unavailable("NSScreen".into()))?;
+        let label = AnswerFrame {
+            display,
+            primary_height: displays[0].screen.points.size.height,
+            bounds: label.bounds,
+            face: label.face.clone(),
+            text: label.text.into(),
+            parts: [label.body, label.copy, label.close],
+            interactive: label.interactive,
+        };
+        drop(displays);
+        self.call(move |w| w.show_answer(&label))
+    }
+    fn copy_text(&mut self, text: &str) -> ResultOf<()> {
+        let text = text.to_owned();
+        self.call(move |_| appkit::copy_text(&text))
     }
     fn supports_partial_canvas_updates(&self) -> bool {
         true

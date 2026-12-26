@@ -60,9 +60,13 @@ pub(in crate::desktop) async fn text_entry(apps: &[String]) -> TextEntryEvidence
     let evidence = DRIVER
         .run(STATELESS_TIMEOUT, || {
             Box::pin(native(&ENTRY, HelperKind::SemanticEntry, move || {
-                Ok(accessibility::entry(bundle)
-                    .map(|(evidence, _)| evidence)
-                    .unwrap_or_else(ProtectedEntryReason::evidence))
+                Ok(match accessibility::entry(bundle, true) {
+                    Ok((evidence, _)) => evidence,
+                    Err(reason) => {
+                        tracing::warn!(?reason, "Typing refused: no focused window to check");
+                        reason.evidence()
+                    }
+                })
             }))
         })
         .await
@@ -126,7 +130,7 @@ impl SemanticProvider for Ax {
         Box::pin(native(&ENTRY, HelperKind::SemanticEntry, move || {
             Ok(evidence(
                 origin.elapsed().as_micros() as u64,
-                accessibility::entry(false),
+                accessibility::entry(false, false),
             ))
         }))
     }

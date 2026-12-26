@@ -40,8 +40,11 @@ fn identity(
     })
 }
 
+/// `explain` logs why typing would be refused: result kinds only, never what a
+/// control is called or contains.
 pub(in crate::desktop) fn entry(
     bundle: bool,
+    explain: bool,
 ) -> Result<(TextEntryEvidence, WindowIdentity), ProtectedEntryReason> {
     check_trust()?;
     let _pool = objc::Pool::new();
@@ -52,7 +55,19 @@ pub(in crate::desktop) fn entry(
     let (_, after) = system.foreground()?;
     check_trust()?;
     let window = identity(&before, bundle)?;
+    let kinds = [&system_focus, &app_focus].map(|focus| match focus {
+        Ok(Some(_)) => "control".into(),
+        Ok(None) => "none".into(),
+        Err(reason) => format!("{reason:?}"),
+    });
     let mut evidence = protected::merge_focus(before, system_focus, app_focus, after);
+    if explain && evidence != TextEntryEvidence::Clear {
+        tracing::warn!(
+            system = kinds[0],
+            application = kinds[1],
+            "Typing refused: the focused field could not be confirmed"
+        );
+    }
     if let TextEntryEvidence::UnknownFocus { application, .. } = &mut evidence {
         application.clone_from(window.app.as_ref().ok_or(QueryFailed)?);
     }

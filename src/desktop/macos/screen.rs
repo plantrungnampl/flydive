@@ -191,7 +191,7 @@ extern "C" fn dd_hud_filter_current(key: FilterCacheState) -> bool {
 
 fn screenshots(
     screens: &mut [Screenshot],
-    ids: [u32; 3],
+    ids: [u32; 4],
     generation: u64,
 ) -> Result<(), DesktopError> {
     let (ids, count) = active_ids(ids);
@@ -262,7 +262,7 @@ pub(super) fn capture(screens: &[Screen], bounds: Rect) -> Result<RgbaImage, Des
 fn capture_displays(
     screens: &[Screen],
     bounds: Rect,
-    excluded: [u32; 3],
+    excluded: [u32; 4],
     generation: u64,
 ) -> Result<RgbaImage, DesktopError> {
     let selected = screens
@@ -285,7 +285,7 @@ fn capture_displays(
         return compose_screenshots(bounds, selected, requests);
     }
 
-    let windows = if excluded != [0; 3] {
+    let windows = if excluded != [0; 4] {
         // Window IDs are stored as pointer-sized values, not CFNumbers.
         let mut ids = window::create_window_list(window::kCGWindowListOptionOnScreenOnly, 0)
             .ok_or_else(|| DesktopError::Backend("CGWindowListCreate".into()))?
@@ -369,6 +369,10 @@ fn compose(
 
 unsafe extern "C" {
     fn CGRectMakeWithDictionaryRepresentation(value: CFRef, rect: *mut CGRect) -> bool;
+}
+#[link(name = "AppKit", kind = "framework")]
+unsafe extern "C" {
+    fn NSApplicationLoad() -> objc::ObjcBool;
 }
 
 // NSRunningApplication and its NSString are autoreleased. Copy the identifier
@@ -494,6 +498,33 @@ pub(super) fn active_window(
     front_window(screens, apps, None, true)
 }
 
+/// The window that would take a press here, whichever program owns it. None
+/// when AppKit cannot tell, which must never read as "nothing in the way".
+fn press_receiver(screens: &[Screen], point: CGPoint) -> Option<u32> {
+    let primary = screens.iter().find(|s| s.primary)?;
+    // Quartz measures down from the primary display's top edge, AppKit up from
+    // its bottom edge.
+    let at = CGPoint::new(point.x, primary.points.size.height - point.y);
+    let query = move || unsafe {
+        let _pool = Pool::new();
+        let id = msg!(class(c"NSWindow"), c"windowNumberAtPoint:belowWindowWithWindowNumber:", isize,
+            CGPoint => at, isize => 0);
+        u32::try_from(id).ok().filter(|id| *id != 0)
+    };
+    let (tx, rx) = std::sync::mpsc::channel();
+    if crate::overlay::NativeOverlay::dispatch_appkit(move || {
+        let _ = tx.send(query());
+    }) {
+        rx.recv_timeout(std::time::Duration::from_millis(250))
+            .ok()?
+    } else {
+        // Headless runs start no application, and AppKit answers 0 without one.
+        (unsafe { NSApplicationLoad() } != objc::NO)
+            .then(query)
+            .flatten()
+    }
+}
+
 // Quartz returns front-to-back dictionaries. For an effect edge, every window
 // above the foreground that covers the actual anchor is a potential occluder.
 pub(super) fn front_window(
@@ -507,6 +538,8 @@ pub(super) fn front_window(
         window::kCGWindowListOptionOnScreenOnly | window::kCGWindowListExcludeDesktopElements,
         0,
     )?;
+    // A window of another program whose frame covers the point.
+    let mut overlaid = false;
     for dict in &list {
         unsafe {
             let value = |key| CFDictionaryGetValue(*dict, key);
@@ -518,18 +551,21 @@ pub(super) fn front_window(
                 if let Some(p) = anchor
                     && window_rect(*dict)?.contains(&p)
                 {
-                    // Only the canvas is permanently mouse-transparent. A
-                    // visible Pill or panel can still intercept the press.
+                    // Only the canvas is permanently mouse-transparent, and the
+                    // answer label while a command runs. A visible Pill or
+                    // panel can still intercept the press.
                     let id = msg!(
                         value(window::kCGWindowNumber.cast()),
                         c"unsignedIntValue",
                         u32
                     );
                     let pid = msg!(value(window::kCGWindowOwnerPID.cast()), c"intValue", i32);
-                    if id == 0
-                        || pid as u32 != std::process::id()
-                        || HUD.lock().ok()?.snapshot()?.0[0] != id
-                    {
+                    if id == 0 {
+                        return None;
+                    }
+                    if pid as u32 != std::process::id() {
+                        overlaid = true;
+                    } else if !HUD.lock().ok()?.passes_clicks(id) {
                         return None;
                     }
                 }
@@ -553,6 +589,14 @@ pub(super) fn front_window(
                 {
                     return None;
                 }
+            }
+            // The Dock keeps a window over the whole screen that lets clicks
+            // through. Only the window server knows which window takes a press.
+            if let Some(p) = anchor
+                && overlaid
+                && press_receiver(screens, p) != Some(id)
+            {
+                return None;
             }
             let string = |key| {
                 let text = msg!(value(key), c"UTF8String", *const c_char);
@@ -662,6 +706,26 @@ mod tests {
                 expected
             );
         }
+    }
+
+    #[test]
+    #[ignore = "requires an ordinary window in front, clear of the Dock and menu bar"]
+    fn a_click_through_system_window_does_not_hide_the_window_in_front() {
+        let displays = screens().unwrap();
+        let (info, identity) = active_window(&displays, &[]).unwrap();
+        let bounds = info.bounds.unwrap();
+        let (x, y) = (
+            bounds.x.saturating_add_unsigned(bounds.width / 2),
+            bounds.y.saturating_add_unsigned(bounds.height / 2),
+        );
+        let display = displays.iter().find(|s| s.pixels.contains(x, y)).unwrap();
+        let point = display.to_point(x, y);
+        assert_eq!(
+            press_receiver(&displays, point).map(|id| id.to_string()),
+            Some(identity.id.clone())
+        );
+        let (_, hit) = front_window(&displays, &[], Some(point), false).unwrap();
+        assert_eq!(hit.id, identity.id);
     }
 
     #[test]
@@ -789,7 +853,7 @@ mod tests {
         ) -> i64;
     }
 
-    fn fixture_capture(ids: [u32; 3], scenario: Scenario) -> (i64, CaptureStats, [Screenshot; 2]) {
+    fn fixture_capture(ids: [u32; 4], scenario: Scenario) -> (i64, CaptureStats, [Screenshot; 2]) {
         let tile = |screen: &Screen, red, blue| {
             let width = screen.pixels.width as usize;
             let height = screen.pixels.height as usize;
@@ -815,7 +879,7 @@ mod tests {
     }
 
     fn capture_images(
-        ids: [u32; 3],
+        ids: [u32; 4],
         scenario: Scenario,
         images: [CGImage; 2],
     ) -> (i64, CaptureStats, [Screenshot; 2]) {
@@ -865,7 +929,7 @@ mod tests {
                     kCGRenderingIntentDefault,
                 )
             });
-            let (actual, stats, requests) = capture_images([0; 3], scenario, images);
+            let (actual, stats, requests) = capture_images([0; 4], scenario, images);
             assert_eq!(actual, status);
             assert_eq!(
                 (stats.lookups, stats.starts, stats.excluded),
@@ -886,7 +950,7 @@ mod tests {
 
     #[test]
     fn capture_fixture_rejects_resized_display_without_stretching_pixels() {
-        let (status, _, mut requests) = fixture_capture([1, 2, 0], Scenario::Success);
+        let (status, _, mut requests) = fixture_capture([1, 2, 0, 0], Scenario::Success);
         assert_eq!(status, 0);
         let mut displays = fixture_screens();
         displays[0].pixels.width += 1;
@@ -912,7 +976,7 @@ mod tests {
             Scenario::LateSignal,
             Scenario::Concurrent,
         ] {
-            let (status, stats, mut requests) = fixture_capture([1, 2, 0], scenario);
+            let (status, stats, mut requests) = fixture_capture([1, 2, 0, 0], scenario);
             assert_eq!(status, 0);
             assert_eq!((stats.lookups, stats.starts, stats.completed), (1, 2, 2));
             let delayed = u32::from(matches!(scenario, Scenario::LateSignal));
@@ -931,7 +995,7 @@ mod tests {
 
     #[test]
     fn cached_filters_cover_ordered_out_panel_and_hidden_hud() {
-        let (status, stats, _) = fixture_capture([1, 2, 3], Scenario::HidePanel);
+        let (status, stats, _) = fixture_capture([1, 2, 3, 0], Scenario::HidePanel);
         assert_eq!(status, 0);
         assert_eq!(
             (stats.lookups, stats.starts, stats.excluded),
@@ -941,7 +1005,7 @@ mod tests {
 
     #[test]
     fn fresh_filters_find_a_panel_ordered_out_during_lookup() {
-        let (status, stats, _) = fixture_capture([1, 2, 3], Scenario::HidePanelDuringLookup);
+        let (status, stats, _) = fixture_capture([1, 2, 3, 0], Scenario::HidePanelDuringLookup);
         assert_eq!(status, 0);
         assert_eq!(
             (stats.lookups, stats.starts, stats.excluded),
@@ -951,7 +1015,7 @@ mod tests {
 
     #[test]
     fn a_partial_cache_miss_can_skip_a_retired_panel() {
-        let (status, stats, _) = fixture_capture([1, 2, 3], Scenario::RetiredPanel);
+        let (status, stats, _) = fixture_capture([1, 2, 3, 0], Scenario::RetiredPanel);
         assert_eq!(status, 0);
         assert_eq!(
             (stats.lookups, stats.starts, stats.excluded),
@@ -961,14 +1025,14 @@ mod tests {
 
     #[test]
     fn cache_misses_only_build_filters_for_requested_displays() {
-        let (status, stats, _) = fixture_capture([1, 2, 0], Scenario::UnrequestedDisplay);
+        let (status, stats, _) = fixture_capture([1, 2, 0, 0], Scenario::UnrequestedDisplay);
         assert_eq!(status, 0);
         assert_eq!((stats.lookups, stats.starts), (1, 2));
     }
 
     #[test]
     fn a_stale_lookup_keeps_newer_cached_filters() {
-        let (status, stats, _) = fixture_capture([1, 2, 0], Scenario::StaleCacheLookup);
+        let (status, stats, _) = fixture_capture([1, 2, 0, 0], Scenario::StaleCacheLookup);
         assert_eq!(status, 0);
         assert_eq!((stats.lookups, stats.starts), (2, 6));
     }
@@ -980,7 +1044,7 @@ mod tests {
             (Scenario::LookupError, 43),
             (Scenario::MissingContent, 5),
         ] {
-            let (status, stats, requests) = fixture_capture([1, 2, 0], scenario);
+            let (status, stats, requests) = fixture_capture([1, 2, 0, 0], scenario);
             assert_eq!((status, stats.failure), (expected, 0), "{scenario:?}");
             assert_eq!(
                 (stats.lookups, stats.starts, stats.cached_displays),
@@ -994,7 +1058,7 @@ mod tests {
     #[test]
     fn a_missing_display_on_a_partial_cache_hit_starts_no_capture() {
         const ENODEV: i64 = 19;
-        let (status, stats, requests) = fixture_capture([1, 2, 0], Scenario::MissingDisplay);
+        let (status, stats, requests) = fixture_capture([1, 2, 0, 0], Scenario::MissingDisplay);
         assert_eq!((status, stats.failure), (ENODEV, 2));
         assert_eq!(
             (stats.lookups, stats.starts, stats.cached_displays),
@@ -1011,7 +1075,7 @@ mod tests {
             (Scenario::WarmDisplayTimeout, 2, 4, 0b01),
             (Scenario::PartialSubmissionTimeout, 0, 3, 0b10),
         ] {
-            let (status, stats, requests) = fixture_capture([1, 2, 0], scenario);
+            let (status, stats, requests) = fixture_capture([1, 2, 0, 0], scenario);
             assert_eq!((status, stats.failure), (60, failure), "{scenario:?}");
             assert_eq!((stats.lookups, stats.starts), (1, starts), "{scenario:?}");
             assert_eq!(stats.cached_displays, cached, "{scenario:?}");
@@ -1025,7 +1089,7 @@ mod tests {
             (Scenario::OlderTimeoutAfterReuse, 0, 0b11),
             (Scenario::OlderTimeoutAfterPartialReuse, 60, 0b01),
         ] {
-            let (status, stats, requests) = fixture_capture([1, 2, 0], scenario);
+            let (status, stats, requests) = fixture_capture([1, 2, 0, 0], scenario);
             assert_eq!(status, 60, "{scenario:?}");
             assert_eq!(stats.newer_status, newer_status, "{scenario:?}");
             assert_eq!((stats.lookups, stats.starts), (1, 6), "{scenario:?}");
@@ -1042,7 +1106,7 @@ mod tests {
             (Scenario::SkipRestoreAfterHudChange, 0, 1, 6, 0b00),
             (Scenario::SkipRestoreAfterReplacement, 0, 2, 10, 0b01),
         ] {
-            let (status, stats, requests) = fixture_capture([1, 2, 0], scenario);
+            let (status, stats, requests) = fixture_capture([1, 2, 0, 0], scenario);
             assert_eq!(status, 60, "{scenario:?}");
             assert_eq!(stats.newer_status, newer_status, "{scenario:?}");
             assert_eq!(
@@ -1063,7 +1127,7 @@ mod tests {
     #[test]
     fn a_middle_batch_cannot_restore_an_evicted_filter_after_a_newer_failure() {
         let (status, stats, requests) =
-            fixture_capture([1, 2, 0], Scenario::SkipRestoreAfterNewerFailure);
+            fixture_capture([1, 2, 0, 0], Scenario::SkipRestoreAfterNewerFailure);
         assert_eq!(status, 60);
         assert_eq!((stats.newer_status, stats.newest_status), (0, 42));
         assert_eq!(
@@ -1075,7 +1139,7 @@ mod tests {
 
     #[test]
     fn a_cold_capture_skips_cache_publication_after_the_hud_changes() {
-        let (status, stats, _) = fixture_capture([1, 2, 0], Scenario::SkipStalePublication);
+        let (status, stats, _) = fixture_capture([1, 2, 0, 0], Scenario::SkipStalePublication);
         assert_eq!(status, 0);
         assert_eq!(
             (stats.lookups, stats.starts, stats.cached_displays),
@@ -1085,7 +1149,7 @@ mod tests {
 
     #[test]
     fn newly_visible_panel_requires_a_fresh_complete_filter() {
-        let (status, stats, requests) = fixture_capture([1, 2, 0], Scenario::MissingPanel);
+        let (status, stats, requests) = fixture_capture([1, 2, 0, 0], Scenario::MissingPanel);
         assert_eq!(status, i64::MIN);
         assert_eq!((stats.lookups, stats.starts), (2, 2));
         assert!(requests.iter().all(|r| r.image.is_none()));
@@ -1093,7 +1157,11 @@ mod tests {
 
     #[test]
     fn capture_fixture_rejects_incomplete_hud_exclusion_before_capturing() {
-        for ids in [[1, u32::MAX, 0], [u32::MAX, 2, 0], [1, 2, u32::MAX]] {
+        for ids in [
+            [1, u32::MAX, 0, 0],
+            [u32::MAX, 2, 0, 0],
+            [1, 2, 3, u32::MAX],
+        ] {
             let (status, stats, requests) = fixture_capture(ids, Scenario::Success);
             assert_eq!(status, i64::MIN);
             assert_eq!((stats.lookups, stats.starts), (1, 0));
@@ -1110,7 +1178,7 @@ mod tests {
             (Scenario::DisplayError, (42, 2), (2, 2, 0), 0),
             (Scenario::LateContent, (ETIMEDOUT, 0), (0, 0, 1), 1),
         ] {
-            let (status, stats, requests) = fixture_capture([1, 2, 0], scenario);
+            let (status, stats, requests) = fixture_capture([1, 2, 0, 0], scenario);
             assert_eq!((status, stats.failure), result, "{scenario:?}");
             assert_eq!(
                 (stats.starts, stats.completed, stats.late),
@@ -1152,13 +1220,13 @@ mod tests {
             .into_iter()
             .map(|id| id as usize as u32)
             .filter(|&id| id != 0)
-            .find(|&id| grab([id, 0, 0]).is_ok())
+            .find(|&id| grab([id, 0, 0, 0]).is_ok())
             .expect("a shareable window");
-        grab([0, visible, 0]).unwrap();
+        grab([0, visible, 0, 0]).unwrap();
         for ids in [
-            [visible, u32::MAX, 0],
-            [u32::MAX, visible, 0],
-            [u32::MAX, u32::MAX - 1, 0],
+            [visible, u32::MAX, 0, 0],
+            [u32::MAX, visible, 0, 0],
+            [u32::MAX, u32::MAX - 1, 0, 0],
         ] {
             assert!(matches!(grab(ids), Err(DesktopError::Backend(msg))
                 if msg.contains("incomplete HUD window exclusion")));

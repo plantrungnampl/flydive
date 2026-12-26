@@ -24,7 +24,9 @@ fn button_on_overlay(
     if state.show_pending || !hud.ids_complete {
         return false;
     }
-    let hit = if hud.panel.is_some_and(|rect| rect.contains(&point)) {
+    let hit = if hud.label.is_some_and(|rect| rect.contains(&point)) {
+        Hit::Label
+    } else if hud.panel.is_some_and(|rect| rect.contains(&point)) {
         Hit::Panel
     } else if hud.pill.is_some_and(|rect| rect.contains(&point)) {
         if hud.trusted_pill {
@@ -214,13 +216,14 @@ mod tests {
         let mut state = HudState::default();
         let area = CGRect::new(&CGPoint::new(-800., 60.), &CGSize::new(300., 100.));
         let hud = Hud {
-            ids: [1, 2, 0],
+            ids: [1, 2, 0, 0],
             ids_complete: true,
             pill: Some(area),
             pill_surface: Some(area),
             pill_ignoring: false,
             trusted_pill: true,
             panel: None,
+            ..Default::default()
         };
         let hit = |state: &HudState, x| {
             button_on_overlay(
