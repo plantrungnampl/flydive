@@ -1065,8 +1065,12 @@ impl Work {
                             started_at,
                             completed_at: Instant::now(),
                         };
-                        if cfg!(target_os = "macos") {
-                            native::settle_foreground(self, &before).await?;
+                        // Already sent, so running out of time here must not
+                        // report a failure that invites a second dispatch.
+                        if cfg!(target_os = "macos")
+                            && native::settle_foreground(self, &before).await.is_err()
+                        {
+                            tracing::debug!(target: "flydive::control", "settle_foreground_stopped");
                         }
                         let win32 = cfg!(windows)
                             || self.desktop.capabilities().intervention.is_some_and(|cap| {

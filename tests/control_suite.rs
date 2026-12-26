@@ -3560,6 +3560,106 @@ async fn a_step_refused_for_a_changed_screen_returns_a_fresh_frame_and_is_not_re
     }
 }
 
+/// A verifier that never confirms, and can make the following captures fail.
+struct Unsure(Arc<Harness>, bool);
+
+impl flydive::models::Verify for Unsure {
+    fn assess(
+        &self,
+        _: Ctx,
+        _: flydive::models::Check,
+    ) -> BoxFuture<'static, Result<Verdict, ModelError>> {
+        self.0.fail_capture.store(self.1, Ordering::Relaxed);
+        Box::pin(async {
+            Ok(Verdict::Uncertain {
+                reason: "no visible change".into(),
+            })
+        })
+    }
+}
+
+#[tokio::test]
+async fn an_unconfirmed_click_brings_the_model_a_new_frame_and_does_not_block_the_next_click() {
+    let click = |x| {
+        Update::Ready(Action::Click {
+            target: Target::Point(NormPoint { x, y: 0.5 }),
+            button: MouseButton::Left,
+            count: 1,
+        })
+    };
+    let clicks = |io: &Harness| {
+        let applied = io.applied.lock().unwrap();
+        applied
+            .iter()
+            .filter(|(_, p)| matches!(p, Primitive::Click { .. } | Primitive::Press { .. }))
+            .count()
+    };
+    for refresh_fails in [false, true] {
+        let io = Arc::new(Harness::default());
+        let control = start_control(
+            config(),
+            io.clone(),
+            io.clone(),
+            None,
+            ModelBundle {
+                decider: Arc::new(NoopDecider),
+                speech: io.clone(),
+                brain: io.clone(),
+                motor: io.clone(),
+                verify: Arc::new(Unsure(io.clone(), refresh_fails)),
+                capabilities: io.capabilities,
+            },
+        )
+        .await
+        .unwrap();
+        control.command("click twice".into()).await.unwrap();
+        until_inputs(&io, 2).await;
+        queue_brain_update(&io, &control, click(0.25)).await;
+        until_inputs(&io, 4).await;
+        assert!(matches!(
+            &io.brain_inputs.lock().unwrap()[2],
+            BrainInput::ToolResult {
+                result: ResultMsg::Verified(Evidence {
+                    verdict: Verdict::Uncertain { .. },
+                    ..
+                }),
+                ..
+            }
+        ));
+        assert_eq!(clicks(&io), 1);
+        let mut seen = 4;
+        if refresh_fails {
+            // No newer frame, so the next click is held back. Its answer names
+            // the old screenshot as the reason and brings the new one.
+            io.fail_capture.store(false, Ordering::Relaxed);
+            let old = control.status().await.unwrap().observation_id;
+            queue_brain_update(&io, &control, click(0.75)).await;
+            until_inputs(&io, 6).await;
+            let inputs = io.brain_inputs.lock().unwrap();
+            assert!(matches!(&inputs[4],
+                BrainInput::ToolResult { result: ResultMsg::Failed(reason), .. }
+                if reason == "observation_expired"));
+            assert!(
+                matches!(&inputs[5], BrainInput::Observation { observation, .. }
+                if Some(observation.observation_id) > old)
+            );
+            drop(inputs);
+            assert_eq!(clicks(&io), 1);
+            seen = 6;
+        }
+        queue_brain_update(&io, &control, click(0.75)).await;
+        until_inputs(&io, seen + 1).await;
+        assert!(matches!(
+            &io.brain_inputs.lock().unwrap()[seen],
+            BrainInput::ToolResult {
+                result: ResultMsg::Verified(_),
+                ..
+            }
+        ));
+        assert_eq!(clicks(&io), 2);
+    }
+}
+
 #[tokio::test]
 async fn post_action_capture_failure_invalidates_the_old_frame_without_repeating_input() {
     let io = Arc::new(Harness::default());
