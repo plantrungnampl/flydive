@@ -287,9 +287,17 @@ fn live_context(live: &LiveContext, item: &BrainInput) -> Option<String> {
             );
         }
         if live.objective.as_ref() == Some(&request.text) {
+            let cause = if request.prompted {
+                "at least once by a system prompt, such as a request for an administrator password. Only the user can answer it, and it has closed"
+            } else {
+                "by the user's own input"
+            };
             lines.push(format!(
-                "The current objective was already started, then interrupted by the user's own input. Actions carried out so far: {done}. The user may have changed the screen since. Continue from what it shows now and do not repeat finished steps."
+                "The current objective was already started, then interrupted {cause}. Actions carried out so far: {done}. The user may have changed the screen since. Continue from what it shows now and do not repeat finished steps."
             ));
+            if request.prompted {
+                lines.push("If what the prompt guarded did not open or change, the user declined it. Do not start it again. Tell the user instead.".into());
+            }
         } else {
             earlier = true;
             lines.push(format!(
@@ -1105,6 +1113,17 @@ pub(in crate::models) mod tests {
         let text = live_context(&context.interactive_projection(), &input).unwrap();
         assert_eq!(text.matches("then save").count(), 0);
         assert!(text.contains("already started") && text.contains(r#"open \"a\""#));
+        assert!(text.contains("the user's own input") && !text.contains("system prompt"));
+
+        context.mark_prompted();
+        let text = live_context(&context.interactive_projection(), &input).unwrap();
+        assert!(text.contains("system prompt") && !text.contains("the user's own input"));
+        assert!(text.contains("the user declined it. Do not start it again."));
+
+        // The user's own input afterwards does not undo what they declined.
+        context.keep_unfinished("then save", []);
+        let text = live_context(&context.interactive_projection(), &input).unwrap();
+        assert!(text.contains("the user declined it. Do not start it again."));
 
         context.clear_unfinished();
         assert!(live_context(&context.interactive_projection(), &input).is_none());

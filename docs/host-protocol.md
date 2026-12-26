@@ -49,7 +49,7 @@ A failed or aborted `act` result carries the code as `reason`. For codes a model
 
 Exact `RefusalCode` values (`snake_case`):
 
-- Admission & review: `confirmation_unavailable`, `input_unavailable`, `intervention_unavailable`, `protected_entry`, `entry_evidence_required`
+- Admission & review: `confirmation_unavailable`, `input_unavailable`, `intervention_unavailable`, `protected_entry`, `entry_evidence_required`, `elevated_window`
 - Freshness & preflight: `stale_target`, `stale_context`, `observation_expired`, `stream_stalled`, `preflight_unavailable`
 - Policy & adapters: `policy_denied`, `policy_unavailable`, `surface_revoked`, `adapter_unavailable`, `helper_containment_unavailable`
 - Protocol & delivery: `idempotency_conflict`, `result_unavailable`, `frame_delivery_unavailable`, `frame_delivery_timeout`

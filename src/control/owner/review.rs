@@ -365,6 +365,16 @@ impl Owner {
             && self.dialogue.is_some()
     }
 
+    /// The same, for the step on the open card, which holds the tool call.
+    pub(super) fn reviews_model_step(&self) -> bool {
+        !self.instant_turn
+            && self.dialogue.is_some()
+            && self
+                .pending
+                .as_ref()
+                .is_some_and(|card| card.tool.is_some() && !card.external)
+    }
+
     /// The same window is in front and only its surroundings or title changed.
     /// A point inside a changed area may now mean something else.
     fn may_ask_again(&self, pin: &ResolvedAction) -> bool {
@@ -416,21 +426,33 @@ impl Owner {
         reply: Destination,
     ) {
         self.reconfirmed = 0;
-        if let Some(attempt) = &self.attempt {
+        let mut reason = crate::ui_copy::ERR_STEP_NOT_DONE;
+        if self.elevated_target() {
+            reason = crate::ui_copy::ERR_ELEVATED_WINDOW;
+        } else if let Some(attempt) = &self.attempt {
             attempt.refuse(RefusalCode::StaleTarget);
         }
         self.status.state = Running;
         self.status.review_id = None;
         self.present_or_report().await;
-        self.finish_step(
-            reply,
-            approval,
-            Ok(ResultMsg::Failed(crate::ui_copy::ERR_STEP_NOT_DONE.into())),
-        );
+        self.finish_step(reply, approval, Ok(ResultMsg::Failed(reason.into())));
+    }
+
+    /// The step aims at a window that refuses our input.
+    pub(super) fn elevated_target(&self) -> bool {
+        self.attempt.as_ref().is_some_and(|attempt| {
+            attempt.progress.lock().unwrap().refusal == Some(RefusalCode::ElevatedWindow)
+        })
     }
 
     pub(super) async fn reject_review(&mut self, reason: ReviewRejection) -> ResultMsg {
-        let _ = self.pause_for(PauseCause::Review(reason)).await;
+        let ended = matches!(
+            reason,
+            ReviewRejection::Expired | ReviewRejection::Withdrawn
+        );
+        if ended || !self.pause_for_open_prompt().await {
+            let _ = self.pause_for(PauseCause::Review(reason)).await;
+        }
         let message = match reason {
             ReviewRejection::Withdrawn => "Tool call cancelled before confirmation",
             ReviewRejection::Expired => "Review expired",
@@ -589,10 +611,12 @@ impl Owner {
                 return;
             }
             Err(error) => {
-                self.report_error(&error);
-                let _ = self
-                    .pause_for(PauseCause::Review(ReviewRejection::EvidenceUnavailable))
-                    .await;
+                if !self.pause_for_open_prompt().await {
+                    self.report_error(&error);
+                    let _ = self
+                        .pause_for(PauseCause::Review(ReviewRejection::EvidenceUnavailable))
+                        .await;
+                }
                 let result = Err(error);
                 self.log_failure(&result);
                 self.finish_review(approval, Some(reply), result);

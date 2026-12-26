@@ -398,7 +398,7 @@ fn live_supervision_discloses_hud_availability_and_acknowledged_frame_sharing_in
         },
         overlay::FrameTapState,
     };
-    assert_eq!(MsgKey::ALL.len(), 449);
+    assert_eq!(MsgKey::ALL.len(), 450);
     assert_eq!(
         Locale::ALL.map(Locale::tag),
         ["en", "zh-CN", "ja", "ko", "es", "pt-BR", "ru", "de"]
@@ -542,6 +542,7 @@ fn live_pause_reasons_follow_the_current_session_only() {
         (PauseCause::ExternalInput, PauseExternalInput),
         (PauseCause::MonitorLost, PauseMonitorLost),
         (PauseCause::NoProgress, PauseNoProgress),
+        (PauseCause::SystemPrompt, PauseSystemPrompt),
         (PauseCause::Review(FocusChanged), ReviewFocusChanged),
         (PauseCause::Review(DisplayChanged), ReviewDisplayChanged),
         (PauseCause::Review(TargetChanged), ReviewTargetChanged),

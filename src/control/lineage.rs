@@ -113,6 +113,8 @@ pub enum RefusalCode {
     InterventionUnavailable,
     ProtectedEntry,
     EntryEvidenceRequired,
+    /// The window runs as administrator, so the system drops our input to it.
+    ElevatedWindow,
     StaleTarget,
     StaleContext,
     ObservationExpired,
