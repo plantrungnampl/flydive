@@ -88,6 +88,8 @@ pub struct Harness {
     pub fail_apply: Mutex<Option<DesktopError>>,
     /// Capture works, but nothing can be injected, as on native Wayland today.
     pub capture_only: AtomicBool,
+    /// Actions use a pointer of their own, not the user's.
+    pub own_pointer: AtomicBool,
     pub stall_capture: AtomicBool,
     pub resume_capture: tokio::sync::Notify,
     pub restore_gate: tokio::sync::Mutex<()>,
@@ -213,6 +215,10 @@ impl DesktopBackend for Harness {
                 label => Ok(label),
             }
         })
+    }
+
+    fn shares_mouse(&self) -> bool {
+        !self.own_pointer.load(Ordering::Relaxed)
     }
 
     fn text_entry_evidence(&self) -> BoxFuture<'_, Result<TextEntryEvidence, DesktopError>> {

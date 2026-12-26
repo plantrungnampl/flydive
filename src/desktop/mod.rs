@@ -114,7 +114,7 @@ pub fn platform_desktop_with_settings(
     }
     #[cfg(target_os = "windows")]
     {
-        Ok(Arc::new(Win32Desktop::new()?))
+        Ok(Arc::new(Win32Desktop::with_settings(_settings)?))
     }
     #[cfg(target_os = "macos")]
     {
@@ -313,6 +313,15 @@ pub trait DesktopBackend: Send + Sync {
     /// Where the focused text field is, never what it holds. None when unknown.
     fn focused_input(&self) -> BoxFuture<'_, Option<FocusedInput>> {
         Box::pin(async { None })
+    }
+    /// Whether the user moving the mouse would disturb our pointer now. False
+    /// while we have one of our own and hold no button with it.
+    fn shares_mouse(&self) -> bool {
+        true
+    }
+    /// The user's own pointer, when `Observation::pointer` may be ours.
+    fn user_pointer(&self) -> Option<(i32, i32)> {
+        None
     }
     fn release_all_inputs(&self) -> BoxFuture<'_, Result<(), DesktopError>>;
     fn capabilities(&self) -> Capabilities;

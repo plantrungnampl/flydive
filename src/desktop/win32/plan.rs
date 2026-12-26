@@ -226,6 +226,69 @@ pub(super) mod overlay_presses {
     }
 }
 
+/// How a window takes mouse input that did not come from the system pointer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MouseInput {
+    /// Mouse messages in its queue.
+    Messages,
+    /// It ignores them, but UI Automation can press its controls.
+    Automation,
+    /// The same for the taskbar and Start, which are never the active window.
+    Shell,
+    /// Only the system pointer works.
+    System,
+}
+
+/// Decide by window class. An unknown class is an ordinary Win32 window.
+pub fn mouse_input(hit: &str, root: &str) -> MouseInput {
+    if matches!(root, "Shell_TrayWnd" | "Shell_SecondaryTrayWnd") {
+        return MouseInput::Shell;
+    }
+    // Game engines read the device or the system pointer.
+    if matches!(hit, "UnityWndClass" | "UnrealWindow" | "SDL_app") {
+        return MouseInput::System;
+    }
+    let automation = [
+        // WPF, WinUI and UWP
+        "HwndWrapper[",
+        "Windows.UI.",
+        "Microsoft.UI.",
+        "ApplicationFrame",
+        "InputSiteWindowClass",
+        "WinUIDesktopWin32WindowClass",
+        "XamlExplorerHostIslandWindow",
+        "CASCADIA_HOSTING_WINDOW_CLASS",
+    ];
+    if automation.iter().any(|class| hit.starts_with(class)) {
+        MouseInput::Automation
+    } else {
+        MouseInput::Messages
+    }
+}
+
+/// Whether a drag works with messages alone. Most programs ask Windows which
+/// button is down, or drop at the system pointer, so only list proven classes.
+pub fn drags_by_message(class: &str) -> bool {
+    class.starts_with("Chrome_")
+        || class == "MozillaWindowClass"
+        || class.eq_ignore_ascii_case("edit")
+        || class == "Scintilla"
+}
+
+/// `twice` marks the second press of a double click.
+pub fn button_message(button: MouseButton, pressed: bool, twice: bool) -> u32 {
+    let down = match button {
+        MouseButton::Left => 0x0201,
+        MouseButton::Right => 0x0204,
+        MouseButton::Middle => 0x0207,
+    };
+    match (pressed, twice) {
+        (false, _) => down + 1,
+        (true, true) => down + 2,
+        (true, false) => down,
+    }
+}
+
 /// Preserve layout-specific strokes until their individual key-ups succeed.
 #[derive(Default)]
 pub struct Keys<T>(Vec<(String, Vec<T>)>);

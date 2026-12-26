@@ -34,8 +34,8 @@ use super::hud_snapshot::Exclusion;
 use super::native::{Surfaces, UiInput};
 use super::*;
 use crate::desktop::win32::{
-    CaptureGuard, PILL_PROPERTY, REVIEW_CARD, REVIEW_SCROLL_HIT, ReviewCard, ReviewScrollHit,
-    VISIBILITY_HOOK, capture_excluded, exclude_from_capture,
+    CaptureGuard, DRAW_POINTER, PILL_PROPERTY, REVIEW_CARD, REVIEW_SCROLL_HIT, ReviewCard,
+    ReviewScrollHit, VISIBILITY_HOOK, capture_excluded, exclude_from_capture,
     gdi::{Dib, PhysicalPixels},
     is_own_input, reserve_clean_capture, take_overlay_press, take_overlay_wheel,
 };
@@ -499,9 +499,57 @@ fn protected_layers() -> ResultOf<(Layer, Layer, Layer)> {
     Ok((canvas, pill, panel))
 }
 
+/// Our own pointer, in a small window of its own so that a move costs no repaint.
+struct Pointer {
+    layer: Layer,
+    scale: f32,
+    on: bool,
+    next: Arc<Mutex<Option<(i32, i32)>>>,
+}
+
+impl Pointer {
+    fn new() -> ResultOf<Self> {
+        Ok(Self {
+            layer: Layer::create(WS_DISABLED, true).or_else(|_| Layer::new(WS_DISABLED))?,
+            scale: 0.,
+            on: false,
+            next: Arc::default(),
+        })
+    }
+
+    fn show(&self, visible: bool) {
+        let command = if visible { SW_SHOWNOACTIVATE } else { SW_HIDE };
+        unsafe { ShowWindow(self.layer.hwnd, command) };
+    }
+
+    fn place(&mut self, (x, y): (i32, i32)) -> ResultOf<()> {
+        let scale = crate::desktop::win32::scale_at((x, y));
+        if self.scale != scale {
+            let image = render::pointer(scale);
+            let bounds = Rect {
+                x,
+                y,
+                width: image.width(),
+                height: image.height(),
+            };
+            self.layer.draw(&image, bounds, None)?;
+            self.scale = scale;
+        }
+        let tip = render::pointer_tip(scale);
+        let flags = SWP_NOACTIVATE | SWP_NOSIZE;
+        if unsafe { SetWindowPos(self.layer.hwnd, HWND_TOPMOST, x - tip, y - tip, 0, 0, flags) }
+            == 0
+        {
+            return Err(backend(io::Error::last_os_error()));
+        }
+        Ok(())
+    }
+}
+
 pub(super) struct Windows {
     canvas: Layer,
     passive: Option<Layer>,
+    pointer: Pointer,
     pill: Layer,
     panel: Layer,
     editor: text::TextBox,
@@ -549,12 +597,23 @@ impl Windows {
         }
         let editor = text::TextBox::editor(pill.hwnd)?;
         let label = text::TextBox::label()?;
+        let pointer = Pointer::new()?;
         PENDING.with_borrow_mut(|s| {
             s.pill = pill.hwnd;
             s.panel = panel.hwnd;
         });
+        let wake = Arc::new(Mutex::new(canvas.hwnd as isize));
+        let (next, waker) = (pointer.next.clone(), wake.clone());
+        *DRAW_POINTER.lock().unwrap() = Some(Arc::new(move |point| {
+            *next.lock().unwrap() = Some(point);
+            let hwnd = waker.lock().unwrap();
+            if *hwnd != 0 {
+                unsafe { PostMessageW(*hwnd as HWND, WAKE, 0, 0) };
+            }
+        }));
         Ok(Self {
-            wake: Arc::new(Mutex::new(canvas.hwnd as isize)),
+            wake,
+            pointer,
             canvas,
             passive: None,
             capture_guard: None,
@@ -605,6 +664,9 @@ impl Windows {
             if self.panel_visible {
                 ShowWindow(self.panel.hwnd, command);
             }
+        }
+        if self.pointer.on {
+            self.pointer.show(command != SW_HIDE);
         }
         for field in [&self.editor, &self.label] {
             if field.on {
@@ -964,6 +1026,12 @@ impl Surfaces for Windows {
         Ok(())
     }
 
+    fn keep_pointer(&mut self, keep: bool) {
+        if !keep && std::mem::take(&mut self.pointer.on) {
+            self.pointer.show(false);
+        }
+    }
+
     fn poll(&mut self) -> Result<Vec<UiInput>, OverlayError> {
         let mut msg = MSG::default();
         unsafe {
@@ -973,6 +1041,22 @@ impl Surfaces for Windows {
                 }
                 TranslateMessage(&msg);
                 DispatchMessageW(&msg);
+            }
+        }
+        // After the messages, since one of them announced the move.
+        let moved = self.pointer.next.lock().unwrap().take();
+        if let Some(point) = moved {
+            // Visible to capture on its own, it would hide what is under it.
+            let safe =
+                self.exclusion != Exclusion::All || capture_excluded(self.pointer.layer.hwnd);
+            match self.pointer.place(point) {
+                Ok(()) if safe && !self.pointer.on => {
+                    self.pointer.on = true;
+                    self.pointer.show(self.visible);
+                }
+                Ok(()) => {}
+                // A picture is not worth stopping the work for.
+                Err(error) => tracing::warn!("The pointer cannot be drawn: {error}"),
             }
         }
         let mut inputs = PENDING.with_borrow_mut(|state| std::mem::take(&mut state.inputs));
@@ -994,6 +1078,7 @@ impl Drop for Windows {
         self.review_card(None);
         let _ = self.set_visible(false);
         *VISIBILITY_HOOK.lock().unwrap() = None;
+        *DRAW_POINTER.lock().unwrap() = None;
         super::hud_snapshot::clear();
         *self.wake.lock().unwrap() = 0;
         let _ = self.set_editing(false);

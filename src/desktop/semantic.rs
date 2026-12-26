@@ -143,6 +143,11 @@ pub trait SemanticProvider: Send + Sync {
     fn label_at(&self, _: (i32, i32)) -> BoxFuture<'_, Result<Option<String>, DesktopError>> {
         Box::pin(async { Ok(None) })
     }
+    /// Press the button or other simple control at a physical pixel of this
+    /// top-level window. False when there is none and nothing was pressed.
+    fn press_at(&self, _: (i32, i32), _: usize) -> BoxFuture<'_, Result<bool, DesktopError>> {
+        Box::pin(async { Ok(false) })
+    }
 }
 
 /// Use the native application identifier, never the window title or a substring.
@@ -441,6 +446,15 @@ impl SemanticProvider for SemanticCoordinator {
             self.label
                 .run(2 * STATELESS_TIMEOUT, move || self.provider.label_at(point)),
         )
+    }
+
+    fn press_at(
+        &self,
+        point: (i32, i32),
+        window: usize,
+    ) -> BoxFuture<'_, Result<bool, DesktopError>> {
+        // An action, not a sample: never dropped halfway by a shorter deadline.
+        self.provider.press_at(point, window)
     }
 }
 

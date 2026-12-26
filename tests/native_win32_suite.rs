@@ -414,6 +414,39 @@ fn primary_button_swap_exchanges_only_left_and_right() {
 }
 
 #[test]
+fn only_windows_that_take_mouse_messages_are_sent_them() {
+    use win32_plan::{MouseInput::*, button_message, drags_by_message, mouse_input};
+    for (hit, root, expected) in [
+        ("Chrome_RenderWidgetHostHWND", "Chrome_WidgetWin_1", Messages),
+        ("DirectUIHWND", "CabinetWClass", Messages),
+        ("#32768", "#32768", Messages),
+        // A classic control inside a modern window still takes messages.
+        ("RichEditD2DPT", "Notepad", Messages),
+        ("HwndWrapper[App;;1]", "HwndWrapper[App;;1]", Automation),
+        (
+            "Windows.UI.Core.CoreWindow",
+            "ApplicationFrameWindow",
+            Automation,
+        ),
+        (
+            "Microsoft.UI.Content.DesktopChildSiteBridge",
+            "CabinetWClass",
+            Automation,
+        ),
+        ("MSTaskSwWClass", "Shell_TrayWnd", Shell),
+        ("UnityWndClass", "UnityWndClass", System),
+    ] {
+        assert_eq!(mouse_input(hit, root), expected, "{hit}");
+    }
+    assert!(drags_by_message("Chrome_RenderWidgetHostHWND") && drags_by_message("Edit"));
+    // Explorer would drop a file at the user's pointer.
+    assert!(!drags_by_message("DirectUIHWND") && !drags_by_message("SysListView32"));
+    assert_eq!(button_message(MouseButton::Left, true, false), 0x201);
+    assert_eq!(button_message(MouseButton::Left, true, true), 0x203);
+    assert_eq!(button_message(MouseButton::Right, false, true), 0x205);
+}
+
+#[test]
 fn dirty_union_clips_before_merging_and_upload_skips_gaps() {
     let damage = [
         rect(-1, -2, 3, 3),
@@ -3636,5 +3669,142 @@ mod text_boxes {
         });
         assert_eq!(foreground(), behind);
         unsafe { PostMessageW(behind, WM_CLOSE, 0, 0) };
+    }
+}
+
+/// Never moves the real pointer or takes the focus, so it can run anywhere.
+#[cfg(windows)]
+mod own_pointer {
+    use flydive::{
+        config::ControlSettings,
+        desktop::{
+            CaptureRequest, DesktopBackend, MouseButton, NormPoint, Primitive, Win32Desktop,
+        },
+    };
+    use std::{
+        ptr::{null, null_mut},
+        sync::{Mutex, mpsc},
+        time::Duration,
+    };
+    use tokio_util::sync::CancellationToken;
+    use windows_sys::{
+        Win32::{
+            Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM},
+            UI::{
+                HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext},
+                WindowsAndMessaging::*,
+            },
+        },
+        core::w,
+    };
+
+    const LEFT: i32 = 260;
+    const TOP: i32 = 180;
+    static SEEN: Mutex<Vec<(u32, usize, i32, i32)>> = Mutex::new(Vec::new());
+
+    unsafe extern "system" fn record(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+        if (WM_MOUSEMOVE..=WM_MOUSEWHEEL).contains(&msg) {
+            let (x, y) = (i32::from(lp as i16), i32::from((lp >> 16) as i16));
+            SEEN.lock().unwrap().push((msg, wp, x, y));
+        }
+        unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn clicks_and_scrolling_arrive_while_the_real_pointer_stays() {
+        unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+        let (send, receive) = mpsc::channel();
+        std::thread::spawn(move || unsafe {
+            SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            let class = WNDCLASSW {
+                style: CS_DBLCLKS,
+                lpfnWndProc: Some(record),
+                lpszClassName: w!("FlyDive.OwnPointer.Fixture"),
+                ..Default::default()
+            };
+            assert_ne!(RegisterClassW(&class), 0);
+            let window = CreateWindowExW(
+                WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                class.lpszClassName,
+                null(),
+                WS_POPUP | WS_VISIBLE,
+                LEFT,
+                TOP,
+                200,
+                120,
+                null_mut(),
+                null_mut(),
+                null_mut(),
+                null(),
+            );
+            send.send(window as usize).unwrap();
+            let mut msg = MSG::default();
+            while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
+                DispatchMessageW(&msg);
+            }
+        });
+        let window = receive.recv().unwrap() as HWND;
+        assert!(!window.is_null());
+        let window = window as usize;
+        let cursor = || {
+            let mut point = POINT::default();
+            assert_ne!(unsafe { GetCursorPos(&mut point) }, 0);
+            (point.x, point.y)
+        };
+        let foreground = || unsafe { GetForegroundWindow() } as usize;
+        let before = (cursor(), foreground());
+        assert_ne!(before.1, window);
+        let desktop = Win32Desktop::with_settings(&ControlSettings::default()).unwrap();
+        assert!(!desktop.shares_mouse());
+        let frame = desktop.observe(CaptureRequest::default()).await.unwrap();
+        let at = |x: i32, y: i32| NormPoint::from_pixel(frame.bounds, LEFT + x, TOP + y).unwrap();
+        for primitive in [
+            Primitive::Click {
+                point: at(40, 30),
+                button: MouseButton::Left,
+                count: 2,
+            },
+            Primitive::Click {
+                point: at(90, 60),
+                button: MouseButton::Right,
+                count: 1,
+            },
+            Primitive::Scroll {
+                target: at(90, 60),
+                delta: -2,
+            },
+        ] {
+            desktop
+                .apply(frame.observation_id, primitive, CancellationToken::new())
+                .await
+                .unwrap();
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let own = desktop.observe_passive(CaptureRequest::default()).await;
+        let own = own.unwrap().pointer.unwrap();
+        assert_eq!(
+            own.point.to_pixel(frame.bounds).unwrap(),
+            (LEFT + 90, TOP + 60)
+        );
+        assert!(!desktop.shares_mouse());
+        assert_eq!((cursor(), foreground()), before);
+        unsafe { PostMessageW(window as HWND, WM_CLOSE, 0, 0) };
+        let seen = std::mem::take(&mut *SEEN.lock().unwrap());
+        let presses: Vec<_> = seen.iter().filter(|m| m.0 != WM_MOUSEMOVE).collect();
+        let turn = (-120i32 as u32 as usize) << 16 & 0xffff_ffff;
+        let screen = (LEFT + 90, TOP + 60);
+        assert_eq!(
+            presses,
+            [
+                &(WM_LBUTTONDOWN, 1, 40, 30),
+                &(WM_LBUTTONUP, 0, 40, 30),
+                &(WM_LBUTTONDBLCLK, 1, 40, 30),
+                &(WM_LBUTTONUP, 0, 40, 30),
+                &(WM_RBUTTONDOWN, 2, 90, 60),
+                &(WM_RBUTTONUP, 0, 90, 60),
+                &(WM_MOUSEWHEEL, turn, screen.0, screen.1),
+                &(WM_MOUSEWHEEL, turn, screen.0, screen.1),
+            ]
+        );
     }
 }

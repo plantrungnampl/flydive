@@ -388,6 +388,29 @@ async fn a_nudge_continues_once_the_pointer_is_still() {
 }
 
 #[tokio::test]
+async fn moving_the_mouse_does_not_pause_a_pointer_of_its_own() {
+    let desk = Desk::new(0, []).await;
+    desk.io.own_pointer.store(true, Ordering::Relaxed);
+    desk.begin(1).await;
+    for _ in 0..5 {
+        desk.nudge();
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let state = desk.control.status().await.unwrap().state;
+    assert_eq!(state, SessionState::Running);
+    // While it holds a button, a move could end up in the same drag.
+    desk.io.own_pointer.store(false, Ordering::Relaxed);
+    desk.nudge();
+    desk.paused().await;
+
+    let desk = Desk::new(0, []).await;
+    desk.io.own_pointer.store(true, Ordering::Relaxed);
+    desk.begin(1).await;
+    desk.mouse(true);
+    desk.paused().await;
+}
+
+#[tokio::test]
 async fn auto_resume_is_off_unless_configured() {
     assert_eq!(ControlConfig::default().auto_resume_secs, 0);
     let desk = Desk::new(0, []).await;

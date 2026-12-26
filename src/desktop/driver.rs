@@ -178,6 +178,17 @@ pub(super) trait Driver: Clone + Send + Sync + 'static {
     fn focused_input(&self) -> impl Future<Output = Option<FocusedInput>> + Send {
         async { None }
     }
+    /// Press the control at the point without any pointer, where a click by
+    /// message has no effect. False when nothing was pressed.
+    fn press_control(&self, _point: (i32, i32)) -> Option<BoxFuture<'_, bool>> {
+        None
+    }
+    fn shares_mouse(&self) -> bool {
+        true
+    }
+    fn user_pointer(&self) -> Option<(i32, i32)> {
+        None
+    }
     fn caps(&self) -> Capabilities;
     fn capture_backend(&self) -> Option<&'static str> {
         None
@@ -687,6 +698,18 @@ impl<D: Driver> Action<'_, D> {
                         return Err(DesktopError::Cancelled);
                     }
                     self.preflight().await?;
+                    if *count == 1
+                        && *button == MouseButton::Left
+                        && let Some(press) = self.driver.press_control(target)
+                    {
+                        // Cancelling now cannot tell whether the press arrived.
+                        self.dispatched();
+                        if press.await {
+                            break;
+                        }
+                        self.resolve_current(id)?;
+                        self.preflight().await?;
+                    }
                     self.driver.click_count(i);
                     self.set(Held::Button(*button), true)?;
                     let pressed = Instant::now();
@@ -978,6 +1001,13 @@ impl<D: Driver> DesktopBackend for D {
     }
     fn focused_input(&self) -> BoxFuture<'_, Option<FocusedInput>> {
         Box::pin(Driver::focused_input(self))
+    }
+
+    fn shares_mouse(&self) -> bool {
+        Driver::shares_mouse(self)
+    }
+    fn user_pointer(&self) -> Option<(i32, i32)> {
+        Driver::user_pointer(self)
     }
 
     fn release_all_inputs(&self) -> BoxFuture<'_, Result<(), DesktopError>> {

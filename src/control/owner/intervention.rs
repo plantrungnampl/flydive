@@ -322,7 +322,10 @@ impl Owner {
                 let Some(pointer) = frame.pointer else {
                     return false;
                 };
-                pointer.point
+                self.desktop
+                    .user_pointer()
+                    .and_then(|(x, y)| NormPoint::from_pixel(frame.bounds, x, y).ok())
+                    .unwrap_or(pointer.point)
             }
             (InputUse::Pointing(_), Some(F8Edge::Down), _) => return true,
             (InputUse::Pointing(cue), _, InputKind::Motion { dx, dy })
@@ -502,7 +505,8 @@ impl Owner {
                     if moved && let Some(pending) = &self.pending {
                         pending.pointer_moved();
                     }
-                    moved && !self.approved_and_unsent()
+                    // With our own pointer, the user can keep using the mouse.
+                    moved && !self.approved_and_unsent() && self.desktop.shares_mouse()
                 } else {
                     if let Some(pending) = &self.pending {
                         pending.pointer_moved();

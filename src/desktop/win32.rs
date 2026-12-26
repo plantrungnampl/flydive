@@ -4,6 +4,7 @@ mod focus;
 pub(crate) mod gdi;
 mod input;
 mod launcher;
+mod pointer;
 
 use std::{
     io,
@@ -14,10 +15,13 @@ use std::{
 use windows_sys::{
     Win32::{
         Foundation::{
-            GetLastError, HANDLE, HWND, LPARAM, RECT, SetLastError, WAIT_ABANDONED, WAIT_OBJECT_0,
-            WAIT_TIMEOUT,
+            GetLastError, HANDLE, HWND, LPARAM, POINT, RECT, SetLastError, WAIT_ABANDONED,
+            WAIT_OBJECT_0, WAIT_TIMEOUT,
         },
-        Graphics::Gdi::{EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFOEXW},
+        Graphics::Gdi::{
+            EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITOR_DEFAULTTONEAREST,
+            MONITORINFOEXW, MonitorFromPoint,
+        },
         UI::{
             HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
             Input::KeyboardAndMouse::{GetAsyncKeyState, IsWindowEnabled, VK_LBUTTON, VK_RBUTTON},
@@ -31,6 +35,7 @@ use super::*;
 pub(super) use focus::{excluded_class, foreground_identity};
 use gdi::{Dib, PhysicalPixels};
 pub(crate) use input::{ReviewScrollHit, is_own_input, take_overlay_press, take_overlay_wheel};
+pub(crate) use pointer::DRAW_POINTER;
 
 pub(crate) const PILL_PROPERTY: PCWSTR = w!("FlyDive.Pill");
 /// Published by the HUD only for a displayed scrollable trusted card.
@@ -60,6 +65,8 @@ pub struct Win32Desktop {
     scroll_owners: Arc<Mutex<input::ScrollOwners>>,
     launcher: Arc<launcher::Launcher>,
     semantics: Option<Arc<semantic::SemanticCoordinator>>,
+    /// None moves the system pointer instead.
+    pointer: Option<Arc<pointer::Pointer>>,
 }
 
 fn backend(error: io::Error) -> DesktopError {
@@ -87,6 +94,7 @@ impl Win32Desktop {
             scroll_owners: Arc::default(),
             launcher: Arc::new(launcher::Launcher::discover()),
             semantics: semantic::platform(Instant::now()).map(Arc::new),
+            pointer: None,
         };
         desktop.monitors()?;
         // Probe the actual input desktop. A service may have display metrics
@@ -99,6 +107,14 @@ impl Win32Desktop {
         }) && error.kind() != io::ErrorKind::WouldBlock
         {
             return Err(DesktopError::Unavailable(error.to_string()));
+        }
+        Ok(desktop)
+    }
+
+    pub fn with_settings(settings: &crate::config::ControlSettings) -> Result<Self, DesktopError> {
+        let mut desktop = Self::new()?;
+        if settings.pointer == crate::config::PointerMode::Virtual {
+            desktop.pointer = Some(Arc::default());
         }
         Ok(desktop)
     }
@@ -164,6 +180,20 @@ fn monitor_info(monitor: HMONITOR) -> Result<MonitorInfo, DesktopError> {
         primary: info.monitorInfo.dwFlags & MONITORINFOF_PRIMARY != 0,
         work_area: Some(rect(info.monitorInfo.rcWork)),
     })
+}
+
+/// The display scale at a physical pixel.
+pub(crate) fn scale_at((x, y): (i32, i32)) -> f32 {
+    let (mut dpi, mut vertical) = (0, 0);
+    let result = unsafe {
+        let monitor = MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST);
+        GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut vertical)
+    };
+    if result < 0 || dpi == 0 {
+        1.
+    } else {
+        dpi as f32 / 96.
+    }
 }
 
 #[link(name = "kernel32")]
@@ -458,7 +488,28 @@ impl Driver for Win32Desktop {
         self.semantics.as_ref()?.focused_input().await.ok()?
     }
 
+    fn press_control(&self, point: (i32, i32)) -> Option<BoxFuture<'_, bool>> {
+        use semantic::SemanticProvider;
+        let window = self.pointer.as_ref()?.pressable(point)?;
+        let provider = self.semantics.as_ref()?;
+        Some(Box::pin(async move {
+            provider.press_at(point, window).await.unwrap_or(false)
+        }))
+    }
+
+    fn shares_mouse(&self) -> bool {
+        self.pointer.as_ref().is_none_or(|p| p.shares_mouse())
+    }
+
+    fn user_pointer(&self) -> Option<(i32, i32)> {
+        let point = PhysicalPixels::enter().ok()?.cursor().ok()?;
+        Some((point.x, point.y))
+    }
+
     fn pointer(&self) -> Result<Option<(i32, i32, bool, bool)>, DesktopError> {
+        if let Some(own) = self.pointer.as_ref().and_then(|p| p.position()) {
+            return Ok(Some(own));
+        }
         let pixels = PhysicalPixels::enter().map_err(backend)?;
         let point = pixels.cursor().map_err(backend)?;
         let swapped = input::buttons_swapped();
@@ -478,19 +529,31 @@ impl Driver for Win32Desktop {
     }
 
     fn move_to(&self, x: i32, y: i32) -> Result<(), DesktopError> {
-        input::move_to(x, y)
+        match &self.pointer {
+            Some(pointer) => pointer.move_to((x, y)),
+            None => input::move_to(x, y),
+        }
     }
 
     fn button(&self, button: MouseButton, pressed: bool) -> Result<(), DesktopError> {
-        input::button(button, pressed)
+        match &self.pointer {
+            Some(pointer) => pointer.button(button, pressed),
+            None => input::button(button, pressed),
+        }
     }
 
     fn click_count(&self, count: u8) {
+        if let Some(pointer) = &self.pointer {
+            pointer.click_count(count);
+        }
         input::click_count(count)
     }
 
     fn wheel(&self, delta: i32) -> Result<(), DesktopError> {
-        input::wheel(delta)
+        match &self.pointer {
+            Some(pointer) => pointer.wheel(delta),
+            None => input::wheel(delta),
+        }
     }
 
     fn key(&self, key: &str, pressed: bool) -> Result<(), DesktopError> {
