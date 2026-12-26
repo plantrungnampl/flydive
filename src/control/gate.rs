@@ -585,6 +585,7 @@ pub(super) fn details(
             application,
             display: None,
             effect: None,
+            again: false,
         });
     }
     let target_text = |t: &Target| match t {
@@ -599,6 +600,7 @@ pub(super) fn details(
             application: None,
             display: None,
             effect: None,
+            again: false,
         },
         Update::Block(block) => ReviewDetails {
             action: ReviewAction::Block {
@@ -608,6 +610,7 @@ pub(super) fn details(
             application: None,
             display: None,
             effect: None,
+            again: false,
         },
         Update::Ready(Action::Move { target }) => ReviewDetails {
             action: ReviewAction::Move,
@@ -615,6 +618,7 @@ pub(super) fn details(
             application: None,
             display: None,
             effect: None,
+            again: false,
         },
         Update::Ready(Action::Click {
             target,
@@ -629,6 +633,7 @@ pub(super) fn details(
             application: None,
             display: None,
             effect: None,
+            again: false,
         },
         Update::Ready(Action::Drag { from, to }) => ReviewDetails {
             action: ReviewAction::Drag,
@@ -638,6 +643,7 @@ pub(super) fn details(
             application: None,
             display: None,
             effect: None,
+            again: false,
         },
         Update::Ready(Action::Scroll { target, delta }) => ReviewDetails {
             action: ReviewAction::Scroll { delta: *delta },
@@ -645,6 +651,7 @@ pub(super) fn details(
             application: None,
             display: None,
             effect: None,
+            again: false,
         },
         Update::Ready(Action::Key { chord }) => ReviewDetails {
             action: ReviewAction::Key {
@@ -654,6 +661,7 @@ pub(super) fn details(
             application: None,
             display: None,
             effect: None,
+            again: false,
         },
         Update::Ready(Action::Text(text)) => ReviewDetails {
             action: ReviewAction::Text {
@@ -664,6 +672,7 @@ pub(super) fn details(
             application: None,
             display: None,
             effect: None,
+            again: false,
         },
         Update::Ready(Action::Wait(delay)) => ReviewDetails {
             action: ReviewAction::Wait {
@@ -673,6 +682,7 @@ pub(super) fn details(
             application: None,
             display: None,
             effect: None,
+            again: false,
         },
         Update::SemanticAction {
             intent,
@@ -699,6 +709,7 @@ pub(super) fn details(
                 target: Some(target.trim().to_owned()).filter(|s| !s.is_empty()),
                 display: None,
                 effect: Some(expected_effect.trim().to_owned()).filter(|s| !s.is_empty()),
+                again: false,
             }
         }
         _ => ReviewDetails {
@@ -710,6 +721,7 @@ pub(super) fn details(
             application: None,
             display: None,
             effect: None,
+            again: false,
         },
     };
     std::sync::Arc::new(d)

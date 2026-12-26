@@ -2752,6 +2752,7 @@ mod integration_tests {
                 application: None,
                 display: None,
                 effect: Some("long detail ".repeat(240)),
+                again: false,
             }),
         };
         let review = scene(PillState::Reviewing(prompt.clone()));

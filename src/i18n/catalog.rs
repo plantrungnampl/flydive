@@ -1200,6 +1200,16 @@ pub fn lookup(locale: Locale, key: MsgKey) -> &'static str {
             "Эффект: {effect}",
             "Wirkung: {effect}",
         ],
+        ReviewScreenChanged => [
+            "The screen changed. Please confirm again.",
+            "屏幕内容已变化，请再次确认。",
+            "画面が変わりました。もう一度確認してください。",
+            "화면이 바뀌었습니다. 다시 확인하세요.",
+            "La pantalla ha cambiado. Confirme de nuevo.",
+            "A tela mudou. Confirme novamente.",
+            "Экран изменился. Подтвердите ещё раз.",
+            "Der Bildschirm hat sich geändert. Bitte erneut bestätigen.",
+        ],
         ReviewClickHint => [
             "Click Confirm physically",
             "请手动点击确认",
@@ -5488,6 +5498,16 @@ pub fn lookup_ascii(locale: Locale, key: MsgKey) -> &'static str {
             "Efeito: {effect}",
             "Effekt: {effect}",
             "Wirkung: {effect}",
+        ],
+        ReviewScreenChanged => [
+            "The screen changed. Please confirm again.",
+            "Pingmu yi bianhua, qing zaici queren.",
+            "Gamen ga kawarimashita. Mou ichido kakunin shite kudasai.",
+            "Hwamyeoni bakkwieotseumnida. Dasi hwaginhaseyo.",
+            "La pantalla ha cambiado. Confirme de nuevo.",
+            "A tela mudou. Confirme novamente.",
+            "Ekran izmenilsya. Podtverdite eshche raz.",
+            "Der Bildschirm hat sich geaendert. Bitte erneut bestaetigen.",
         ],
         ReviewClickHint => [
             "Click Confirm physically",

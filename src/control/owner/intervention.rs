@@ -553,7 +553,8 @@ impl Owner {
     fn approved_and_unsent(&self) -> bool {
         self.pending.as_ref().map_or_else(
             || {
-                self.active_step.as_ref().is_some_and(|s| s.confirmed)
+                // A spent approval counts until its new card is up.
+                (self.reconfirmed > 0 || self.active_step.as_ref().is_some_and(|s| s.confirmed))
                     && self
                         .attempt
                         .as_ref()
@@ -622,7 +623,7 @@ impl Owner {
         }
     }
 
-    async fn present_or_report(&mut self) {
+    pub(super) async fn present_or_report(&mut self) {
         if let Err(error) = self.present().await {
             self.report_error(error);
         }

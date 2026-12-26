@@ -59,6 +59,8 @@ pub(super) struct Pending {
     settle: Arc<Settle>,
 }
 
+/// How often in a row a changed screen may ask about the same step again.
+const MAX_RECONFIRMS: u8 = 2;
 /// How long the pointer must rest after an approval before the last check.
 const POINTER_REST: Duration = Duration::from_millis(250);
 /// How long an approved step waits for the user's hands before it gives up.
@@ -91,6 +93,19 @@ impl Settle {
 impl Pending {
     pub(super) fn rechecking(&self) -> bool {
         self.rechecking
+    }
+
+    /// Where the outcome of this step goes once its card is settled.
+    pub(super) fn destination(&mut self) -> Destination {
+        Destination {
+            options: std::mem::take(&mut self.options),
+            still: matches!(self.update, Update::StillExport),
+            tool: self.tool.take(),
+            external: self.external,
+            exchange: self.exchange,
+            grant: self.grant.take(),
+            ..Destination::new(self.origin.clone())
+        }
     }
 
     pub(super) fn pointer_moved(&self) {
@@ -214,13 +229,15 @@ impl Owner {
         let mut work = self.work();
         work.capture_request = self.target_capture(&reply);
         let timeout = self.config.review_timeout;
+        let mut details = gate::details(&update, application);
+        Arc::make_mut(&mut details).again = self.reconfirmed > 0;
         let prompt = ReviewPrompt {
             presentation_id,
             review_id,
             // The overlay needs an absolute bound even during its first draw.
             // The owner only arms the operator timer when the pin is ready.
             deadline: work.ctx.deadline,
-            details: gate::details(&update, application),
+            details,
         };
         // Poll only while the card is idle. The owner still services takeover,
         // cancellation and the original deadline while AX is in flight.
@@ -334,6 +351,80 @@ impl Owner {
             self.respond(reply, Ok(message));
         }
         let _ = self.outcomes.send((approval.review_id(), outcome_result));
+    }
+
+    /// The model proposed this step for the user's own request, so it can be
+    /// told that the screen changed. Any other submitter gets a pause.
+    pub(super) fn model_step(&self, reply: &Destination) -> bool {
+        reply.tool.is_some()
+            && !reply.external
+            && !reply.still
+            && !self.instant_turn
+            && self.dialogue.is_some()
+    }
+
+    /// The same window is in front and only its surroundings or title changed.
+    /// A point inside a changed area may now mean something else.
+    fn may_ask_again(&self, pin: &ResolvedAction) -> bool {
+        let spatial = matches!(
+            pin.step,
+            ResolvedStep::Move(_)
+                | ResolvedStep::Click { .. }
+                | ResolvedStep::Drag { .. }
+                | ResolvedStep::Scroll { .. }
+        );
+        let drift = self
+            .attempt
+            .as_ref()
+            .and_then(|a| a.progress.lock().unwrap().drift);
+        self.reconfirmed < MAX_RECONFIRMS
+            && self.block.is_none()
+            && match drift {
+                Some(gate::Drift::WholeWindow | gate::Drift::WholeScreen) => true,
+                Some(gate::Drift::WindowTitle) => !spatial,
+                _ => false,
+            }
+    }
+
+    /// Close the spent approval and run the step through admission again, with
+    /// a fresh capture, a new attempt and a new card.
+    async fn ask_again(&mut self, approval: ReviewApproval, reply: Destination, update: Update) {
+        self.reconfirmed += 1;
+        let result = Ok(ResultMsg::Failed(
+            crate::ui_copy::ERR_DRIFT_CANCELLED.into(),
+        ));
+        if let Some(attempt) = &self.attempt {
+            attempt.refuse(RefusalCode::StaleTarget);
+        }
+        self.settle_attempt(&result);
+        let _ = self
+            .outcomes
+            .send((approval.review_id(), result.map_err(Arc::new)));
+        self.status.next_seq += 1;
+        self.status.state = Running;
+        self.present_or_report().await;
+        self.admit(update, reply);
+    }
+
+    /// Tell the model that an approved step was not carried out. The request
+    /// goes on, and the model proposes the step again if it still fits.
+    pub(super) async fn return_to_model(
+        &mut self,
+        approval: Option<ReviewApproval>,
+        reply: Destination,
+    ) {
+        self.reconfirmed = 0;
+        if let Some(attempt) = &self.attempt {
+            attempt.refuse(RefusalCode::StaleTarget);
+        }
+        self.status.state = Running;
+        self.status.review_id = None;
+        self.present_or_report().await;
+        self.finish_step(
+            reply,
+            approval,
+            Ok(ResultMsg::Failed(crate::ui_copy::ERR_STEP_NOT_DONE.into())),
+        );
     }
 
     pub(super) async fn reject_review(&mut self, reason: ReviewRejection) -> ResultMsg {
@@ -453,7 +544,7 @@ impl Owner {
         approval: ReviewApproval,
         result: Result<(), ControlError>,
     ) {
-        let pending = self
+        let mut pending = self
             .pending
             .take()
             .expect("recheck belongs to active review");
@@ -462,15 +553,7 @@ impl Owner {
             self.refuse_withdrawn(approval).await;
             return;
         }
-        let reply = Destination {
-            options: pending.options,
-            still: matches!(pending.update, Update::StillExport),
-            tool: pending.tool,
-            external: pending.external,
-            exchange: pending.exchange,
-            grant: pending.grant,
-            ..Destination::new(pending.origin)
-        };
+        let reply = pending.destination();
         self.status.review_id = None;
         let pin = pending
             .pin
@@ -516,6 +599,14 @@ impl Owner {
         };
         self.review_fact(approval.review_id(), ReviewDisposition::Rejected(reason));
         self.log_rejection(reason);
+        if reason.screen_changed() && self.model_step(&reply) {
+            if self.may_ask_again(&pin) {
+                self.ask_again(approval, reply, pending.update).await;
+            } else {
+                self.return_to_model(Some(approval), reply).await;
+            }
+            return;
+        }
         let mut node_refusal = None;
         if let Some(a) = &self.attempt {
             let code = a

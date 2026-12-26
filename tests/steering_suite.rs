@@ -19,7 +19,7 @@ use flydive::{
     desktop::{InputKind, MouseButton},
     i18n::MsgKey,
     models::{BrainEvent, ModelBundle, NoopDecider, brain},
-    overlay::OverlayEvent,
+    overlay::{OverlayEvent, ReviewActivation, ReviewPrompt},
 };
 use futures::{FutureExt, StreamExt, future::BoxFuture, stream::BoxStream};
 use serde_json::{Value, json};
@@ -823,4 +823,139 @@ async fn closing_the_idle_box_never_lets_a_confirmed_command_restart() {
         desk.assert_stays_paused().await;
         assert_eq!(desk.io.applied.lock().unwrap().len(), applied);
     }
+}
+
+fn enter() -> Value {
+    tool("key", json!({"chord": ["Enter"]}))
+}
+
+/// The Brain asks for Enter and its card is open.
+async fn enter_card() -> Desk {
+    let desk = Desk::new(1, [enter()]).await;
+    desk.control.command(FIRST.into()).await.unwrap();
+    until_state(&desk.control, SessionState::Reviewing).await;
+    desk
+}
+
+impl Desk {
+    fn applied(&self) -> usize {
+        self.io.applied.lock().unwrap().len()
+    }
+
+    /// Approve the open card after the screen behind it changed.
+    async fn approve_after_a_change(&self) -> (u64, u64) {
+        let card = self.io.last_review();
+        self.io.pixel.fetch_add(60, Ordering::Relaxed);
+        self.io.confirm(card.review_id);
+        (card.review_id, card.presentation_id)
+    }
+
+    async fn next_card(&self, old: (u64, u64)) -> ReviewPrompt {
+        until(|| self.io.last_review().presentation_id != old.1).await;
+        until_state(&self.control, SessionState::Reviewing).await;
+        self.io.last_review()
+    }
+}
+
+#[tokio::test]
+async fn a_changed_screen_asks_again_and_the_old_approval_is_spent() {
+    let desk = enter_card().await;
+    let old = desk.approve_after_a_change().await;
+    let card = desk.next_card(old).await;
+    assert_ne!(card.review_id, old.0);
+    assert!(card.details.again);
+    assert_eq!((desk.applied(), desk.chat.count()), (0, 1));
+
+    // Neither a late click nor the old numbers can approve the new card.
+    for (review_id, presentation_id) in
+        [old, (card.review_id, old.1), (old.0, card.presentation_id)]
+    {
+        desk.io
+            .hud
+            .push(OverlayEvent::ConfirmClicked(ReviewActivation {
+                review_id,
+                presentation_id,
+                verified_origin: true,
+            }));
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    until_state(&desk.control, SessionState::Reviewing).await;
+    assert_eq!(desk.applied(), 0);
+
+    desk.io.confirm(card.review_id);
+    let told = desk.chat.nth(2).await;
+    assert_eq!(desk.applied(), 1);
+    assert_paired(&told);
+    assert!(!text(&told).contains("Not done"));
+}
+
+#[tokio::test]
+async fn a_screen_that_keeps_changing_returns_the_step_to_the_model() {
+    let desk = enter_card().await;
+    for _ in 0..2 {
+        let old = desk.approve_after_a_change().await;
+        assert!(desk.next_card(old).await.details.again);
+    }
+    desk.approve_after_a_change().await;
+    let told = desk.chat.nth(2).await;
+    assert_paired(&told);
+    assert!(text(&told).contains("Not done") && has_image(&told));
+    let status = desk.control.status().await.unwrap();
+    assert_eq!(
+        (status.state, status.pause_cause),
+        (SessionState::Running, None)
+    );
+    assert_eq!(desk.applied(), 0);
+}
+
+#[tokio::test]
+async fn another_window_returns_the_step_to_the_model_without_a_new_card() {
+    let desk = enter_card().await;
+    let card = desk.io.last_review();
+    desk.io.window.store(9, Ordering::Relaxed);
+    desk.io.confirm(card.review_id);
+    assert!(text(&desk.chat.nth(2).await).contains("Not done"));
+    assert_eq!(desk.io.last_review().presentation_id, card.presentation_id);
+    assert_eq!(
+        desk.control.status().await.unwrap().state,
+        SessionState::Running
+    );
+    assert_eq!(desk.applied(), 0);
+}
+
+// The pointer is still on its way from Confirm while the new card is drawn.
+#[tokio::test]
+async fn motion_does_not_pause_while_the_new_card_is_prepared() {
+    let desk = enter_card().await;
+    let old = desk.approve_after_a_change().await;
+    let card = async {
+        desk.next_card(old).await;
+    };
+    let moving = async {
+        loop {
+            desk.nudge();
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            assert_eq!(desk.control.status().await.unwrap().pause_cause, None);
+        }
+    };
+    tokio::select! {
+        () = card => {}
+        () = moving => {}
+    }
+    assert_eq!(desk.applied(), 0);
+}
+
+#[tokio::test]
+async fn a_target_lost_at_the_last_check_returns_the_step_to_the_model() {
+    let desk = enter_card().await;
+    let lost = flydive::desktop::CheckResult::Changed;
+    desk.io.preflight.lock().unwrap().push_back(lost);
+    desk.io.confirm(desk.io.last_review().review_id);
+    assert!(text(&desk.chat.nth(2).await).contains("Not done"));
+    let status = desk.control.status().await.unwrap();
+    assert_eq!(
+        (status.state, status.pause_cause),
+        (SessionState::Running, None)
+    );
+    assert_eq!(desk.applied(), 0);
 }

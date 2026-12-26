@@ -115,6 +115,8 @@ pub(super) struct Owner {
     hint_repaint: Option<BoxFuture<'static, Result<(), OverlayError>>>,
     f8_down: bool,
     review_ctrl: bool,
+    /// New cards in a row for one step whose approval no longer fitted the screen.
+    reconfirmed: u8,
     status: ControlStatus,
     events: broadcast::Sender<SessionEvent>,
     job: Option<Job>,
@@ -304,6 +306,7 @@ impl Owner {
             hint_repaint: None,
             f8_down: false,
             review_ctrl: false,
+            reconfirmed: 0,
             events,
             status: ControlStatus {
                 supervision: None,
@@ -1246,6 +1249,16 @@ impl Owner {
                 Err(error) => self.finish_step(reply, None, Err(error)),
             },
             Completion::Proposed(reply, result) => {
+                if self.reconfirmed > 0
+                    && let Err(error) = &result
+                    && (matches!(error, ControlError::InvalidRequest(_))
+                        || matches!(error, ControlError::ReviewRejected(r) if r.screen_changed()))
+                {
+                    let mut pending = self.pending.take().expect("active proposal");
+                    let reply = pending.destination();
+                    self.return_to_model(None, reply).await;
+                    return;
+                }
                 let result = result.map(|pin| {
                     // Both the trusted presentation and its HUD update have returned.
                     let pending = self.pending.as_mut().expect("active proposal");
@@ -1324,6 +1337,13 @@ impl Owner {
                 }
                 let code = self.attempt.as_ref().and_then(|a| a.progress.lock().unwrap().refusal);
                 if approval.is_some() && code == Some(RefusalCode::StaleTarget) {
+                    let unsent = self.attempt.as_ref().is_some_and(|a| {
+                        a.progress.lock().unwrap().dispatch == DispatchDisposition::NotDispatched
+                    });
+                    if unsent && self.model_step(&reply) {
+                        self.return_to_model(approval, reply).await;
+                        return;
+                    }
                     let failure = self.reject_review(ReviewRejection::TargetChanged).await;
                     self.finish_step(reply, approval, Ok(failure));
                     return;
@@ -1692,6 +1712,7 @@ impl Owner {
             }
         }
         self.status.next_seq += 1;
+        self.reconfirmed = 0;
         if matches!(update, Update::Ready(Action::Stop) | Update::Cancelled(_)) {
             let state = if matches!(update, Update::Cancelled(_)) {
                 Paused
@@ -1808,9 +1829,12 @@ impl Owner {
         }
         ControlValidation::normalize(&mut update);
         self.active_command = reply.active_tool();
+        // Asking again about one step is neither a repetition nor optional.
+        let must_ask = self.reconfirmed > 0;
         let admission = admission::SafetyAdmission {
             review_id: self.status.next_seq - 1,
-            repeated: reply.tool.is_some()
+            repeated: !must_ask
+                && reply.tool.is_some()
                 && effect(&update).is_actuation()
                 && self.repeats.blocks(&update),
             visual_context: self.last.is_none()
@@ -1830,6 +1854,11 @@ impl Owner {
                 TextEntryEvidence::with_probe(admission.decide(&update, &mut work)).await
             }
             .await;
+            if must_ask && matches!(result, Ok(AdmissionDecision::Allow)) {
+                result = Ok(AdmissionDecision::Review {
+                    review_id: admission.review_id,
+                });
+            }
             // Settle the previous deferred comparison against this action's
             // pre-frame. Its post-frame must count only toward the current input.
             if outstanding

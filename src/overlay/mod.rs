@@ -908,6 +908,8 @@ pub struct ReviewDetails {
     pub application: Option<String>,
     pub display: Option<u32>,
     pub effect: Option<String>,
+    /// The screen changed after an approval, which is therefore spent.
+    pub again: bool,
 }
 
 impl ReviewDetails {
@@ -922,6 +924,7 @@ impl ReviewDetails {
             application: None,
             display: None,
             effect: None,
+            again: false,
         })
     }
 

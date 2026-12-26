@@ -191,13 +191,19 @@ fn review_text(
         });
     }
     let mut lines = Vec::new();
+    if d.again {
+        lines.push(c.text(ReviewScreenChanged).to_owned());
+    }
     if !context.is_empty() {
         lines.push(context.join("  ·  "));
     }
     if let Some(effect) = d.effect.as_deref().map(line).filter(|s| !s.is_empty()) {
         lines.push(c.text(ReviewEffect).replace("{effect}", &effect));
     }
-    lines.push(c.text(ReviewClickHint).to_owned());
+    // The Windows buttons name their keys instead.
+    if !cfg!(windows) {
+        lines.push(c.text(ReviewClickHint).to_owned());
+    }
     (title, lines.join("\n"))
 }
 
@@ -895,6 +901,7 @@ mod tests {
             target: None,
             display: None,
             effect: None,
+            again: false,
         };
         let c = I18nCatalog::new(crate::i18n::Locale::De);
         let (_, body) = review_text(c, &details, None);

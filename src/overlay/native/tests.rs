@@ -3556,6 +3556,7 @@ fn long_review(
             application: None,
             display: None,
             effect: Some((1..=60).map(|n| format!("Test line {n}\n")).collect()),
+            again: false,
         }),
     };
     let review = Scene {
@@ -3588,10 +3589,14 @@ fn tall_review_scrolls_by_whole_lines_through_the_confirmation_hint() {
     assert!(card.overflow > 0);
     assert_eq!(vp.height % line_h, 0);
     assert_eq!(vp.height + card.overflow, card.summary.height);
-    assert!(
-        card.detail
-            .ends_with("Test line 60\nClick Confirm physically")
-    );
+    // The Windows card takes Enter as well, and its buttons say so.
+    let (end, accept) = if cfg!(windows) {
+        ("Test line 60", "Confirm (Enter)")
+    } else {
+        ("Test line 60\nClick Confirm physically", "Confirm")
+    };
+    assert!(card.detail.ends_with(end));
+    assert_eq!(card.accept, accept);
 
     // Compare each visible pixel with the corresponding rows of an uncut card.
     let mut renderer = Renderer::new();

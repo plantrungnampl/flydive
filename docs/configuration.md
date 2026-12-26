@@ -125,6 +125,8 @@ On Windows the command box is a native text field, so selection, Ctrl+A/C/X/V/Z,
 
 Closing the command box, for example by clicking outside it, returns FlyDive to ready when no command was running. If opening the box interrupted a command or a Confirm card, FlyDive pauses instead and waits for Resume.
 
+Approve a Confirm card with its button. On Windows, Enter works too once the card has been on screen for 0.7 seconds and you have not just typed something else. Esc cancels. After you approve, you can move the mouse: FlyDive waits until it rests, then looks at the screen again. If you keep moving it for 3 seconds, FlyDive pauses. If the screen changed in the meantime, nothing is carried out. FlyDive shows a new card for the same step, at most twice in a row, or asks the model to look again.
+
 CLI HUD overrides (per invocation):
 - `--hud auto`: falls back gracefully without failing when no overlay surface is available (disclosed in host status).
 - `--hud-monitor <ID>`: overrides `[ui] hud_monitor` for the invocation.

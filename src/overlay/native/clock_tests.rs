@@ -509,6 +509,7 @@ async fn trusted_scroll_expires_with_the_displayed_review_and_never_moves_decisi
             application: None,
             display: None,
             effect: Some("Check the destination. ".repeat(160)),
+            again: false,
         }),
     };
     let mut scene = h.scene.clone().unwrap();

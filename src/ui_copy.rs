@@ -13,6 +13,8 @@ pub const PLACEHOLDER_INPUT: &str = "Ask FlyDive to do something...";
 pub const HINT_DOUBLE_ESC: &str = "Double-Esc to stop";
 pub const FMT_AUTO_CANCEL: &str = "Cancels in {}s";
 pub const ERR_MISSING_ENV: &str = "Missing environment variable {} for profile '{}'. Set it in your shell or ~/.config/flydive/env.";
+/// For the model. The user approved this step, but it was not carried out.
+pub const ERR_STEP_NOT_DONE: &str = "Not done. The screen changed before this approved step was carried out. Look at the screen again, then propose the step again only if it is still right.";
 pub const ERR_DRIFT_CANCELLED: &str = "Screen changed before confirm. Action cancelled.";
 pub const ERR_MCP_BLOCKED: &str = "Action rejected: session is currently {}.";
 pub const ERR_REVIEW_UNAVAILABLE: &str =

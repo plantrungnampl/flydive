@@ -643,6 +643,14 @@ pub enum ReviewRejection {
 }
 
 impl ReviewRejection {
+    /// The approval no longer fits what is on screen. Nothing else is wrong.
+    pub(crate) fn screen_changed(self) -> bool {
+        matches!(
+            self,
+            Self::FocusChanged | Self::DisplayChanged | Self::TargetChanged
+        )
+    }
+
     pub(crate) fn code(self) -> &'static str {
         match self {
             Self::FocusChanged => "focus_changed",

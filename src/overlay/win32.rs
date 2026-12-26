@@ -1064,6 +1064,7 @@ mod tests {
                 display: None,
                 // The card grows to the real screen, so overflow a tall one.
                 effect: Some("long detail ".repeat(1500)),
+                again: false,
             }),
             deadline: Instant::now() + Duration::from_secs(30),
         };
