@@ -12,15 +12,11 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - run: dotnet build probe/probe.csproj -c Release -o out
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo build --locked --example e2e
-      - shell: bash
-        run: mkdir -p result && ./target/debug/examples/e2e.exe > result/log.txt 2>&1
-        timeout-minutes: 4
       - shell: bash
         run: |
-          for t in only_windows_that own_pointer; do cargo test --locked --test native_win32_suite $t > t.txt 2>&1; echo "=== test $t" >> result/log.txt; tail -40 t.txt >> result/log.txt; done
+          mkdir -p result; echo "=== test" > result/log.txt
+          CARGO_TERM_COLOR=never cargo test --locked --test native_win32_suite own_pointer -- --nocapture 2>&1 | tail -40 >> result/log.txt
       - if: always()
         shell: pwsh
         run: |
