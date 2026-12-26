@@ -229,6 +229,8 @@ impl Owner {
         }
         // Editing revokes authority and cancels the turn. Only its recipient survives.
         if self.status.state != Editing {
+            // Decide before the interruption below clears the evidence.
+            self.idle_edit = self.idle();
             self.remote.edit_destination = self
                 .remote
                 .registry
@@ -239,6 +241,27 @@ impl Owner {
                 });
         }
         self.interrupt(Editing).await
+    }
+
+    // Any doubt counts as work. An open microphone and the dormant dialogue of
+    // a finished command do not.
+    fn idle(&self) -> bool {
+        matches!(self.status.state, Ready | Listening)
+            && self.input_use == InputUse::Free
+            && self.held.clear()
+            && self.authority.current_owner().is_none()
+            && self.browser_check.is_none()
+            && self.turn.is_none()
+            && self.command_origin.is_none()
+            && self.job.is_none()
+            && self.pending.is_none()
+            && self.block.is_none()
+            && self.attempt.is_none()
+            && self.holding.is_none()
+            && self.playback.is_none()
+            && self.dialogue.as_ref().is_none_or(|brain| brain.dormant)
+            && !self.remote.active()
+            && self.remote.inflight.is_none()
     }
 
     pub(super) async fn resume(&mut self) -> Result<(), ControlError> {

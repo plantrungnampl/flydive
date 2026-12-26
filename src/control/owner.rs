@@ -150,6 +150,8 @@ pub(super) struct Owner {
     review_observation: Option<u64>,
     instant_turn: bool,
     command_origin: Option<CommandOrigin>,
+    /// The open command box interrupted no work, so closing it need not pause.
+    idle_edit: bool,
     command_acted: bool,
     report: CommandReport,
     terminal: Option<Reply<CommandReport>>,
@@ -344,6 +346,7 @@ impl Owner {
             review_observation: None,
             instant_turn: false,
             command_origin: None,
+            idle_edit: false,
             command_acted: false,
             report: CommandReport::default(),
             session_tag: crate::logging::session_tag(),
@@ -907,7 +910,8 @@ impl Owner {
                 let _ = self.begin_edit().await;
             }
             OverlayEvent::CancelEdit => {
-                if self.status.state == Editing {
+                if self.status.state == Editing && !(self.idle_edit && self.resume().await.is_ok())
+                {
                     let _ = self.interrupt(Paused).await;
                 }
             }

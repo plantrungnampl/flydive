@@ -522,6 +522,8 @@ async fn the_final_answer_stays_until_a_newer_answer_replaces_it() {
     hud.io.hud.push(OverlayEvent::BeginEdit);
     until(|| hud.last().0.pill == PillState::Editing).await;
     hud.io.hud.push(OverlayEvent::CancelEdit);
+    until(|| hud.last().0.pill == PillState::Ready).await;
+    control.pause().await.unwrap();
     until(|| hud.last().0.pill == PillState::Paused).await;
     control.resume().await.unwrap();
     assert_eq!(answers(&hud).len(), 1);

@@ -122,6 +122,8 @@ The answer label shows the first 600 characters of the last answer. It stays unt
 
 On Windows the command box is a native text field, so selection, Ctrl+A/C/X/V/Z, word movement, and input methods work as in other programs. It keeps an unsent draft when it closes, and empties only when the command starts. The draft stays in memory: it is not logged, saved, or sent before you submit it.
 
+Closing the command box, for example by clicking outside it, returns FlyDive to ready when no command was running. If opening the box interrupted a command or a Confirm card, FlyDive pauses instead and waits for Resume.
+
 CLI HUD overrides (per invocation):
 - `--hud auto`: falls back gracefully without failing when no overlay surface is available (disclosed in host status).
 - `--hud-monitor <ID>`: overrides `[ui] hud_monitor` for the invocation.

@@ -721,18 +721,142 @@ async fn double_escape_ignores_synthetic_keys_and_escapes_outside_the_window() {
 }
 
 #[tokio::test]
-async fn cancelling_pill_edit_pauses_and_discards_late_submission() {
+async fn cancelling_an_idle_edit_returns_to_ready_and_discards_late_submission() {
+    let io = Arc::new(Harness::default());
+    let control = io.start().await;
+    io.hud.push(OverlayEvent::BeginEdit);
+    until_state(&control, SessionState::Editing).await;
+    // The click outside reaches FlyDive as input and as a lost focus.
+    io.physical(click(true));
+    io.hud.push(OverlayEvent::CancelEdit);
+    until_left_editing(&control, SessionState::Ready).await;
+    io.physical(click(true));
+    io.hud.push(OverlayEvent::SubmitCommand("stale".into()));
+    let status = control.status().await.unwrap();
+    assert_eq!(status.state, SessionState::Ready);
+    assert_eq!(status.pause_cause, None);
+    assert!(io.brains.lock().unwrap().is_empty());
+
+    // A finished command leaves its idle dialogue behind. That is not work.
+    control.command("first".into()).await.unwrap();
+    until_state(&control, SessionState::Running).await;
+    until_inputs(&io, 2).await;
+    io.brains.lock().unwrap()[0]
+        .1
+        .unbounded_send(BrainEvent::Finished)
+        .unwrap();
+    until_state(&control, SessionState::Ready).await;
+    io.hud.push(OverlayEvent::BeginEdit);
+    until_state(&control, SessionState::Editing).await;
+    io.hud.push(OverlayEvent::CancelEdit);
+    until_left_editing(&control, SessionState::Ready).await;
+    // Authority is usable again without Resume.
+    submit(&control, Update::Begin(Kind::Action)).await.unwrap();
+}
+
+#[tokio::test]
+async fn cancelling_an_edit_that_interrupted_work_still_pauses() {
+    // A model command.
+    let io = Arc::new(Harness::default());
+    let control = io.start().await;
+    control.command("first".into()).await.unwrap();
+    until_state(&control, SessionState::Running).await;
+    io.hud.push(OverlayEvent::BeginEdit);
+    until_state(&control, SessionState::Editing).await;
+    // Opening the box again must not forget the command it stopped.
+    io.hud.push(OverlayEvent::BeginEdit);
+    io.hud.push(OverlayEvent::CancelEdit);
+    until_left_editing(&control, SessionState::Paused).await;
+
+    // Work that a client submitted.
+    let io = Arc::new(Harness::default());
+    let control = io.start().await;
+    submit(&control, Update::Begin(Kind::Action)).await.unwrap();
+    io.hud.push(OverlayEvent::BeginEdit);
+    until_state(&control, SessionState::Editing).await;
+    io.hud.push(OverlayEvent::CancelEdit);
+    until_left_editing(&control, SessionState::Paused).await;
+
+    // An action that waits on its Confirm card.
+    let io = Arc::new(Harness::default());
+    let control = io.start().await;
+    let waiting = tokio::spawn({
+        let control = control.clone();
+        async move {
+            submit(
+                &control,
+                Update::Ready(Action::Key {
+                    chord: vec!["Delete".into()],
+                }),
+            )
+            .await
+        }
+    });
+    until_state(&control, SessionState::Reviewing).await;
+    io.hud.push(OverlayEvent::BeginEdit);
+    until_state(&control, SessionState::Editing).await;
+    io.hud.push(OverlayEvent::CancelEdit);
+    until_left_editing(&control, SessionState::Paused).await;
+    let _ = waiting.await.unwrap();
+    assert!(io.applied.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_command_that_starts_as_the_box_closes_keeps_every_way_to_pause() {
+    // Submitted just before the focus is lost.
+    let io = Arc::new(Harness::default());
+    let control = io.start().await;
+    io.hud.push(OverlayEvent::BeginEdit);
+    until_state(&control, SessionState::Editing).await;
+    io.hud.push(OverlayEvent::SubmitCommand("go".into()));
+    io.hud.push(OverlayEvent::CancelEdit);
+    until_state(&control, SessionState::Running).await;
+    io.physical(click(true));
+    until_state(&control, SessionState::Paused).await;
+
+    // Started by someone else just after the box closes. The click that closed
+    // the box may arrive last, and then it pauses.
     let io = Arc::new(Harness::default());
     let control = io.start().await;
     io.hud.push(OverlayEvent::BeginEdit);
     until_state(&control, SessionState::Editing).await;
     io.hud.push(OverlayEvent::CancelEdit);
+    until_left_editing(&control, SessionState::Ready).await;
+    control.command("go".into()).await.unwrap();
+    until_state(&control, SessionState::Running).await;
+    io.physical(click(true));
     until_state(&control, SessionState::Paused).await;
-    io.hud.push(OverlayEvent::ResumeClicked);
-    until_state(&control, SessionState::Ready).await;
-    io.hud.push(OverlayEvent::SubmitCommand("stale".into()));
-    assert_eq!(control.status().await.unwrap().state, SessionState::Ready);
-    assert!(io.brains.lock().unwrap().is_empty());
+
+    // Escape still pauses an idle session, and twice still stops it.
+    let io = Arc::new(Harness::default());
+    let control = io.start().await;
+    io.hud.push(OverlayEvent::BeginEdit);
+    until_state(&control, SessionState::Editing).await;
+    io.physical(key("Escape"));
+    until_state(&control, SessionState::Paused).await;
+    io.hud.push(OverlayEvent::CancelEdit);
+    io.physical(key("Escape"));
+    until_state(&control, SessionState::Terminated).await;
+}
+
+fn click(pressed: bool) -> InputKind {
+    InputKind::Button {
+        button: MouseButton::Left,
+        pressed,
+        on_overlay: false,
+    }
+}
+
+// Every state after Editing is final here, so a wrong one fails at once.
+async fn until_left_editing(control: &ControlHandle, expected: SessionState) {
+    timeout(Duration::from_secs(2), async {
+        while control.status().await.unwrap().state == SessionState::Editing {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(control.status().await.unwrap().state, expected);
 }
 
 #[tokio::test]
