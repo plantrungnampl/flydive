@@ -8,6 +8,7 @@ External evaluators, external surface adapters, and the out-of-process UIA helpe
 
 - Child processes start suspended, are assigned to the Job Object (`CreateJobObjectW` + `SetInformationJobObject` + `AssignProcessToJobObject`) before resuming, and run with a cleared environment allowlist.
 - Closing or cancelling the supervisor terminates the entire job (`TerminateJobObject`), reaping both the leader process and any descendants holding stdout/stderr handles so pipe reads never hang.
+- When `[policy.external]` is configured, each session starts one harmless `cmd.exe` before it accepts commands. The first child process can take hundreds of milliseconds to start, which would count against the evaluator's unchanged `250 ms` limit. The evaluator itself runs only for real decisions.
 
 ## Out-of-process UIA semantic snapshot (`flydive.exe --flydive-uia-helper`)
 

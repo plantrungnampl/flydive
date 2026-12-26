@@ -309,6 +309,10 @@ async fn gate_02_evaluator_escalates(path: Path) {
     let rig = fake_rig(path, config, desktop.clone()).await;
     let client = rig.register().await.client_scope;
     rig.observe(client).await;
+    assert!(
+        adapter::entries(dir.path()).is_empty(),
+        "the evaluator must run only for a real decision"
+    );
     let outcome = rig.submit(click(1)).await;
     assert!(
         !adapter::entries(dir.path()).is_empty(),

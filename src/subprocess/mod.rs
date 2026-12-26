@@ -174,6 +174,20 @@ pub fn shutdown() {
     }
 }
 
+/// The first child this process starts can take hundreds of milliseconds on
+/// Windows, longer than `STATELESS_TIMEOUT`. Start a harmless one beforehand.
+/// Failure is not fatal: a slow evaluator is still refused.
+#[cfg(windows)]
+pub async fn warm_up() -> Result<(), HelperError> {
+    let root = std::env::var_os("SystemRoot").ok_or(HelperError::SpawnFailed)?;
+    let cmd = PathBuf::from(root).join(r"System32\cmd.exe");
+    let mut config = HelperConfig::new(HelperKind::PolicyEvaluator, cmd, 0, 0);
+    config.args = ["/D", "/C", "exit"].map(Into::into).into();
+    config.timeout = ADAPTER_STARTUP_TIMEOUT;
+    OsSupervisor.spawn(config, CancellationToken::new()).await?;
+    Ok(())
+}
+
 struct Session {
     cancel: CancellationToken,
     failure: OnceLock<HelperError>,

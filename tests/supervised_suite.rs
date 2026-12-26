@@ -40,6 +40,12 @@ async fn helper_deadlines_and_cancelled_launches_preserve_the_public_contract() 
     }
 }
 
+#[cfg(windows)]
+#[tokio::test]
+async fn warm_up_starts_a_contained_child() {
+    flydive::subprocess::warm_up().await.unwrap();
+}
+
 #[cfg(unix)]
 mod unix {
     use super::*;

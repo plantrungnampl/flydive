@@ -1095,6 +1095,10 @@ impl ControlHandle {
             return Err(ControlError::InvalidRequest("adapter_unavailable".into()));
         }
         desktop.configure_exclusions(&config.privacy.excluded_apps)?;
+        #[cfg(windows)]
+        if config.policy.external.is_some() {
+            let _ = crate::subprocess::warm_up().await;
+        }
         let (controls, control_rx) = mpsc::channel(32);
         let (requests, request_rx) = mpsc::channel(32);
         // Subscribe synchronously so a broadcast backend cannot lose a stop

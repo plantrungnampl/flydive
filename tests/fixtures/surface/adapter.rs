@@ -157,12 +157,6 @@ pub fn worker_command(directory: &Path, case: &str) -> (String, Vec<String>) {
         let cmd = std::env::var_os("ComSpec")
             .map(|v| v.to_string_lossy().into_owned())
             .unwrap_or_else(|| "cmd.exe".into());
-        // Antivirus may scan this large executable when it first starts a child.
-        // Pay for that here, not inside the evaluator's 250 ms budget.
-        let warm = std::process::Command::new(&cmd)
-            .args(["/D", "/C", "exit"])
-            .status();
-        assert!(warm.unwrap().success());
         let worker = format!(
             "set FLYDIVE_FIXTURE_DIR={dir}&&set FLYDIVE_FIXTURE_CASE={case}&&cd /d {exe_dir}&&.\\{exe_name} --exact fixtures::adapter::wire_worker --ignored --nocapture 2>&1 1>NUL"
         );
