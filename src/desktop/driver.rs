@@ -179,8 +179,12 @@ pub(super) trait Driver: Clone + Send + Sync + 'static {
         async { None }
     }
     /// Press the control at the point without any pointer, where a click by
-    /// message has no effect. False when nothing was pressed.
-    fn press_control(&self, _point: (i32, i32)) -> Option<BoxFuture<'_, bool>> {
+    /// message has no effect. False when nothing was pressed, and an error when
+    /// that is not known.
+    fn press_control(
+        &self,
+        _point: (i32, i32),
+    ) -> Option<BoxFuture<'_, Result<bool, DesktopError>>> {
         None
     }
     fn shares_mouse(&self) -> bool {
@@ -710,7 +714,7 @@ impl<D: Driver> Action<'_, D> {
                     {
                         // Cancelling now cannot tell whether the press arrived.
                         self.dispatched();
-                        if press.await {
+                        if press.await? {
                             break;
                         }
                         self.resolve_current(id)?;

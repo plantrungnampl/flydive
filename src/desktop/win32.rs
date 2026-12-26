@@ -489,13 +489,14 @@ impl Driver for Win32Desktop {
         self.semantics.as_ref()?.focused_input().await.ok()?
     }
 
-    fn press_control(&self, point: (i32, i32)) -> Option<BoxFuture<'_, bool>> {
+    fn press_control(
+        &self,
+        point: (i32, i32),
+    ) -> Option<BoxFuture<'_, Result<bool, DesktopError>>> {
         use semantic::SemanticProvider;
         let window = self.pointer.as_ref()?.pressable(point)?;
         let provider = self.semantics.as_ref()?;
-        Some(Box::pin(async move {
-            provider.press_at(point, window).await.unwrap_or(false)
-        }))
+        Some(provider.press_at(point, window))
     }
 
     fn shares_mouse(&self) -> bool {

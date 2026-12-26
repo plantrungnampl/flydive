@@ -43,7 +43,7 @@ enum Route {
         command: u32,
     },
     System,
-    /// Our own HUD ignores our input.
+    /// Our own HUD, or a click that the window eats.
     Nothing,
 }
 
@@ -60,7 +60,8 @@ struct Borrowed {
 #[derive(Default)]
 struct State {
     at: Option<(i32, i32)>,
-    press: Option<Press>,
+    /// Every button that is down, the first press first.
+    presses: Vec<Press>,
     click: u8,
     borrowed: Option<Borrowed>,
     /// Counts loans, so that a new one cancels a return that still waits.
@@ -114,18 +115,20 @@ fn held(key: u16) -> bool {
     unsafe { GetAsyncKeyState(key.into()) < 0 }
 }
 
-fn key_state(button: Option<MouseButton>) -> u32 {
+fn key_state(presses: &[Press]) -> u32 {
     const MK_LBUTTON: u32 = 0x01;
     const MK_RBUTTON: u32 = 0x02;
     const MK_SHIFT: u32 = 0x04;
     const MK_CONTROL: u32 = 0x08;
     const MK_MBUTTON: u32 = 0x10;
-    let mut state = match button {
-        Some(MouseButton::Left) => MK_LBUTTON,
-        Some(MouseButton::Right) => MK_RBUTTON,
-        Some(MouseButton::Middle) => MK_MBUTTON,
-        None => 0,
-    };
+    let mut state = 0;
+    for press in presses {
+        state |= match press.button {
+            MouseButton::Left => MK_LBUTTON,
+            MouseButton::Right => MK_RBUTTON,
+            MouseButton::Middle => MK_MBUTTON,
+        };
+    }
     if held(VK_SHIFT) {
         state |= MK_SHIFT;
     }
@@ -136,19 +139,14 @@ fn key_state(button: Option<MouseButton>) -> u32 {
 }
 
 /// Queue a mouse message, with the point in the window's own coordinates.
-fn post(
-    window: HWND,
-    message: u32,
-    (x, y): (i32, i32),
-    button: Option<MouseButton>,
-) -> io::Result<()> {
+fn post(window: HWND, message: u32, (x, y): (i32, i32), presses: &[Press]) -> io::Result<()> {
     let mut point = POINT { x, y };
     if unsafe { ScreenToClient(window, &mut point) } == 0
         || unsafe {
             PostMessageW(
                 window,
                 message,
-                key_state(button) as WPARAM,
+                key_state(presses) as WPARAM,
                 pair(point.x, point.y),
             )
         } == 0
@@ -158,14 +156,22 @@ fn post(
     Ok(())
 }
 
-/// A real press activates the window first. False when Windows refuses.
-fn activate(target: &Under, message: u32) -> bool {
+/// What a press does to the window before the button message.
+enum Activation {
+    Ready,
+    /// The window wants the click only to bring it to the front.
+    Eaten,
+    Refused,
+}
+
+/// A real press activates the window first.
+fn activate(target: &Under, message: u32) -> Activation {
     // An open menu belongs to a window that must stay active.
     if window_class(target.root).as_deref() == Some("#32768")
         || unsafe { GetWindowLongW(target.root, GWL_EXSTYLE) } as u32 & WS_EX_NOACTIVATE != 0
         || unsafe { GetForegroundWindow() } == target.root
     {
-        return true;
+        return Activation::Ready;
     }
     let Some(answer) = ask(
         target.hit,
@@ -173,19 +179,22 @@ fn activate(target: &Under, message: u32) -> bool {
         target.root as WPARAM,
         pair(HTCLIENT as i32, message as i32),
     ) else {
-        return false;
+        return Activation::Refused;
     };
-    if [MA_NOACTIVATE, MA_NOACTIVATEANDEAT].contains(&(answer as u32)) {
-        return true;
-    }
+    let ready = match answer as u32 {
+        MA_NOACTIVATE => return Activation::Ready,
+        MA_NOACTIVATEANDEAT => return Activation::Eaten,
+        MA_ACTIVATEANDEAT => Activation::Eaten,
+        _ => Activation::Ready,
+    };
     unsafe { SetForegroundWindow(target.root) };
     let deadline = Instant::now() + FOREGROUND_WAIT;
     loop {
         if unsafe { GetForegroundWindow() } == target.root {
-            return true;
+            return ready;
         }
         if Instant::now() >= deadline {
-            return false;
+            return Activation::Refused;
         }
         std::thread::sleep(Duration::from_millis(5));
     }
@@ -222,9 +231,12 @@ fn route(target: &Under, point: (i32, i32), button: MouseButton, click: bool) ->
     if part == Some(HTCLIENT as isize)
         && target.input == MouseInput::Messages
         && (click || win32_plan::drags_by_message(&class))
-        && activate(target, message)
     {
-        return Route::Messages(target.hit as usize);
+        match activate(target, message) {
+            Activation::Ready => return Route::Messages(target.hit as usize),
+            Activation::Eaten => return Route::Nothing,
+            Activation::Refused => {}
+        }
     }
     Route::System
 }
@@ -267,12 +279,13 @@ impl State {
             .as_ref()
             .map_or(Route::System, |target| route(target, point, button, click));
         // Known before anything goes out, so that a failure is still released.
-        self.press = Some(Press { button, route });
+        self.presses.push(Press { button, route });
         match route {
             Route::Messages(window) => {
                 let window = window as HWND;
                 if self.click <= 1 {
-                    post(window, WM_MOUSEMOVE, point, None).map_err(backend)?;
+                    let before = &self.presses[..self.presses.len() - 1];
+                    post(window, WM_MOUSEMOVE, point, before).map_err(backend)?;
                 }
                 let twice = self.click.is_multiple_of(2)
                     && self.click > 0
@@ -281,7 +294,7 @@ impl State {
                     window,
                     win32_plan::button_message(button, true, twice),
                     point,
-                    Some(button),
+                    &self.presses,
                 )
                 .map_err(backend)
             }
@@ -294,15 +307,25 @@ impl State {
     }
 
     fn up(&mut self, button: MouseButton) -> Result<(), DesktopError> {
-        let Some(press) = self.press.as_ref().filter(|press| press.button == button) else {
+        let Some(index) = self.presses.iter().position(|p| p.button == button) else {
             return Ok(());
         };
+        // Put back when the release fails, so that it can be tried again.
+        let press = self.presses.remove(index);
+        let result = self.release(&press);
+        if result.is_err() && !matches!(press.route, Route::Command { .. }) {
+            self.presses.insert(index, press);
+        }
+        result
+    }
+
+    fn release(&self, press: &Press) -> Result<(), DesktopError> {
         let point = self.at.unwrap_or_default();
         let _pixels = PhysicalPixels::enter().map_err(backend)?;
         match press.route {
             Route::Messages(window) => {
-                let message = win32_plan::button_message(button, false, false);
-                match post(window as HWND, message, point, None) {
+                let message = win32_plan::button_message(press.button, false, false);
+                match post(window as HWND, message, point, &self.presses) {
                     // The press closed the window.
                     Err(error)
                         if error.raw_os_error() != Some(ERROR_INVALID_WINDOW_HANDLE as i32) =>
@@ -322,29 +345,26 @@ impl State {
                     )
                 } == 0
                 {
-                    let error = io::Error::last_os_error();
-                    self.press = None;
-                    return Err(backend(error));
+                    return Err(backend(io::Error::last_os_error()));
                 }
             }
-            Route::System => input::button(button, false)?,
+            Route::System => input::button(press.button, false)?,
             Route::Nothing => {}
         }
-        self.press = None;
         Ok(())
     }
 }
 
 impl Pointer {
     fn return_later(&self, state: &State) {
-        if state.borrowed.is_none() || state.press.is_some() {
+        if state.borrowed.is_none() || !state.presses.is_empty() {
             return;
         }
         let (shared, loan) = (self.0.clone(), state.loans);
         std::thread::spawn(move || {
             std::thread::sleep(RETURN_DELAY);
             let mut state = shared.lock().unwrap();
-            if state.loans == loan && state.press.is_none() {
+            if state.loans == loan && state.presses.is_empty() {
                 state.give_back();
             }
         });
@@ -354,14 +374,14 @@ impl Pointer {
     pub(super) fn position(&self) -> Option<(i32, i32, bool, bool)> {
         let state = self.0.lock().unwrap();
         let (x, y) = state.at?;
-        let held = |button| state.press.as_ref().is_some_and(|p| p.button == button);
+        let held = |button| state.presses.iter().any(|p| p.button == button);
         Some((x, y, held(MouseButton::Left), held(MouseButton::Right)))
     }
 
     /// Whether moving the mouse now would disturb what we do.
     pub(super) fn shares_mouse(&self) -> bool {
         let state = self.0.lock().unwrap();
-        state.press.is_some() || state.borrowed.is_some()
+        !state.presses.is_empty() || state.borrowed.is_some()
     }
 
     pub(super) fn click_count(&self, count: u8) {
@@ -375,22 +395,19 @@ impl Pointer {
         if let Some(draw) = DRAW_POINTER.lock().unwrap().clone() {
             draw(point);
         }
-        match state
-            .press
-            .as_ref()
-            .map(|press| (press.button, press.route))
-        {
-            Some((button, Route::Messages(window))) => {
-                post(window as HWND, WM_MOUSEMOVE, point, Some(button)).map_err(backend)
+        // The window that got the first press has the mouse until the last release.
+        match state.presses.first().map(|press| press.route) {
+            Some(Route::Messages(window)) => {
+                post(window as HWND, WM_MOUSEMOVE, point, &state.presses).map_err(backend)
             }
-            Some((_, Route::System)) => state.borrow(point),
+            Some(Route::System) => state.borrow(point),
             Some(_) => Ok(()),
             None => {
                 // Hovering is a courtesy. The press checks its target itself.
                 if let Some(target) = under(point)
                     && target.input == MouseInput::Messages
                 {
-                    let _ = post(target.hit, WM_MOUSEMOVE, point, None);
+                    let _ = post(target.hit, WM_MOUSEMOVE, point, &[]);
                 }
                 Ok(())
             }
@@ -415,7 +432,7 @@ impl Pointer {
         if let Some(target) = under(point)
             && target.input == MouseInput::Messages
         {
-            let turn = pair(key_state(None) as i32, delta * WHEEL_DELTA as i32);
+            let turn = pair(key_state(&state.presses) as i32, delta * WHEEL_DELTA as i32);
             // Unlike the other mouse messages, this one has a screen point.
             let sent = unsafe {
                 PostMessageW(

@@ -73,7 +73,8 @@ enum Reply {
     },
     Input(Option<FocusedInput>),
     Label(Option<String>),
-    Pressed(bool),
+    /// None when the control may or may not have acted.
+    Pressed(Option<bool>),
     Snapshot(SemanticSnapshot),
     Unavailable(EntryReason),
 }
@@ -231,13 +232,15 @@ impl SemanticProvider for Client {
     ) -> BoxFuture<'_, Result<bool, DesktopError>> {
         Box::pin(async move {
             match self.exchange(Query::PressAt { point, window }).await {
-                Ok((_, Reply::Pressed(pressed))) => Ok(pressed),
+                Ok((_, Reply::Pressed(Some(pressed)))) => Ok(pressed),
                 Ok((_, Reply::Unavailable(_))) => Ok(false),
-                // A button that opens a dialog answers only when it closes.
-                // Pressing again could be worse than a press that got lost.
-                Err(HelperError::TimedOut) => Ok(true),
-                Ok(_) => Err(transport_error(HelperError::Io)),
-                Err(error) => Err(transport_error(error)),
+                // Nothing ran yet.
+                Err(HelperError::ContainmentUnavailable) => Ok(false),
+                // Pressing again could be worse than a press that got lost, so
+                // the step fails and the Brain looks at the screen first.
+                Ok(_) | Err(_) => Err(DesktopError::Backend(
+                    "The control did not confirm the press. It may have worked".into(),
+                )),
             }
         })
     }
@@ -561,19 +564,20 @@ mod native {
             if let Some(press) = press_of(&element, kind) {
                 let enabled = unsafe { element.CurrentIsEnabled() }.map_err(reason)?;
                 if !enabled.as_bool() {
-                    return Ok(Reply::Pressed(false));
+                    return Ok(Reply::Pressed(Some(false)));
                 }
-                // A press that closes its own window can also report an error.
-                // Only these say that nothing happened.
+                // Only these say that nothing happened. A press that closes its
+                // own window can report another error.
                 let refused = [
                     UIA_E_ELEMENTNOTENABLED,
                     UIA_E_INVALIDOPERATION,
                     UIA_E_NOTSUPPORTED,
                 ];
-                let pressed = press().map_or_else(
-                    |error| !refused.contains(&(error.code().0 as u32)),
-                    |()| true,
-                );
+                let pressed = match press() {
+                    Ok(()) => Some(true),
+                    Err(error) if refused.contains(&(error.code().0 as u32)) => Some(false),
+                    Err(_) => None,
+                };
                 return Ok(Reply::Pressed(pressed));
             }
             // These hold other controls, so a click there is not for a parent.
@@ -595,7 +599,7 @@ mod native {
                 Err(_) => break,
             }
         }
-        Ok(Reply::Pressed(false))
+        Ok(Reply::Pressed(Some(false)))
     }
 
     type Press = Box<dyn FnOnce() -> windows::core::Result<()>>;

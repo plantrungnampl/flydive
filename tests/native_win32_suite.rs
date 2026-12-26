@@ -3723,7 +3723,8 @@ mod own_pointer {
             let class = WNDCLASSW {
                 style: CS_DBLCLKS,
                 lpfnWndProc: Some(record),
-                lpszClassName: w!("FlyDive.OwnPointer.Fixture"),
+                // Named like a window that takes drags by message.
+                lpszClassName: w!("Chrome_FlyDiveFixture"),
                 ..Default::default()
             };
             assert_ne!(RegisterClassW(&class), 0);
@@ -3777,11 +3778,25 @@ mod own_pointer {
                 target: at(90, 60),
                 delta: -2,
             },
+            Primitive::Press {
+                button: MouseButton::Left,
+            },
+            Primitive::Press {
+                button: MouseButton::Right,
+            },
+            Primitive::Release {
+                button: MouseButton::Left,
+            },
+            Primitive::Release {
+                button: MouseButton::Right,
+            },
         ] {
+            let pressed = matches!(primitive, Primitive::Press { .. });
             desktop
                 .apply(frame.observation_id, primitive, CancellationToken::new())
                 .await
                 .unwrap();
+            assert!(!pressed || desktop.shares_mouse());
         }
         tokio::time::sleep(Duration::from_millis(200)).await;
         let own = desktop.observe_passive(CaptureRequest::default()).await;
@@ -3808,6 +3823,10 @@ mod own_pointer {
                 &(WM_RBUTTONUP, 0, 90, 60),
                 &(WM_MOUSEWHEEL, turn, screen.0, screen.1),
                 &(WM_MOUSEWHEEL, turn, screen.0, screen.1),
+                &(WM_LBUTTONDOWN, 1, 90, 60),
+                &(WM_RBUTTONDOWN, 3, 90, 60),
+                &(WM_LBUTTONUP, 2, 90, 60),
+                &(WM_RBUTTONUP, 0, 90, 60),
             ]
         );
     }
