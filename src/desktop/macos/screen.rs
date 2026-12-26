@@ -495,7 +495,93 @@ pub(super) fn active_window(
     screens: &[Screen],
     apps: &[String],
 ) -> Option<(WindowInfo, WindowIdentity)> {
-    front_window(screens, apps, None, true)
+    front_window(screens, apps, None, true).map(|front| (front.info, front.identity))
+}
+
+/// The window that has the keyboard, and the one that takes a press at the
+/// requested point. They differ over the Dock, the menu bar and open menus.
+pub(super) struct Front {
+    pub info: WindowInfo,
+    pub identity: WindowIdentity,
+    pub hit: Option<WindowIdentity>,
+}
+
+/// Whose window may take a press while another one is in front. Everything
+/// else is refused: a permission or password prompt, or another app's window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Receiver {
+    /// A menu, popover, sheet or second window of the app in front.
+    FrontApp,
+    Dock,
+    MenuBar,
+}
+
+impl Receiver {
+    /// The window server draws the menu bar at this level.
+    const MENU_BAR_LAYER: i32 = 24;
+
+    fn classify(
+        pid: i32,
+        front: i32,
+        layer: i32,
+        owner: Option<&str>,
+        bundle: impl FnOnce() -> Option<String>,
+    ) -> Option<Self> {
+        if pid <= 0 || pid as u32 == std::process::id() {
+            None
+        } else if pid == front {
+            Some(Self::FrontApp)
+        } else if layer == Self::MENU_BAR_LAYER && owner == Some("Window Server") {
+            Some(Self::MenuBar)
+        } else {
+            (bundle().as_deref() == Some("com.apple.dock")).then_some(Self::Dock)
+        }
+    }
+}
+
+unsafe fn window_text(dict: CFRef, key: CFRef) -> Option<String> {
+    unsafe {
+        let text = msg!(
+            CFDictionaryGetValue(dict, key),
+            c"UTF8String",
+            *const c_char
+        );
+        (!text.is_null()).then(|| CStr::from_ptr(text).to_string_lossy().into_owned())
+    }
+}
+
+unsafe fn window_number(dict: CFRef, key: CFRef) -> i32 {
+    unsafe { msg!(CFDictionaryGetValue(dict, key), c"intValue", i32) }
+}
+
+/// The identity of a window that takes a press outside the front window.
+fn receiver_identity(
+    list: &CFArray,
+    receiver: u32,
+    front: i32,
+    apps: &[String],
+) -> Option<WindowIdentity> {
+    let dict = *list.iter().find(|dict| unsafe {
+        window_number(**dict, window::kCGWindowNumber.cast()) as u32 == receiver
+    })?;
+    let pid = unsafe { window_number(dict, window::kCGWindowOwnerPID.cast()) };
+    let layer = unsafe { window_number(dict, window::kCGWindowLayer.cast()) };
+    let owner = unsafe { window_text(dict, window::kCGWindowOwnerName.cast()) };
+    let kind = Receiver::classify(pid, front, layer, owner.as_deref(), || bundle_id(pid))?;
+    let app = if apps.is_empty() || kind == Receiver::MenuBar {
+        owner
+    } else {
+        Some(bundle_id(pid)?)
+    };
+    if semantic::app_excluded(apps, || app.as_deref()) {
+        return None;
+    }
+    Some(WindowIdentity {
+        id: receiver.to_string(),
+        app,
+        process_id: Some(pid as u32),
+        lifetime: None,
+    })
 }
 
 /// The window that would take a press here, whichever program owns it. None
@@ -532,7 +618,7 @@ pub(super) fn front_window(
     apps: &[String],
     anchor: Option<CGPoint>,
     capture: bool,
-) -> Option<(WindowInfo, WindowIdentity)> {
+) -> Option<Front> {
     let _pool = Pool::new();
     let list = window::copy_window_info(
         window::kCGWindowListOptionOnScreenOnly | window::kCGWindowListExcludeDesktopElements,
@@ -584,24 +670,26 @@ pub(super) fn front_window(
             if !capture {
                 let workspace = msg!(class(c"NSWorkspace"), c"sharedWorkspace", objc::Id);
                 let front = msg!(workspace, c"frontmostApplication", objc::Id);
-                if msg!(front, c"processIdentifier", i32) != pid
-                    || anchor.is_some_and(|p| !rect.contains(&p))
-                {
+                if msg!(front, c"processIdentifier", i32) != pid {
                     return None;
                 }
             }
             // The Dock keeps a window over the whole screen that lets clicks
             // through. Only the window server knows which window takes a press.
-            if let Some(p) = anchor
-                && overlaid
-                && press_receiver(screens, p) != Some(id)
-            {
-                return None;
+            let mut elsewhere = None;
+            if let Some(p) = anchor {
+                let inside = rect.contains(&p);
+                if overlaid || !inside {
+                    match press_receiver(screens, p)? {
+                        receiver if receiver != id => {
+                            elsewhere = Some(receiver_identity(&list, receiver, pid, apps)?);
+                        }
+                        _ if !inside => return None,
+                        _ => {}
+                    }
+                }
             }
-            let string = |key| {
-                let text = msg!(value(key), c"UTF8String", *const c_char);
-                (!text.is_null()).then(|| CStr::from_ptr(text).to_string_lossy().into_owned())
-            };
+            let string = |key: CFRef| window_text(*dict, key);
             let app = if apps.is_empty() {
                 string(window::kCGWindowOwnerName.cast())
             } else {
@@ -625,7 +713,12 @@ pub(super) fn front_window(
                 process_id: Some(pid as u32),
                 ..WindowIdentity::from(&info)
             };
-            return Some((info, identity));
+            let hit = anchor.map(|_| elsewhere.unwrap_or_else(|| identity.clone()));
+            return Some(Front {
+                info,
+                identity,
+                hit,
+            });
         }
     }
     None
@@ -655,8 +748,7 @@ pub(super) fn preflight(driver: &MacDesktop, target: &TargetBinding) -> CheckRes
         }
         None => None,
     };
-    let Some((window, identity)) = front_window(&displays, driver.exclusions(), point, false)
-    else {
+    let Some(front) = front_window(&displays, driver.exclusions(), point, false) else {
         return CheckResult::Unavailable;
     };
     let binding = driver.binding();
@@ -665,12 +757,12 @@ pub(super) fn preflight(driver: &MacDesktop, target: &TargetBinding) -> CheckRes
         topology_revision: target.evidence.topology_revision,
         layout_revision: target.evidence.layout_revision,
         source_revision: driver.source_revision(pin.observation_id),
-        foreground: Some(identity.clone()),
-        geometry: window.bounds.map(|outer_bounds| WindowGeometry {
+        foreground: Some(front.identity),
+        geometry: front.info.bounds.map(|outer_bounds| WindowGeometry {
             outer_bounds,
             visible_frame_bounds: None,
         }),
-        hit: point.map(|_| identity),
+        hit: front.hit,
     };
     let sampled = target.anchor.map(|anchor| viewport::ResolvedPoint {
         anchor,
@@ -709,6 +801,59 @@ mod tests {
     }
 
     #[test]
+    fn only_the_dock_menu_bar_and_front_app_take_a_press_outside_its_window() {
+        const FRONT: i32 = 900_001;
+        const OTHER: i32 = 900_002;
+        let classify = |pid, layer, owner: &str, bundle: Option<&str>| {
+            Receiver::classify(pid, FRONT, layer, Some(owner), || bundle.map(str::to_owned))
+        };
+        assert_eq!(classify(FRONT, 101, "Zalo", None), Some(Receiver::FrontApp));
+        assert_eq!(
+            classify(OTHER, 20, "Dock", Some("com.apple.dock")),
+            Some(Receiver::Dock)
+        );
+        assert_eq!(
+            classify(OTHER, 24, "Window Server", None),
+            Some(Receiver::MenuBar)
+        );
+        for (layer, owner, bundle) in [
+            (0, "Notes", Some("com.apple.Notes")),
+            (1000, "SecurityAgent", Some("com.apple.SecurityAgent")),
+            (
+                8,
+                "UserNotificationCenter",
+                Some("com.apple.UserNotificationCenter"),
+            ),
+            // A name alone proves nothing, nor does another level.
+            (20, "Dock", None),
+            (24, "Dock", Some("com.example.Dock")),
+            (2000, "Window Server", None),
+        ] {
+            assert_eq!(classify(OTHER, layer, owner, bundle), None, "{owner}");
+        }
+        let own = std::process::id() as i32;
+        assert_eq!(classify(own, 24, "Window Server", None), None);
+        assert_eq!(Receiver::classify(own, own, 0, None, || None), None);
+    }
+
+    #[test]
+    #[ignore = "requires an ordinary window in front and a visible Dock at the bottom"]
+    fn a_press_on_the_menu_bar_or_the_dock_keeps_the_window_in_front() {
+        let displays = screens().unwrap();
+        let (_, front) = active_window(&displays, &[]).unwrap();
+        let screen = displays.iter().find(|s| s.primary).unwrap().points;
+        for (x, y, app) in [
+            (20., 12., "Window Server"),
+            (screen.size.width / 2., screen.size.height - 35., "Dock"),
+        ] {
+            let point = CGPoint::new(screen.origin.x + x, screen.origin.y + y);
+            let found = front_window(&displays, &[], Some(point), false).expect(app);
+            assert_eq!(found.identity, front);
+            assert_eq!(found.hit.unwrap().app.as_deref(), Some(app));
+        }
+    }
+
+    #[test]
     #[ignore = "requires an ordinary window in front, clear of the Dock and menu bar"]
     fn a_click_through_system_window_does_not_hide_the_window_in_front() {
         let displays = screens().unwrap();
@@ -724,7 +869,10 @@ mod tests {
             press_receiver(&displays, point).map(|id| id.to_string()),
             Some(identity.id.clone())
         );
-        let (_, hit) = front_window(&displays, &[], Some(point), false).unwrap();
+        let hit = front_window(&displays, &[], Some(point), false)
+            .unwrap()
+            .hit
+            .unwrap();
         assert_eq!(hit.id, identity.id);
     }
 

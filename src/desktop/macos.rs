@@ -677,8 +677,8 @@ impl Driver for MacDesktop {
             self.exclusions(),
             Some(display.to_point(x, y)),
             false,
-        )
-        .map(|(_, identity)| identity)
+        )?
+        .hit
     }
 
     fn preflight_target<'a>(&'a self, target: &'a TargetBinding) -> BoxFuture<'a, CheckResult> {
