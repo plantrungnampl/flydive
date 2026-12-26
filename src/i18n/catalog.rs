@@ -3875,6 +3875,16 @@ pub fn lookup(locale: Locale, key: MsgKey) -> &'static str {
         CliLabelYes => ["yes", "是", "はい", "예", "sí", "sim", "да", "ja"],
         CliLabelNo => ["no", "否", "いいえ", "아니요", "no", "não", "нет", "nein"],
         // v0.4.2 (24)
+        PauseResumable => [
+            "Paused. Resume continues the task.",
+            "已暂停。点击继续可接着执行任务。",
+            "一時停止中。再開でタスクを続けます。",
+            "일시 중지됨. 재개하면 작업을 계속합니다.",
+            "En pausa. Reanudar continúa la tarea.",
+            "Pausado. Retomar continua a tarefa.",
+            "Пауза. Продолжение возобновит задачу.",
+            "Pausiert. Fortsetzen führt die Aufgabe weiter.",
+        ],
         PauseAutoResume => [
             "Continues when you stop. Esc cancels.",
             "您停止操作后将继续。按 Esc 取消。",
@@ -8063,6 +8073,16 @@ pub fn lookup_ascii(locale: Locale, key: MsgKey) -> &'static str {
         CliLabelYes => ["yes", "shi", "hai", "ye", "si", "sim", "da", "ja"],
         CliLabelNo => ["no", "fou", "iie", "aniyo", "no", "nao", "net", "nein"],
         // v0.4.2 (24)
+        PauseResumable => [
+            "Paused. Resume continues the task.",
+            "Yi zanting. Jixu ke jiezhe zhixing renwu.",
+            "Ichiji teishi. Saikai de tasuku o tsuzukemasu.",
+            "Ilsi jungji. Jaegaehamyeon jageobeul gyesokhamnida.",
+            "En pausa. Reanudar continua la tarea.",
+            "Pausado. Retomar continua a tarefa.",
+            "Pauza. Prodolzhenie vozobnovit zadachu.",
+            "Pausiert. Fortsetzen fuehrt die Aufgabe weiter.",
+        ],
         PauseAutoResume => [
             "Continues when you stop. Esc cancels.",
             "Nin tingzhi caozuo hou jiang jixu. An Esc quxiao.",

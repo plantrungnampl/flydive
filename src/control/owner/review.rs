@@ -324,7 +324,9 @@ impl Owner {
         if self.status.review_id != Some(id) {
             return Err(ControlError::InvalidRequest("No matching review".into()));
         }
-        self.pause_for(PauseCause::Operator).await
+        let result = self.pause_for(PauseCause::Operator).await;
+        self.forget_suspended().await;
+        result
     }
 
     pub(super) fn finish_review(

@@ -463,6 +463,7 @@ impl Owner {
                 }
                 // Escape abandons the request. Other takeovers only suspend it.
                 self.context.clear_unfinished();
+                self.forget_suspended().await;
                 return;
             }
             InputKind::Key { key, pressed } if physical && self.status.state == Reviewing => {
@@ -621,6 +622,39 @@ impl Owner {
         if self.auto_resume.take().is_some() {
             self.present_or_report().await;
         }
+    }
+
+    /// The user dropped the request, so Resume has nothing to continue.
+    pub(super) async fn forget_suspended(&mut self) {
+        if self.suspended.take().is_some() {
+            self.present_or_report().await;
+        }
+    }
+
+    /// The user pressed Resume. A request that was cut short starts a new turn
+    /// from a fresh capture. No coordinate, approval or authority is reused.
+    pub(super) async fn resume_request(&mut self) -> Result<(), ControlError> {
+        let request = self.suspended.take();
+        if let Err(error) = self.resume().await {
+            self.suspended = request;
+            return Err(error);
+        }
+        let Some(request) = request else {
+            return Ok(());
+        };
+        let approved = std::mem::take(&mut self.approved);
+        self.auto_resumes = 0;
+        self.context.restore_unfinished(request.unfinished);
+        let (reply, mut refused) = tokio::sync::oneshot::channel();
+        let reply = Some(CommandReply::Accepted(reply));
+        self.admit_command(request.origin, request.text, reply, None)
+            .await;
+        self.approved = approved;
+        self.resumed = true;
+        if let Ok(Err(error)) = refused.try_recv() {
+            self.report_error(error);
+        }
+        Ok(())
     }
 
     pub(super) async fn present_or_report(&mut self) {

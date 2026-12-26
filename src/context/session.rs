@@ -16,6 +16,8 @@ pub struct UnfinishedRequest {
     pub actions: Vec<HistoryAction>,
     /// Older actions left out of `actions`.
     pub omitted: usize,
+    /// Actions that were cut off after some of their input was sent.
+    pub unknown: Vec<HistoryAction>,
 }
 
 pub struct Objective {
@@ -127,6 +129,7 @@ impl SessionContext {
                 text,
                 actions: Vec::new(),
                 omitted: 0,
+                unknown: Vec::new(),
             },
         };
         request.actions.extend(actions);
@@ -149,6 +152,22 @@ impl SessionContext {
             })
             .count();
         self.unfinished.drain(..self.unfinished.len() - kept);
+        self.context_revision += 1;
+    }
+
+    /// The newest request was cut off while this action was being sent.
+    pub fn mark_unknown(&mut self, action: HistoryAction) {
+        if let Some(request) = self.unfinished.last_mut() {
+            if request.unknown.len() == Self::MAX_UNFINISHED_ACTIONS {
+                request.unknown.remove(0);
+            }
+            request.unknown.push(action);
+            self.context_revision += 1;
+        }
+    }
+
+    pub fn restore_unfinished(&mut self, requests: Vec<UnfinishedRequest>) {
+        self.unfinished = requests;
         self.context_revision += 1;
     }
 

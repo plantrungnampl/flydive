@@ -313,7 +313,7 @@ impl Host for LocalHost {
     }
 
     fn resume(&self) -> BoxFuture<'_, Result<(), HostError>> {
-        Box::pin(async move { Ok(self.control.resume().await?) })
+        Box::pin(async move { Ok(self.control.resume_request().await?) })
     }
 
     fn stop(&self) -> BoxFuture<'_, Result<(), HostError>> {

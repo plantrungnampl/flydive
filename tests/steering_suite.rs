@@ -959,3 +959,232 @@ async fn a_target_lost_at_the_last_check_returns_the_step_to_the_model() {
     );
     assert_eq!(desk.applied(), 0);
 }
+
+const STARTED: &str = "The current objective was already started";
+
+impl Desk {
+    /// Press Resume and return the request that carries the task on.
+    async fn carry_on(&self) -> String {
+        let sent = self.chat.count();
+        assert_eq!(
+            *self.io.notice.lock().unwrap(),
+            Some(MsgKey::PauseResumable)
+        );
+        self.io.hud.push(OverlayEvent::ResumeClicked);
+        let request = text(&self.chat.nth(sent + 1).await);
+        assert!(request.contains(FIRST) && request.contains(STARTED));
+        request
+    }
+
+    async fn assert_nothing_to_carry_on(&self) {
+        let sent = self.chat.count();
+        assert_ne!(
+            *self.io.notice.lock().unwrap(),
+            Some(MsgKey::PauseResumable)
+        );
+        let _ = self.control.resume_request().await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(self.chat.count(), sent);
+    }
+}
+
+#[tokio::test]
+async fn resume_carries_on_a_request_that_stopped_at_a_card() {
+    let desk = enter_card().await;
+    let old = desk.io.last_review();
+    desk.press("a");
+    desk.release("a");
+    desk.paused().await;
+    desk.assert_stays_paused().await;
+    desk.chat.reply(enter());
+    let request = desk.carry_on().await;
+    assert!(request.contains("Actions carried out so far: []"));
+    // The step needs a card of its own.
+    let card = desk.next_card((old.review_id, old.presentation_id)).await;
+    assert!(!card.details.again);
+    assert_eq!(desk.applied(), 0);
+}
+
+#[tokio::test]
+async fn the_pause_button_keeps_the_request_for_resume_only() {
+    let desk = Desk::new(1, []).await;
+    desk.begin(1).await;
+    desk.control.pause().await.unwrap();
+    desk.assert_stays_paused().await;
+    desk.carry_on().await;
+}
+
+#[tokio::test]
+async fn resume_after_the_command_box_carries_on() {
+    let desk = Desk::new(0, []).await;
+    desk.begin(1).await;
+    desk.io.hud.push(OverlayEvent::BeginEdit);
+    until_state(&desk.control, SessionState::Editing).await;
+    desk.io.hud.push(OverlayEvent::CancelEdit);
+    desk.paused().await;
+    desk.carry_on().await;
+}
+
+#[tokio::test]
+async fn escape_cancel_stop_and_a_new_command_leave_nothing_to_resume() {
+    for paused_first in [false, true] {
+        let desk = Desk::new(0, []).await;
+        desk.begin(1).await;
+        if paused_first {
+            desk.nudge();
+            desk.paused().await;
+        }
+        desk.press("Escape");
+        desk.paused().await;
+        until(|| *desk.io.notice.lock().unwrap() != Some(MsgKey::PauseResumable)).await;
+        desk.assert_nothing_to_carry_on().await;
+    }
+
+    let desk = enter_card().await;
+    desk.control
+        .cancel_review(desk.io.last_review().review_id)
+        .await
+        .unwrap();
+    desk.assert_nothing_to_carry_on().await;
+
+    let desk = Desk::new(0, []).await;
+    desk.begin(1).await;
+    desk.control.stop().await.unwrap();
+    desk.assert_nothing_to_carry_on().await;
+
+    // The new command is the one that Resume carries on from now on.
+    let desk = Desk::new(0, []).await;
+    desk.begin(1).await;
+    desk.io.hud.push(OverlayEvent::BeginEdit);
+    until_state(&desk.control, SessionState::Editing).await;
+    desk.io.hud.push(OverlayEvent::SubmitCommand(SECOND.into()));
+    desk.chat.nth(2).await;
+    desk.control.pause().await.unwrap();
+    desk.io.hud.push(OverlayEvent::ResumeClicked);
+    let third = text(&desk.chat.nth(3).await);
+    assert!(third.contains(STARTED), "{third}");
+    // It was a change to the first request, so the Brain still sees both.
+    assert!(third.contains(SECOND) && third.contains(HINT) && third.contains(FIRST));
+}
+
+#[tokio::test]
+async fn resume_during_the_automatic_wait_starts_one_turn() {
+    let desk = Desk::new(1, []).await;
+    desk.begin(1).await;
+    desk.nudge();
+    desk.paused().await;
+    desk.control.resume_request().await.unwrap();
+    tokio::time::sleep(Duration::from_millis(1_400)).await;
+    assert_eq!(desk.chat.count(), 2);
+}
+
+#[tokio::test]
+async fn resume_never_restarts_a_command_line_request() {
+    let desk = Desk::new(0, []).await;
+    let control = desk.control.clone();
+    let command = tokio::spawn(async move {
+        control
+            .command_with_origin(CommandOrigin::Cli, FIRST.into())
+            .await
+    });
+    desk.chat.nth(1).await;
+    desk.nudge();
+    desk.paused().await;
+    assert_eq!(command.await.unwrap().unwrap(), CommandOutcome::Cancelled);
+    desk.assert_nothing_to_carry_on().await;
+}
+
+#[tokio::test]
+async fn an_approved_action_needs_a_new_card_in_the_resumed_turn() {
+    let settings = ControlConfig {
+        auto_resume_secs: 1,
+        execution_mode: ExecutionMode::StepConfirm,
+        ..config()
+    };
+    let desk = Desk::with(settings, [click()]).await;
+    desk.control.command(FIRST.into()).await.unwrap();
+    until_state(&desk.control, SessionState::Reviewing).await;
+    let first = desk.io.last_review();
+    desk.io.confirm(first.review_id);
+    desk.chat.nth(2).await;
+    let applied = desk.applied();
+    assert!(applied > 0);
+    desk.nudge();
+    desk.paused().await;
+
+    // Standard mode asks about neither click. Only the approved one is special.
+    desk.control
+        .set_execution_mode(ExecutionMode::Standard)
+        .await
+        .unwrap();
+    desk.chat.reply(tool("click", json!({"target":"Open"})));
+    let request = desk.carry_on().await;
+    assert!(request.contains(r#"so far: [\"click\"]"#), "{request}");
+    desk.chat.reply(click());
+    desk.chat.nth(4).await;
+    assert!(desk.applied() > applied);
+    let applied = desk.applied();
+    let card = desk
+        .next_card((first.review_id, first.presentation_id))
+        .await;
+    assert_eq!(desk.applied(), applied);
+    desk.io.confirm(card.review_id);
+    desk.chat.nth(5).await;
+
+    // An approval in either part keeps the automatic restart off.
+    desk.nudge();
+    desk.paused().await;
+    desk.assert_stays_paused().await;
+    let request = desk.carry_on().await;
+    assert!(
+        request.contains(r#"so far: [\"click\",\"click\",\"click\"]"#),
+        "{request}"
+    );
+    desk.nudge();
+    desk.paused().await;
+    desk.assert_stays_paused().await;
+}
+
+#[tokio::test]
+async fn an_approved_step_cut_off_while_it_was_sent_is_reported_as_unknown() {
+    let desk = enter_card().await;
+    let sending = desk.io.actuator.lock().await;
+    desk.io.confirm(desk.io.last_review().review_id);
+    until_state(&desk.control, SessionState::Running).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    desk.nudge();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    drop(sending);
+    desk.paused().await;
+    let request = desk.carry_on().await;
+    assert!(request.contains("outcome is unknown"), "{request}");
+}
+
+#[tokio::test]
+async fn an_expired_card_drops_the_request() {
+    let settings = ControlConfig {
+        review_timeout: Duration::from_millis(200),
+        ..config()
+    };
+    let desk = Desk::with(settings, [enter()]).await;
+    desk.control.command(FIRST.into()).await.unwrap();
+    desk.paused().await;
+    desk.assert_nothing_to_carry_on().await;
+}
+
+#[tokio::test]
+async fn an_approved_enter_is_never_sent_twice_after_resume() {
+    // The model writes the same Enter in another case.
+    let desk = enter_card().await;
+    let old = desk.io.last_review();
+    desk.io.confirm(old.review_id);
+    desk.chat.nth(2).await;
+    assert_eq!(desk.applied(), 1);
+    desk.nudge();
+    desk.paused().await;
+    desk.chat.reply(tool("key", json!({"chord": ["enter"]})));
+    desk.carry_on().await;
+    desk.next_card((old.review_id, old.presentation_id)).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(desk.applied(), 1);
+}

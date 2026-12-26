@@ -156,6 +156,28 @@ fn identical(a: &Update, b: &Update) -> bool {
     }
 }
 
+/// The same operation, even when the model words its expectation differently.
+pub(super) fn same_step(a: &Update, b: &Update) -> bool {
+    match (a, b) {
+        (
+            Update::SemanticAction {
+                intent: a_intent,
+                target: a_target,
+                ..
+            },
+            Update::SemanticAction {
+                intent: b_intent,
+                target: b_target,
+                ..
+            },
+        ) => a_intent == b_intent && a_target == b_target,
+        (Update::Ready(Action::Key { chord: a }), Update::Ready(Action::Key { chord: b })) => {
+            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.eq_ignore_ascii_case(b))
+        }
+        _ => identical(a, b),
+    }
+}
+
 /// Local control verbs are never forwarded as remote prompts. Authority for
 /// the memory store still comes exclusively from the stamped ingress origin.
 pub(super) fn local_command(text: &str) -> bool {

@@ -226,6 +226,10 @@ impl Owner {
             self.redirect_deadline = None;
         }
         self.begin_turn();
+        // `resume_request` puts these back for the request it carries on.
+        self.suspended = None;
+        self.approved.clear();
+        self.resumed = false;
         // A local dictation contributes its typed action outcome only. The
         // objective is shared with live exchanges and later conversation.
         if !matches!(instant, Some(Update::Ready(Action::Text(_)))) {

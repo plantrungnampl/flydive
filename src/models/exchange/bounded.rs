@@ -280,6 +280,12 @@ fn live_context(live: &LiveContext, item: &BrainInput) -> Option<String> {
         if request.omitted > 0 {
             done += &format!(" after {} earlier actions not listed", request.omitted);
         }
+        if !request.unknown.is_empty() {
+            done += &format!(
+                ". The outcome is unknown for actions cut off while they were sent: {}. Check the screen before repeating them",
+                json!(request.unknown)
+            );
+        }
         if live.objective.as_ref() == Some(&request.text) {
             lines.push(format!(
                 "The current objective was already started, then interrupted by the user's own input. Actions carried out so far: {done}. The user may have changed the screen since. Continue from what it shows now and do not repeat finished steps."

@@ -239,10 +239,13 @@ pub enum HudPresentation {
 }
 
 impl HudContext {
-    /// A pending automatic resume replaces the cause it is recovering from.
+    /// What continues the task matters more than what paused it.
     pub(crate) fn pause_notice(&self) -> Option<crate::i18n::MsgKey> {
         self.notice
-            .filter(|key| *key == crate::i18n::MsgKey::PauseAutoResume)
+            .filter(|key| {
+                use crate::i18n::MsgKey::{PauseAutoResume, PauseResumable};
+                matches!(key, PauseAutoResume | PauseResumable)
+            })
             .or_else(|| {
                 self.pause_cause
                     .map(crate::control::PauseCause::message_key)

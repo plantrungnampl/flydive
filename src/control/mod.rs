@@ -1024,6 +1024,7 @@ enum Control {
     Cancel(u64, Reply<()>),
     BeginEdit(Reply<()>),
     Resume(Reply<()>),
+    ResumeRequest(Reply<()>),
     ReconnectMonitor(Reply<()>),
     AcquireGrant(
         GrantOwner,
@@ -1358,6 +1359,12 @@ impl ControlHandle {
 
     pub async fn resume(&self) -> Result<(), ControlError> {
         ask(&self.controls, Control::Resume).await
+    }
+
+    /// The user pressed Resume. The local request that was cut short, if any,
+    /// starts again from a fresh capture.
+    pub async fn resume_request(&self) -> Result<(), ControlError> {
+        ask(&self.controls, Control::ResumeRequest).await
     }
 
     pub async fn pause(&self) -> Result<(), ControlError> {

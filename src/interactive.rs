@@ -161,7 +161,7 @@ pub async fn run(
                 let result = if reconnect {
                     control.reconnect_monitor().await
                 } else if resume {
-                    control.resume().await
+                    control.resume_request().await
                 } else {
                     control.command(line).await
                 };

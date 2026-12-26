@@ -674,7 +674,7 @@ impl DaemonServer {
                 control.pause().await?;
                 self.cancel_active(None).await?;
             }
-            Resume => control.resume().await?,
+            Resume => control.resume_request().await?,
             Stop => self.stop().await?,
             Shutdown => return Ok(IpcResponse::Accepted),
             ResetSession => {

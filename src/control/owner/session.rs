@@ -283,6 +283,7 @@ impl Owner {
                 });
             }
             self.progress = gate::ProgressGuard::default();
+            self.suspended = None;
             self.status.state = Ready;
             self.status.pause_cause = None;
             self.status.error_pause = false;
@@ -470,6 +471,27 @@ impl Owner {
         }
         let answered = self.answered();
         let unfinished = self.unfinished_request().filter(|_| !answered);
+        // A CLI caller has already been told that its command was cancelled.
+        let suspend = match (state, self.status.pause_cause) {
+            _ if self.command_origin == Some(CommandOrigin::Cli) => false,
+            (Editing, _) => true,
+            (Paused, Some(PauseCause::Review(reason))) => !matches!(
+                reason,
+                ReviewRejection::Expired | ReviewRejection::Withdrawn
+            ),
+            (Paused, cause) => matches!(
+                cause,
+                Some(
+                    PauseCause::Operator | PauseCause::PhysicalTakeover | PauseCause::ExternalInput
+                )
+            ),
+            _ => false,
+        };
+        if !matches!(state, Paused | Editing) {
+            self.suspended = None;
+        }
+        let sending = self.active_step.as_ref().map(|step| step.action);
+        let landed = self.turn.iter().flat_map(landed_actions).count();
         // Closing the editor leaves the request it interrupted as it was.
         let forget = match state {
             _ if answered => true,
@@ -558,6 +580,15 @@ impl Owner {
             .transition(crate::host::ExternalTurnState::Cancelled);
         self.remote.view = None;
         let drained = self.drain_cancelled(true, cause).await;
+        // Input went out, and the interruption discarded what became of it.
+        let unknown = sending.filter(|_| {
+            use DispatchDisposition::{AlreadySatisfied, NotDispatched};
+            self.turn.iter().flat_map(landed_actions).count() == landed
+                && self.attempt.as_ref().is_some_and(|a| {
+                    let dispatch = a.progress.lock().unwrap().dispatch;
+                    !matches!(dispatch, NotDispatched | AlreadySatisfied)
+                })
+        });
         if state == Terminated
             && let Some((surface, _)) = self.desktop.external()
         {
@@ -580,11 +611,23 @@ impl Owner {
             self.status.state = Paused;
             self.status.error_pause = self.status.pause_cause.is_none();
         }
-        if forget || drained.is_err() {
-            self.context.clear_unfinished();
-        } else if let Some(text) = unfinished {
+        if let Some(text) = unfinished {
             let actions = self.turn.iter().flat_map(landed_actions);
             self.context.keep_unfinished(&text, actions);
+            if let Some(action) = unknown {
+                self.context.mark_unknown(action);
+            }
+            self.suspended = self
+                .command_origin
+                .filter(|_| suspend && drained.is_ok())
+                .map(|origin| Suspended {
+                    origin,
+                    text,
+                    unfinished: self.context.unfinished.clone(),
+                });
+        }
+        if forget || drained.is_err() {
+            self.context.clear_unfinished();
         }
         self.finish_command();
         // A replacement command draws Running in its cancellable capture job.
@@ -621,9 +664,10 @@ impl Owner {
         .then(|| objective.text.clone())
     }
 
-    /// An approval covers one action. A turn that used one never restarts alone.
+    /// An approval covers one action. A request that used one never restarts alone.
     pub(super) fn used_approval(&self) -> bool {
-        self.active_step.as_ref().is_some_and(|step| step.confirmed)
+        !self.approved.is_empty()
+            || self.active_step.as_ref().is_some_and(|step| step.confirmed)
             || self
                 .turn
                 .as_ref()
@@ -1140,6 +1184,13 @@ impl Owner {
             self.push_history_step(step, true, result);
         }
     }
+}
+
+/// A local request that was cut short, and what the next turn is told about it.
+pub(super) struct Suspended {
+    pub origin: CommandOrigin,
+    pub text: String,
+    pub unfinished: Vec<crate::context::session::UnfinishedRequest>,
 }
 
 /// Observations and waits change nothing, so repeating them is harmless.

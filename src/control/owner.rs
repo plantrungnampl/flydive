@@ -117,6 +117,12 @@ pub(super) struct Owner {
     review_ctrl: bool,
     /// New cards in a row for one step whose approval no longer fitted the screen.
     reconfirmed: u8,
+    /// What an explicit Resume starts again. Kept in memory only.
+    suspended: Option<session::Suspended>,
+    /// Actions the user approved for the current request, earlier parts included.
+    approved: Vec<Update>,
+    /// The current turn carries on a request that was cut short.
+    resumed: bool,
     status: ControlStatus,
     events: broadcast::Sender<SessionEvent>,
     job: Option<Job>,
@@ -307,6 +313,9 @@ impl Owner {
             f8_down: false,
             review_ctrl: false,
             reconfirmed: 0,
+            suspended: None,
+            approved: Vec::new(),
+            resumed: false,
             events,
             status: ControlStatus {
                 supervision: None,
@@ -848,6 +857,9 @@ impl Owner {
             Control::Resume(reply) => {
                 let _ = reply.send(self.resume().await);
             }
+            Control::ResumeRequest(reply) => {
+                let _ = reply.send(self.resume_request().await);
+            }
             Control::Interrupt(envelope, update, reply) => {
                 let destination = Destination {
                     caller: Some(reply),
@@ -941,7 +953,7 @@ impl Owner {
                     return;
                 }
                 if matches!(self.status.state, Paused | Editing) {
-                    let _ = self.resume().await;
+                    let _ = self.resume_request().await;
                 }
             }
             OverlayEvent::ConfirmClicked(click) => {
@@ -1026,7 +1038,7 @@ impl Owner {
             }
             StartRecording | StopRecording => return,
             Resume => {
-                let _ = self.resume().await;
+                let _ = self.resume_request().await;
             }
             Stop | Quit => {
                 let _ = self.interrupt(Terminated).await;
@@ -1093,6 +1105,10 @@ impl Owner {
                     self.auto_resume
                         .is_some()
                         .then_some(crate::i18n::MsgKey::PauseAutoResume)
+                })
+                .or_else(|| {
+                    (self.status.state == Paused && self.suspended.is_some())
+                        .then_some(crate::i18n::MsgKey::PauseResumable)
                 })
                 .or_else(|| self.supervision().messages().next()),
             ..Default::default()
@@ -1830,10 +1846,13 @@ impl Owner {
         ControlValidation::normalize(&mut update);
         self.active_command = reply.active_tool();
         // Asking again about one step is neither a repetition nor optional.
-        let must_ask = self.reconfirmed > 0;
+        let asking_again = self.reconfirmed > 0;
+        // An approval from before the interruption never covers its repetition.
+        let must_ask = asking_again
+            || (self.resumed && self.approved.iter().any(|a| gate::same_step(a, &update)));
         let admission = admission::SafetyAdmission {
             review_id: self.status.next_seq - 1,
-            repeated: !must_ask
+            repeated: !asking_again
                 && reply.tool.is_some()
                 && effect(&update).is_actuation()
                 && self.repeats.blocks(&update),
@@ -1878,7 +1897,10 @@ impl Owner {
         review: Option<(ReviewApproval, ResolvedAction, Option<TextEntryEvidence>)>,
     ) {
         let (mut approval, mut pin, entry) = match review {
-            Some((approval, pin, entry)) => (Some(approval), Some(pin), entry),
+            Some((approval, pin, entry)) => {
+                self.approved.push(update.clone());
+                (Some(approval), Some(pin), entry)
+            }
             None => (None, None, None),
         };
         if effect(&update).requires_execution_authority() && !self.permits(&reply.origin) {
