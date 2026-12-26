@@ -73,8 +73,8 @@ pub(super) struct CardLayout {
     pub detail: String,
     pub summary: Rect,
     recording_summary: Rect,
-    pub accept: &'static str,
-    pub decline: &'static str,
+    pub accept: String,
+    pub decline: String,
     pub scroll: u32,
     pub overflow: u32,
 }
@@ -650,7 +650,12 @@ impl PillLayout {
                 let (title, detail) = review_text(c, &prompt.details, preview);
                 (title, detail, BtnConfirm, BtnCancel, true)
             };
-        let (accept, decline) = (c.text(accept), c.text(decline));
+        let (mut accept, mut decline) = (c.text(accept).to_owned(), c.text(decline).to_owned());
+        // Only the Windows key hook can keep Enter for the card.
+        if cfg!(windows) && self.permission.is_none() {
+            accept.push_str(" (Enter)");
+            decline.push_str(" (Esc)");
+        }
         let margin = px(18);
         let gap = px(8);
         let header_scale = s * 16. / 14.;
@@ -666,7 +671,7 @@ impl PillLayout {
         let head_h = title_h.max(px(32));
         let mut button_w =
             |t| (render::measure_text(fonts, t, None, s, Weight::SEMIBOLD).0 + px(28)).max(px(80));
-        let (yes, no) = (button_w(accept), button_w(decline));
+        let (yes, no) = (button_w(&accept), button_w(&decline));
         let stack = allow && yes + gap + no > inner;
         let buttons = if allow { yes + gap + no } else { no };
         let row_h = px(36);

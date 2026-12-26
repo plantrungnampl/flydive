@@ -26,6 +26,7 @@ struct TestSurfaces {
     sharing: bool,
     clean_recording: bool,
     permission_hit: Option<(u64, Rect)>,
+    cards: Vec<Option<u64>>,
     visible: bool,
     editing: bool,
     lost_target: bool,
@@ -117,6 +118,12 @@ impl Surfaces for TestSurfaces {
 
     fn clean_recording(&self) -> bool {
         self.clean_recording
+    }
+    fn review_card(&mut self, card: Option<(u64, Instant)>) {
+        let id = card.map(|(id, _)| id);
+        if self.cards.last() != Some(&id) {
+            self.cards.push(id);
+        }
     }
     fn permission_scroll_hit(&mut self, hit: (u64, Rect)) {
         self.permission_hit = Some(hit);
@@ -1010,6 +1017,37 @@ fn confirmation(review_id: u64, presentation_id: u64) -> OverlayEvent {
         presentation_id,
         verified_origin: true,
     })
+}
+
+// Every gap in this list restarts the wait before Enter can approve.
+#[tokio::test(start_paused = true)]
+async fn enter_belongs_to_one_card_from_its_first_frame_until_it_closes() {
+    let mut hud = live_hud();
+    show(&mut hud, PillState::Running);
+    let state = review_state();
+    let PillState::Reviewing(prompt) = state.clone() else {
+        unreachable!()
+    };
+    let context = HudContext {
+        presentation: HudPresentation::Trusted(TrustedPresentation::DesktopReview {
+            prompt,
+            preview: None,
+        }),
+        ..Default::default()
+    };
+    hud.request(Command::Present(scene(state), Some(context)))
+        .unwrap();
+    for _ in 0..5 {
+        tokio::time::advance(Duration::from_secs(1)).await;
+        hud.poll().unwrap();
+    }
+    assert_eq!(hud.windows.cards, [None, Some(132)]);
+    hud.hide().unwrap();
+    hud.restore().unwrap();
+    assert_eq!(hud.windows.cards[2..], [None, Some(132)]);
+    tokio::time::advance(Duration::from_secs(30)).await;
+    hud.poll().unwrap();
+    assert_eq!(hud.windows.cards.last(), Some(&None));
 }
 
 fn review_state() -> PillState {

@@ -499,6 +499,53 @@ async fn only_physical_shortcuts_can_confirm_a_trusted_review() {
 }
 
 #[tokio::test]
+async fn enter_kept_by_the_key_hook_confirms_only_the_card_it_was_pressed_on() {
+    let io = Arc::new(Harness::default());
+    let desktop = FakeDesktop::new();
+    let backend = Arc::new(Monitored {
+        caps: Capabilities {
+            keyboard_confirmation: true,
+            ..desktop.capabilities()
+        },
+        desktop: desktop.clone(),
+        eof: false.into(),
+    });
+    let owner = start_control(config(), backend, io.clone(), None, models(&io))
+        .await
+        .unwrap();
+    owner
+        .submit(
+            envelope(&owner.status().await.unwrap()),
+            Update::Ready(Action::Key {
+                chord: vec!["Delete".into()],
+            }),
+        )
+        .await
+        .unwrap();
+    let mut outcomes = owner.review_outcomes();
+    let presentation_id = io.last_review().presentation_id;
+    let enter = |presentation_id| InputKind::Confirm { presentation_id };
+    desktop.inject(InputSource::Physical, enter(presentation_id + 1));
+    desktop.inject(InputSource::ExternalInjected, enter(presentation_id));
+    desktop.inject_physical(InputKind::Key {
+        key: "Ctrl".into(),
+        pressed: true,
+    });
+    assert_eq!(owner.status().await.unwrap().state, SessionState::Reviewing);
+    assert!(desktop.recorded().is_empty());
+
+    desktop.inject(InputSource::Physical, enter(presentation_id));
+    let outcome = timeout(Duration::from_secs(3), outcomes.recv()).await;
+    assert!(outcome.unwrap().unwrap().1.is_ok());
+    let applied = desktop.recorded().len();
+    assert_ne!(applied, 0);
+    // The same press cannot approve anything else.
+    desktop.inject(InputSource::Physical, enter(presentation_id));
+    assert_eq!(owner.status().await.unwrap().state, SessionState::Ready);
+    assert_eq!(desktop.recorded().len(), applied);
+}
+
+#[tokio::test]
 async fn capture_only_monitor_eof_preserves_observation_without_authorizing_input() {
     let io = Arc::new(Harness::default());
     let desktop = FakeDesktop::new();

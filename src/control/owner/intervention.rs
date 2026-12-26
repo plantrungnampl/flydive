@@ -399,6 +399,18 @@ impl Owner {
     }
 
     pub(super) async fn input(&mut self, event: InputEvent) {
+        if let InputKind::Confirm { presentation_id } = event.kind {
+            // The hook saw one exact card. It may have closed or changed since.
+            if event.source == InputSource::Physical
+                && let Some(pending) = &self.pending
+                && pending.prompt.presentation_id == presentation_id
+            {
+                let id = pending.prompt.review_id;
+                self.activate_review(id, ReviewOrigin::PhysicalShortcut)
+                    .await;
+            }
+            return;
+        }
         if event.is_interrupting_escape(self.config.interrupt_on_external_input) {
             self.cancel_auto_resume().await;
         } else {
@@ -429,7 +441,7 @@ impl Owner {
             InputKind::Motion { .. } => "motion",
             InputKind::Button { .. } => "button",
             InputKind::Scroll { .. } => "scroll",
-            InputKind::Key { .. } => "keyboard",
+            InputKind::Key { .. } | InputKind::Confirm { .. } => "keyboard",
         };
         let takeover = match event.kind {
             _ if event.is_interrupting_escape(self.config.interrupt_on_external_input) => {
@@ -475,6 +487,7 @@ impl Owner {
                 }
             }
             InputKind::Key { pressed, .. } => pressed,
+            InputKind::Confirm { .. } => false,
             // The user must be able to move the pointer to a trusted decision.
             InputKind::Motion { .. } => {
                 if running
@@ -548,7 +561,7 @@ impl Owner {
         let at = Instant::now() + self.quiet_after(&event.kind);
         if user && let Some(wait) = &mut self.auto_resume {
             wait.at = match event.kind {
-                InputKind::Key { .. } | InputKind::Button { .. } => at,
+                InputKind::Key { .. } | InputKind::Button { .. } | InputKind::Confirm { .. } => at,
                 // Dragging or scrolling does not end a hold.
                 InputKind::Motion { .. } | InputKind::Scroll { .. } => wait.at.max(at),
             };

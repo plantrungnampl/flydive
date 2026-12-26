@@ -64,6 +64,10 @@ mod input {
 
     const VK_ESCAPE: u16 = 0x1b;
     const VK_F8: u16 = 0x77;
+    const VK_RETURN: u16 = 0x0d;
+    const VK_CONTROL: u16 = 0x11;
+    const VK_LCONTROL: u16 = 0xa2;
+    const VK_RCONTROL: u16 = 0xa3;
     const LLKHF_INJECTED: u32 = 0x10;
     const LLKHF_LOWER_IL_INJECTED: u32 = 0x02;
     const LLKHF_UP: u32 = 0x80;

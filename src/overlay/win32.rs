@@ -34,8 +34,8 @@ use super::hud_snapshot::Exclusion;
 use super::native::{Surfaces, UiInput};
 use super::*;
 use crate::desktop::win32::{
-    CaptureGuard, PILL_PROPERTY, REVIEW_SCROLL_HIT, ReviewScrollHit, VISIBILITY_HOOK,
-    capture_excluded, exclude_from_capture,
+    CaptureGuard, PILL_PROPERTY, REVIEW_CARD, REVIEW_SCROLL_HIT, ReviewCard, ReviewScrollHit,
+    VISIBILITY_HOOK, capture_excluded, exclude_from_capture,
     gdi::{Dib, PhysicalPixels},
     is_own_input, reserve_clean_capture, take_overlay_press, take_overlay_wheel,
 };
@@ -653,6 +653,20 @@ impl Surfaces for Windows {
         self.set_scroll_hit(hit, true);
     }
 
+    fn review_card(&mut self, card: Option<(u64, Instant)>) {
+        let trusted = PENDING.with_borrow(|s| s.face == Some(FaceKind::Trusted));
+        let card = card.filter(|_| self.visible && self.passive.is_none() && trusted);
+        let mut current = REVIEW_CARD.lock().unwrap();
+        // Repainting the countdown does not make it a new card.
+        if current.map(|c| c.presentation_id) != card.map(|(id, _)| id) {
+            *current = card.map(|(presentation_id, until)| ReviewCard {
+                presentation_id,
+                shown: Instant::now(),
+                until,
+            });
+        }
+    }
+
     fn permission_scroll_hit(&mut self, hit: (u64, Rect)) {
         self.set_scroll_hit(Some(hit), false);
     }
@@ -756,6 +770,7 @@ impl Surfaces for Windows {
             ));
         }
         self.review_scroll_hit(None);
+        self.review_card(None);
         let upload = self.passive.is_none() || (u.canvas.is_some() && u.damage.is_none());
         let workspace = u.workspace;
         if self.passive.is_none() {
@@ -882,6 +897,7 @@ impl Surfaces for Windows {
     fn set_visible(&mut self, visible: bool) -> Result<(), OverlayError> {
         if !visible {
             self.review_scroll_hit(None);
+            self.review_card(None);
         }
         if self.visible == visible {
             return Ok(());
@@ -975,6 +991,7 @@ impl Surfaces for Windows {
 impl Drop for Windows {
     fn drop(&mut self) {
         self.review_scroll_hit(None);
+        self.review_card(None);
         let _ = self.set_visible(false);
         *VISIBILITY_HOOK.lock().unwrap() = None;
         super::hud_snapshot::clear();
@@ -1074,20 +1091,23 @@ mod tests {
         .await
         .unwrap();
         let displayed = || *REVIEW_SCROLL_HIT.lock().unwrap();
+        let card = || *REVIEW_CARD.lock().unwrap();
         let hit = displayed().unwrap();
-        assert_eq!(hit.presentation_id, 81);
+        let shown = card().unwrap();
+        assert_eq!((hit.presentation_id, shown.presentation_id), (81, 81));
         hud.hide_for_capture().await.unwrap();
         hud.hide_for_capture().await.unwrap();
         hud.restore_after_capture().await.unwrap();
-        assert!(displayed().is_none());
+        assert!(displayed().is_none() && card().is_none());
         hud.restore_after_capture().await.unwrap();
         assert!(displayed() == Some(hit));
+        assert!(card().is_some_and(|c| c.presentation_id == 81 && c.shown >= shown.shown));
         scene.pill = PillState::Ready;
         scene.shapes.push(OverlayShape::Box {
             bounds: scene.bounds,
         });
         hud.present(scene).await.unwrap();
-        assert!(displayed().is_none());
+        assert!(displayed().is_none() && card().is_none());
     }
 
     #[test]

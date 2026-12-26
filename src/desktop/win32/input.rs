@@ -4,14 +4,24 @@ use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,
 };
-use tokio::time::Instant;
+use tokio::time::{Duration, Instant};
 #[cfg(windows)]
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_F8};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    VK_CONTROL, VK_ESCAPE, VK_F8, VK_LCONTROL, VK_RCONTROL, VK_RETURN,
+};
 
 #[cfg(windows)]
 use super::*;
 #[cfg(windows)]
 pub(crate) use native::*;
+
+/// How long a card must be readable, and the keyboard quiet, before Enter approves.
+const ENTER_QUIET: Duration = Duration::from_millis(700);
+/// The longest keyboard repeat delay in Windows is one second. A later press
+/// is new, even if the secure desktop swallowed the release in between.
+const KEY_REPEAT_GAP: Duration = Duration::from_millis(1_200);
+/// Windows passes a key on without waiting for a hook that answers too late.
+const HOOK_LATE_MS: u32 = 150;
 
 const MARKER: usize = 0x4444_5645;
 const EVENT_CAPACITY: usize = 512;
@@ -42,6 +52,12 @@ fn mouse_sample(
     (origin, motion)
 }
 
+fn is_ctrl(vk: u32) -> bool {
+    [VK_CONTROL, VK_LCONTROL, VK_RCONTROL]
+        .map(u32::from)
+        .contains(&vk)
+}
+
 #[derive(Default)]
 struct KeyEdges {
     escape: [Cell<bool>; 3],
@@ -67,6 +83,9 @@ impl KeyEdges {
                 ("Escape", Some(&self.escape[index]))
             } else if vk == u32::from(VK_F8) {
                 ("F8", Some(&self.injected_f8[index]))
+            } else if is_ctrl(vk) {
+                // The owner lets Ctrl through on a card, for Ctrl+Enter.
+                ("Ctrl", None)
             } else {
                 ("Key", None)
             };
@@ -84,6 +103,85 @@ impl KeyEdges {
             server_time_ms: None,
             kind,
         })
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum EnterKey {
+    Pass,
+    Swallow,
+    Approve(u64),
+}
+
+struct HeldEnter {
+    swallowed: bool,
+    at: Instant,
+}
+
+/// Keeps physical Enter from the app behind a Confirm card, and decides
+/// whether it approves that card.
+#[derive(Default)]
+struct EnterGate {
+    other_key: Option<Instant>,
+    enter: Option<HeldEnter>,
+    approved: Option<Instant>,
+}
+
+impl EnterGate {
+    /// `card` is the Confirm card on screen and when it appeared.
+    fn key(
+        &mut self,
+        vk: u32,
+        source: InputSource,
+        pressed: bool,
+        (at, late): (Instant, bool),
+        card: Option<(u64, Instant)>,
+    ) -> EnterKey {
+        if source != InputSource::Physical {
+            return EnterKey::Pass;
+        }
+        if vk != u32::from(VK_RETURN) {
+            if pressed && !is_ctrl(vk) {
+                self.other_key = Some(at);
+            }
+            return EnterKey::Pass;
+        }
+        if !pressed {
+            // Whoever saw the press must also see its release.
+            return match self.enter.take() {
+                Some(enter) if enter.swallowed => EnterKey::Swallow,
+                _ => EnterKey::Pass,
+            };
+        }
+        let recent = |since: Instant| at.saturating_duration_since(since) < ENTER_QUIET;
+        let held = self
+            .enter
+            .as_ref()
+            .filter(|enter| at.saturating_duration_since(enter.at) < KEY_REPEAT_GAP)
+            .map(|enter| enter.swallowed);
+        // A second tap right after approving is still meant for the card.
+        let just_approved = self.approved.is_some_and(recent);
+        let swallow = card.is_some() || just_approved || held == Some(true);
+        self.enter = Some(HeldEnter {
+            swallowed: held.unwrap_or(swallow),
+            at,
+        });
+        if !swallow {
+            return EnterKey::Pass;
+        }
+        match card {
+            Some((id, shown))
+                if held.is_none()
+                    && !late
+                    && !just_approved
+                    && !recent(shown)
+                    && !self.other_key.is_some_and(recent) =>
+            {
+                self.approved = Some(at);
+                EnterKey::Approve(id)
+            }
+            _ => EnterKey::Swallow,
+        }
     }
 }
 
@@ -484,6 +582,7 @@ mod native {
         cursor: Cell<(i32, i32)>,
         keys: KeyEdges,
         scroll_owners: Arc<Mutex<ScrollOwners>>,
+        enter: RefCell<EnterGate>,
     }
 
     // Both low-level hooks execute on the thread which installed them. Keep
@@ -587,13 +686,43 @@ mod native {
             let _ = self.tx.send(Ok(sample));
         }
 
-        fn on_key(&self, event: &KBDLLHOOKSTRUCT) {
-            if let Some(sample) =
-                self.keys
-                    .decode(event.vkCode, event.flags, event.dwExtraInfo, Instant::now())
-            {
+        /// Returns whether to keep the key from every other program.
+        fn on_key(&self, event: &KBDLLHOOKSTRUCT, card: Option<ReviewCard>) -> bool {
+            let at = Instant::now();
+            let origin = source(
+                event.flags,
+                LLKHF_INJECTED | LLKHF_LOWER_IL_INJECTED,
+                event.dwExtraInfo,
+            );
+            let now = unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount() };
+            let late = now.wrapping_sub(event.time) > HOOK_LATE_MS;
+            let card = card
+                .filter(|card| at < card.until)
+                .map(|card| (card.presentation_id, card.shown));
+            let verdict = self.enter.borrow_mut().key(
+                event.vkCode,
+                origin,
+                event.flags & LLKHF_UP == 0,
+                (at, late),
+                card,
+            );
+            let sample = match verdict {
+                EnterKey::Pass => {
+                    self.keys
+                        .decode(event.vkCode, event.flags, event.dwExtraInfo, at)
+                }
+                EnterKey::Swallow => None,
+                EnterKey::Approve(presentation_id) => Some(InputEvent {
+                    source: origin,
+                    at,
+                    server_time_ms: None,
+                    kind: InputKind::Confirm { presentation_id },
+                }),
+            };
+            if let Some(sample) = sample {
                 let _ = self.tx.send(Ok(sample));
             }
+            verdict != EnterKey::Pass
         }
     }
 
@@ -609,12 +738,16 @@ mod native {
     }
 
     unsafe extern "system" fn key_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-        if code == HC_ACTION as i32 {
-            WATCH.with(|watch| {
-                if let Some(watch) = watch.get() {
-                    watch.on_key(unsafe { &*(lp as *const KBDLLHOOKSTRUCT) });
-                }
-            });
+        if code == HC_ACTION as i32
+            && WATCH.with(|watch| {
+                // Never wait for the HUD here. Without the card the key passes on.
+                let card = REVIEW_CARD.try_lock().ok().and_then(|card| *card);
+                watch.get().is_some_and(|watch| {
+                    watch.on_key(unsafe { &*(lp as *const KBDLLHOOKSTRUCT) }, card)
+                })
+            })
+        {
+            return 1;
         }
         unsafe { CallNextHookEx(null_mut(), code, wp, lp) }
     }
@@ -662,6 +795,7 @@ mod native {
                 cursor: Cell::new((cursor.x, cursor.y)),
                 keys: KeyEdges::default(),
                 scroll_owners,
+                enter: RefCell::default(),
             });
         });
         let _hooks = Hooks::install()?;
@@ -877,6 +1011,66 @@ mod native {
         }
 
         #[test]
+        fn enter_on_a_card_becomes_one_approval_and_leaves_other_keys_alone() {
+            let (tx, mut rx) = broadcast::channel(8);
+            let watch = Watch {
+                tx,
+                cursor: Cell::default(),
+                keys: KeyEdges::default(),
+                scroll_owners: Arc::default(),
+                enter: RefCell::default(),
+            };
+            let card = Cell::new(None);
+            let key = |vk: u16, flags| {
+                let event = KBDLLHOOKSTRUCT {
+                    vkCode: vk.into(),
+                    flags,
+                    time: unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount() },
+                    ..Default::default()
+                };
+                watch.on_key(&event, card.get())
+            };
+            let now = Instant::now();
+            let shown = |until| {
+                card.set(Some(ReviewCard {
+                    presentation_id: 9,
+                    shown: now - ENTER_QUIET,
+                    until,
+                }))
+            };
+            // A stuck HUD cannot keep Enter past the life of its card.
+            shown(now);
+            assert!(!key(VK_RETURN, 0) && !key(VK_RETURN, LLKHF_UP));
+            shown(now + Duration::from_secs(30));
+            assert!(!key(VK_RETURN, LLKHF_INJECTED) && !key(VK_LCONTROL, 0));
+            assert!(key(VK_RETURN, 0) && key(VK_RETURN, 0) && key(VK_RETURN, LLKHF_UP));
+            card.set(None);
+            assert!(!key(VK_ESCAPE, 0));
+            let seen: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok())
+                .map(|event| event.unwrap())
+                .map(|event| (event.source, event.kind))
+                .collect();
+            let edge = |name: &str, pressed| InputKind::Key {
+                key: name.into(),
+                pressed,
+            };
+            let key = |name| edge(name, true);
+            assert!(
+                seen == [
+                    (InputSource::Physical, key("Key")),
+                    (InputSource::Physical, edge("Key", false)),
+                    (InputSource::ExternalInjected, key("Key")),
+                    (InputSource::Physical, key("Ctrl")),
+                    (
+                        InputSource::Physical,
+                        InputKind::Confirm { presentation_id: 9 }
+                    ),
+                    (InputSource::Physical, key("Escape")),
+                ]
+            );
+        }
+
+        #[test]
         fn held_escape_is_one_tap_until_physical_release() {
             let (tx, mut rx) = broadcast::channel(8);
             let watch = Watch {
@@ -884,6 +1078,7 @@ mod native {
                 cursor: Cell::default(),
                 keys: KeyEdges::default(),
                 scroll_owners: Arc::default(),
+                enter: RefCell::default(),
             };
             let mut event = KBDLLHOOKSTRUCT {
                 vkCode: u32::from(VK_ESCAPE),
@@ -891,7 +1086,7 @@ mod native {
             };
             for flags in [0, 0, LLKHF_UP | LLKHF_INJECTED, 0, LLKHF_UP, 0] {
                 event.flags = flags;
-                watch.on_key(&event);
+                watch.on_key(&event, None);
             }
             let taps = std::iter::from_fn(|| rx.try_recv().ok())
                 .filter(|event| {
@@ -1011,6 +1206,72 @@ mod tests {
         assert!(f8(0, 0).is_none());
         assert_eq!(f8(0x80, 0).unwrap().f8_edge(true), Some(F8Edge::Up));
         assert_eq!(f8(0, 0).unwrap().f8_edge(true), Some(F8Edge::Down));
+    }
+
+    #[test]
+    fn enter_approves_only_a_fresh_press_on_a_card_that_was_readable() {
+        use EnterKey::*;
+        use InputSource::*;
+        const ENTER: u32 = 0x0d;
+        let start = Instant::now();
+        let ms = |n| start + Duration::from_millis(n);
+        let card = Some((7, ms(1_000)));
+        let press = |gate: &mut EnterGate, vk, pressed, at, card| {
+            gate.key(vk, Physical, pressed, (ms(at), false), card)
+        };
+
+        // The app behind sees neither edge. A quick second tap is kept too.
+        let mut gate = EnterGate::default();
+        assert_eq!(press(&mut gate, 0xa2, true, 1_690, card), Pass); // Ctrl
+        assert_eq!(press(&mut gate, ENTER, true, 1_700, card), Approve(7));
+        assert_eq!(press(&mut gate, ENTER, false, 1_750, card), Swallow);
+        assert_eq!(press(&mut gate, ENTER, true, 1_900, None), Swallow);
+        assert_eq!(press(&mut gate, ENTER, false, 1_950, None), Swallow);
+        assert_eq!(press(&mut gate, ENTER, true, 2_500, None), Pass);
+        assert_eq!(press(&mut gate, ENTER, false, 2_550, None), Pass);
+
+        // Too early for the card, or right after typing something else.
+        let mut gate = EnterGate::default();
+        assert_eq!(press(&mut gate, ENTER, true, 1_699, card), Swallow);
+        assert_eq!(press(&mut gate, ENTER, false, 1_720, card), Swallow);
+        assert_eq!(press(&mut gate, 0x41, true, 3_000, card), Pass);
+        assert_eq!(press(&mut gate, ENTER, true, 3_699, card), Swallow);
+        assert_eq!(press(&mut gate, ENTER, false, 3_700, card), Swallow);
+        assert_eq!(press(&mut gate, ENTER, true, 3_701, card), Approve(7));
+
+        // A key held since before the card repeats, but its release passes.
+        let mut gate = EnterGate::default();
+        assert_eq!(press(&mut gate, ENTER, true, 900, None), Pass);
+        for at in (1_000..3_000).step_by(100) {
+            assert_eq!(press(&mut gate, ENTER, true, at, card), Swallow);
+        }
+        assert_eq!(press(&mut gate, ENTER, false, 3_000, card), Pass);
+        assert_eq!(press(&mut gate, ENTER, true, 3_100, card), Approve(7));
+
+        // A closed card keeps only the rest of the press that it took.
+        for at in (3_200..5_000).step_by(100) {
+            assert_eq!(press(&mut gate, ENTER, true, at, None), Swallow);
+        }
+        assert_eq!(press(&mut gate, ENTER, false, 5_000, None), Swallow);
+        assert_eq!(press(&mut gate, ENTER, true, 5_100, None), Pass);
+
+        // A lost release cannot block the next press for good.
+        let mut gate = EnterGate::default();
+        assert_eq!(press(&mut gate, ENTER, true, 1_700, card), Approve(7));
+        assert_eq!(press(&mut gate, ENTER, true, 3_000, None), Pass);
+
+        // Windows may already have passed on a key that reached the hook late.
+        let mut gate = EnterGate::default();
+        let late = gate.key(ENTER, Physical, true, (ms(1_800), true), card);
+        assert_eq!(late, Swallow);
+        for source in [Synthetic, ExternalInjected] {
+            for pressed in [true, false] {
+                let mut gate = EnterGate::default();
+                let verdict = gate.key(ENTER, source, pressed, (ms(1_800), false), card);
+                assert_eq!(verdict, Pass);
+                assert!(gate.enter.is_none() && gate.other_key.is_none());
+            }
+        }
     }
 
     fn scrollable_card() -> ReviewScrollHit {

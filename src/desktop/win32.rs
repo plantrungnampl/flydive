@@ -37,6 +37,15 @@ pub(crate) const PILL_PROPERTY: PCWSTR = w!("FlyDive.Pill");
 /// Clear on hide, replacement or withdrawal. Ordinary Pill and Panel hits never qualify.
 pub(crate) static REVIEW_SCROLL_HIT: Mutex<Option<ReviewScrollHit>> = Mutex::new(None);
 
+#[derive(Clone, Copy)]
+pub(crate) struct ReviewCard {
+    pub presentation_id: u64,
+    pub shown: tokio::time::Instant,
+    pub until: tokio::time::Instant,
+}
+/// The desktop Confirm card that is on screen now. The key hook keeps Enter for it.
+pub(crate) static REVIEW_CARD: Mutex<Option<ReviewCard>> = Mutex::new(None);
+
 pub(crate) type HideHook = Arc<dyn Fn(bool) -> Result<(), String> + Send + Sync>;
 pub(crate) static VISIBILITY_HOOK: Mutex<Option<HideHook>> = Mutex::new(None);
 
@@ -67,7 +76,8 @@ impl Win32Desktop {
                 capture_exclusion: probe_exclusion(),
                 input_injection: true,
                 physical_input_monitoring: monitoring,
-                keyboard_confirmation: false,
+                // The key hook keeps Enter from the app behind the card.
+                keyboard_confirmation: monitoring,
                 intervention: monitoring.then_some(crate::desktop::InterventionCapability {
                     source: crate::desktop::InterventionSource::Win32LowLevelHook,
                     relinquishment_bound: std::time::Duration::from_millis(100),

@@ -435,6 +435,8 @@ trait Surfaces {
         Ok(())
     }
     fn review_scroll_hit(&mut self, _hit: Option<(u64, Rect)>) {}
+    /// The desktop Confirm card that the user can see and its deadline.
+    fn review_card(&mut self, _card: Option<(u64, Instant)>) {}
     fn permission_scroll_hit(&mut self, _hit: (u64, Rect)) {
         self.review_scroll_hit(None);
     }

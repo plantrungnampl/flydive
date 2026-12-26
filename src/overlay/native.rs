@@ -1100,6 +1100,7 @@ impl<S: Surfaces> Hud<S> {
                 self.shared.revoke_tap();
                 self.shared.notice_hidden.store(true, Ordering::Release);
                 self.windows.review_scroll_hit(None);
+                self.windows.review_card(None);
             }
             self.windows.set_visible(visible)?;
             self.mapped = visible;
@@ -1216,6 +1217,19 @@ impl<S: Surfaces> Hud<S> {
         } else {
             self.windows.review_scroll_hit(hit);
         }
+        let card = match (
+            &self.context.presentation,
+            &self.scene.as_ref().unwrap().pill,
+        ) {
+            (
+                HudPresentation::Trusted(TrustedPresentation::DesktopReview { prompt, .. }),
+                PillState::Reviewing(shown),
+            ) if shown == prompt && !self.retired && prompt.deadline > Instant::now() => {
+                Some((prompt.presentation_id, prompt.deadline))
+            }
+            _ => None,
+        };
+        self.windows.review_card(card);
         Ok(())
     }
 
@@ -1409,6 +1423,7 @@ impl<S: Surfaces> Hud<S> {
         let workspace = self.windows.workspace()?;
         let mut layout = self.layout(&scene, workspace)?;
         self.windows.review_scroll_hit(None);
+        self.windows.review_card(None);
         self.chrome.invalidate();
         let mut options = self.options.clone();
         if layout.notice.is_some()
@@ -1656,6 +1671,7 @@ impl<S: Surfaces> Hud<S> {
         }
         self.retired = true;
         self.windows.review_scroll_hit(None);
+        self.windows.review_card(None);
         self.chrome.cancel_drag();
         if self.desired_editing {
             self.desired_editing = false;
@@ -2086,6 +2102,7 @@ impl<S: Surfaces> Hud<S> {
         {
             self.expired_presentation = Some(prompt.presentation_id);
             self.windows.review_scroll_hit(None);
+            self.windows.review_card(None);
             self.emit(OverlayEvent::CancelClicked(prompt.review_id))?;
         }
         // Input coordinates are local to the bitmap visible at collection.

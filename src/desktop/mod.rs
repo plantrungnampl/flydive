@@ -618,6 +618,10 @@ pub enum InputKind {
         key: String,
         pressed: bool,
     },
+    /// Physical Enter on a visible Confirm card, kept from every other app.
+    Confirm {
+        presentation_id: u64,
+    },
 }
 
 impl std::fmt::Debug for InputKind {
@@ -627,6 +631,7 @@ impl std::fmt::Debug for InputKind {
             Self::Button { .. } => "InputKind::Button",
             Self::Scroll { .. } => "InputKind::Scroll",
             Self::Key { .. } => "InputKind::Key",
+            Self::Confirm { .. } => "InputKind::Confirm",
         })
     }
 }

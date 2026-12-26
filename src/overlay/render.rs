@@ -1139,8 +1139,13 @@ impl Renderer {
                 );
             }
             for (r, label, bg, fg) in [
-                (layout.cancel, card.decline, Color::rgb(53, 53, 57), INK),
-                (layout.confirm, card.accept, INK, COAL),
+                (
+                    layout.cancel,
+                    card.decline.as_str(),
+                    Color::rgb(53, 53, 57),
+                    INK,
+                ),
+                (layout.confirm, card.accept.as_str(), INK, COAL),
             ] {
                 if let Some(r) = r
                     && let Some(path) = rounded(r, 10. * s)
@@ -1860,8 +1865,8 @@ mod tests {
                             layout.bounds.width
                         );
                         let buttons = [
-                            (layout.confirm.unwrap(), card.accept),
-                            (layout.cancel.unwrap(), card.decline),
+                            (layout.confirm.unwrap(), card.accept.as_str()),
+                            (layout.cancel.unwrap(), card.decline.as_str()),
                             (stop, I18nCatalog::new(locale).text(MsgKey::BtnStop)),
                         ];
                         for (r, label) in buttons {
