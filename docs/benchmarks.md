@@ -1,6 +1,8 @@
-# Benchmarks and Verified Platform Boundaries
+# Historical upstream benchmark reference
 
-All `v0.5.0` release measurements below come from verified stripped builds (`lto = "fat"`, `codegen-units = 1`, `opt-level = "s"`, `image`/`tiny-skia` `opt-level = 3`, `panic = "unwind"`, `strip = "symbols"`) and real platform runs. Unmeasured or hardware-gated paths are listed directly alongside passing numbers.
+> **Provenance:** The measurements below were inherited from DeskDive, including the v0.4.x and v0.5.0 tables. They have not been reproduced on a FlyDive build and must not be quoted as FlyDive results. See [FlyDive demo and benchmark plan](demo-and-benchmarks.md) for the separate evidence requirements.
+
+All upstream `v0.5.0` release measurements below come from verified stripped builds (`lto = "fat"`, `codegen-units = 1`, `opt-level = "s"`, `image`/`tiny-skia` `opt-level = 3`, `panic = "unwind"`, `strip = "symbols"`) and real platform runs. Unmeasured or hardware-gated paths are listed directly alongside passing numbers.
 
 ## Release binary sizes (`v0.5.0`, fat-LTO stripped)
 

@@ -3,9 +3,9 @@
 # FlyDive
 
 **Нативное управление рабочим столом на Rust с открытым исходным кодом для Linux, macOS и Windows.**
-**Любая модель. Один бинарник ~10–14 MB. Мгновенная пауза при перехвате и локальное подтверждение.**
+**Любая модель. Один нативный бинарник. Мгновенная физическая пауза и локальное подтверждение.**
 
-<sub>FlyDive — независимый форк <a href="https://github.com/lymvista/DeskDive">DeskDive</a>. Изображения и измерения ниже относятся к DeskDive.</sub>
+<sub>FlyDive — независимый форк <a href="https://github.com/lymvista/DeskDive">DeskDive</a>.</sub>
 
 <p>
   <a href="../../README.md">English</a> |
@@ -23,11 +23,9 @@
   <a href="../../skills/flydive/SKILL.md"><img alt="Works with Claude Code, Codex, OpenCode, Cursor" src="https://img.shields.io/badge/works%20with-Claude%20Code%20|%20Codex%20|%20OpenCode%20|%20Cursor-111214?style=flat-square"></a>
 </p>
 
-<img alt="FlyDive управляет Google Chrome и Excalidraw с прозрачным HUD, шлюзом подтверждения и мгновенной остановкой" src="../../assets/deskdive-demo.gif" width="880">
-
-<sub>Живой захват X11 в Google Chrome и Excalidraw: прозрачный HUD исключается из кадров, явный запрос `Confirm action?` перед очисткой холста, отклик `Stop` `10.74 ms` и `Cancel` `15.89 ms`.</sub>
-
 </div>
+
+Собственная запись демонстрации FlyDive ещё не готова. См. [план демонстрации и тестов](../demo-and-benchmarks.md).
 
 FlyDive дает любой ИИ-модели (или вашему текущему агенту для кода) наблюдение за экраном с низкой задержкой, управление указателем и клавиатурой и клик-сквозные оверлеи без оболочки Electron и без требования CUDA. Физическое движение мыши или нажатие клавиши мгновенно ставит выполнение на паузу, а рискованные действия ждут локального клика по `Confirm`, который внешние MCP-клиенты не могут подтвердить или обойти.
 
@@ -93,7 +91,7 @@ irm https://raw.githubusercontent.com/plantrungnampl/flydive/main/scripts/instal
 
 ## Архитектура
 
-![Четырехслойная архитектура FlyDive v0.4](../../assets/deskdive-how-it-works.png)
+![FlyDive architecture diagram](../../assets/flydive-architecture.svg)
 
 FlyDive разделен на четыре слоя: точки входа (`ui`, `cli`, `mcp`, `uplink`, нативный HUD и трей), резидентный демон с единственным писателем и локальным шлюзом безопасности, 5-ролевой роутер инференса (`Speech`, `Brain`, `Decide`, `Motor`, `Verify`, где обязателен только `Brain`, а значения по умолчанию для `motor` и `verify` работают без CUDA) и четыре унифицированных бэкенда ОС (`X11`, `Wayland`, `macOS`, `Windows`). Подробнее см. в [docs/architecture.md](../../docs/architecture.md) и [инженерной заметке о v0.4.0](https://lymvista.github.io/DeskDive/notes/v0-4-architecture/ru/).
 
@@ -117,30 +115,21 @@ FlyDive разделен на четыре слоя: точки входа (`ui`
 
 ## FlyDive и OpenAI Skydive
 
-![Сравнение FlyDive v0.4 с OpenAI Skydive](../../assets/deskdive-benchmarks.png)
-
 | Параметр | FlyDive | OpenAI Skydive |
 | --- | --- | --- |
 | **Лицензия** | `MIT OR Apache-2.0` | Проприетарная |
 | **Модели** | Любая модель на 5 заменяемых ролях | Только модели OpenAI |
 | **Платформы** | Linux (X11 и Wayland), macOS, Windows | Приложение ChatGPT для macOS и Windows (без Linux) |
-| **Поставка и стоимость** | Один бинарник ~10–14 MB; $0 локально или свои ключи | ChatGPT Pro (`$100–$500/мес`) или Business Premium (`$125/мес`); акция Plus / Business Standard 1 ч/нед до 2 января 2027 |
+| **Поставка и стоимость** | Один нативный Rust-бинарник; локальные модели или свои API-ключи | ChatGPT Pro (`$100–$500/мес`) или Business Premium (`$125/мес`); акция Plus / Business Standard 1 ч/нед до 2 января 2027 |
 | **Интерфейсы** | TUI (8 языков), CLI из 19 команд (`--json`), MCP, локальный ACP | Потребительский графический клиент |
 
 *Данные сравнения актуальны на 20 декабря 2026 года.*
 
 ---
 
-## Проверка на 4 средах рабочего стола
+## Проверка платформ
 
-| Среда | Размер бинарника | Ключевые замеры | Статус поддержки |
-| --- | --- | --- | --- |
-| **Linux X11** | `13.8 MiB` | Захват 1080p `5.74 ms`, отклик `Stop` `10.74 ms`, указатель Dexter `24.83 ms` | Полный захват, ввод, HUD и подтверждение; GPU-воркеры опциональны |
-| **Linux Wayland** | `13.8 MiB` | KWin `ScreenShot2` `21.24 ms`, живое переключение масштаба Sway `1.0 <-> 1.5` | Включен в релизы Linux; подтверждение остается fail-closed там, где недоступен физический источник (`--session x11` запускает XWayland) |
-| **macOS Apple Silicon** | `10.2 MiB` | Освобождение управления `5.57–10.63 ms p50` на 5 сценариях (Apple M4) | Снять карантин и выдать разрешения Screen Recording + Accessibility |
-| **Windows 10/11** | `11.4 MiB` | Многослойный HUD (`100%`/`150%` DPI), восстановление трея, запуск демона из TUI `~872 ms` | Одновременные мониторы со смешанным DPI запланированы в `v0.4.x` |
-
-Подробная методика, тесты Decider и заметки по платформам находятся в [docs/benchmarks.md](../../docs/benchmarks.md).
+Измерения CLI в Windows CI: 20 запусков, медиана 13.86 ms, p95 16.14 ms, бинарник 17.87 MiB. Измерения рабочего стола пока не выполнены. [Данные и методика](../demo-and-benchmarks.md). [Исторические измерения DeskDive](../benchmarks.md) — справочные данные исходного проекта, а не результаты FlyDive.
 
 ---
 

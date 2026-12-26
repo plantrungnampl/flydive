@@ -3,9 +3,9 @@
 # FlyDive
 
 **Native Rust open-source desktop control for Linux, macOS, and Windows.**
-**Any model. One ~10–14 MB binary. Instant physical takeover and local confirmation.**
+**Any model. One native binary. Instant physical takeover and local confirmation.**
 
-<sub>FlyDive is an independent fork of <a href="https://github.com/lymvista/DeskDive">DeskDive</a>. Images and measurements below come from DeskDive.</sub>
+<sub>FlyDive is an independent fork of <a href="https://github.com/lymvista/DeskDive">DeskDive</a>.</sub>
 
 <p>
   English |
@@ -23,11 +23,9 @@
   <a href="skills/flydive/SKILL.md"><img alt="Works with Claude Code, Codex, OpenCode, Cursor" src="https://img.shields.io/badge/works%20with-Claude%20Code%20|%20Codex%20|%20OpenCode%20|%20Cursor-111214?style=flat-square"></a>
 </p>
 
-<img alt="FlyDive driving Google Chrome and Excalidraw with click-through HUD exclusion, destructive review gate, and instant stop" src="assets/deskdive-demo.gif" width="880">
-
-<sub>Live X11 capture driving Google Chrome + Excalidraw: click-through HUD excluded from frames, explicit `Confirm action?` gate on canvas reset, `10.74 ms` Stop ack, and `15.89 ms` Cancel ack.</sub>
-
 </div>
+
+A FlyDive-recorded demo is not yet available. See the [demo and benchmark plan](docs/demo-and-benchmarks.md).
 
 FlyDive gives any AI model (or existing coding agent) low-latency screen observation, pointer/keyboard control, and click-through overlays with no Electron shell and no CUDA requirement. Physical mouse or keyboard input pauses execution immediately, and risky actions wait for a local `Confirm` click that external MCP clients cannot approve or bypass.
 
@@ -93,7 +91,7 @@ Full walkthroughs and examples live in [docs/cli-and-tui.md](docs/cli-and-tui.md
 
 ## Architecture
 
-![FlyDive v0.4 four-layer architecture](assets/deskdive-how-it-works.png)
+![FlyDive architecture diagram](assets/flydive-architecture.svg)
 
 FlyDive is split into four layers: entry points (`ui`, `cli`, `mcp`, `uplink`, native HUD/tray), a single-writer resident daemon with local safety gating, a 5-role inference router (`Speech`, `Brain`, `Decide`, `Motor`, `Verify`, where only `Brain` is required and default motor/verify run with zero CUDA), and four unified desktop backends (`X11`, `Wayland`, `macOS`, `Windows`). See [docs/architecture.md](docs/architecture.md) and the [v0.4.0 architecture note](https://lymvista.github.io/DeskDive/notes/v0-4-architecture/).
 
@@ -117,30 +115,25 @@ FlyDive is split into four layers: entry points (`ui`, `cli`, `mcp`, `uplink`, n
 
 ## FlyDive vs OpenAI Skydive
 
-![FlyDive v0.4 compared with OpenAI Skydive](assets/deskdive-benchmarks.png)
-
 | Dimension | FlyDive | OpenAI Skydive |
 | --- | --- | --- |
 | **License** | `MIT OR Apache-2.0` | Proprietary |
 | **Models** | Any model across 5 swappable roles | OpenAI models only |
 | **Platforms** | Linux (X11 &amp; Wayland), macOS, Windows | macOS &amp; Windows ChatGPT app (no Linux) |
-| **Distribution &amp; cost** | Single ~10–14 MB binary; $0 local or BYO keys | ChatGPT Pro (`$100–$500/mo`) or Business Premium (`$125/mo`); Plus / Business Standard 1 hr/wk promo until Jan 2, 2027 |
+| **Distribution &amp; cost** | A single native Rust binary; local models or your own API keys | ChatGPT Pro (`$100–$500/mo`) or Business Premium (`$125/mo`); Plus / Business Standard 1 hr/wk promo until Jan 2, 2027 |
 | **Interfaces** | TUI (8 languages), 19-command CLI (`--json`), MCP, local ACP | Consumer desktop UI |
 
 *Comparison details as of December 20, 2026.*
 
 ---
 
-## Verified across 4 desktop environments
+## Platform verification
 
-| Environment | Binary size | Measured highlights | Support scope |
-| --- | --- | --- | --- |
-| **Linux X11** | `13.8 MiB` | `5.74 ms` 1080p capture, `10.74 ms` Stop ack, `24.83 ms` Dexter pointer | Full capture, input, HUD, and confirmation; GPU workers optional |
-| **Linux Wayland** | `13.8 MiB` | KWin `ScreenShot2` `21.24 ms`, Sway live scale `1.0 <-> 1.5` | Built into Linux releases; confirmation stays fail-closed where physical origin is unavailable (`--session x11` uses XWayland) |
-| **macOS Apple Silicon** | `10.2 MiB` | `5.57–10.63 ms p50` takeover release across 5 cases (Apple M4) | Clear quarantine and grant Screen Recording + Accessibility |
-| **Windows 10/11** | `11.4 MiB` | Layered HUD (`100%`/`150%` DPI), tray recovery, `~872 ms` daemon start from TUI | Simultaneous mixed-DPI multi-monitor scoped for `v0.4.x` |
+![FlyDive Windows CI release measurements](assets/flydive-windows-cli-benchmark.svg)
 
-Complete methodology, Decider benchmarks, and platform notes live in [docs/benchmarks.md](docs/benchmarks.md).
+**First independent measurement:** Windows CI release binary: **17.87 MiB**; `flydive --version` median **13.86 ms**, p95 **16.14 ms** (20 fresh processes, warm filesystem, zero failures). This measures CLI startup only, not the GUI, capture, live inference or performance relative to Skydive. [Raw data and methodology](docs/demo-and-benchmarks.md) · [GitHub Actions run](https://github.com/plantrungnampl/flydive/actions/runs/51971509721).
+
+Real desktop measurements are pending. [Historical DeskDive measurements](docs/benchmarks.md) are retained as upstream reference only; they are not FlyDive benchmark results.
 
 ---
 

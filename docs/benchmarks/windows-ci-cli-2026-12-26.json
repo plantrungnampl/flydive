@@ -1,0 +1,40 @@
+{
+  "scope": "new process --version latency; no GUI or model inference",
+  "cache": "warm filesystem after one untimed invocation; fresh process per sample",
+  "commit": "d05de8c8e364ba27db0e4694114466123da5f7e0",
+  "version": "flydive 0.5.0",
+  "host": {
+    "system": "Windows-2025Server-10.0.26100-SP0",
+    "machine": "AMD64",
+    "processor": "Intel64 Family 6 Model 207 Stepping 2, GenuineIntel",
+    "logical_cpus": 4,
+    "ci_runner": "GitHub Actions 1000001282",
+    "rustc": "rustc 1.101.0 (4fe83d837 2026-12-22)"
+  },
+  "binary_bytes": 18742272,
+  "samples_ms": [
+    16.1396,
+    14.5018,
+    14.6212,
+    16.17,
+    14.2363,
+    14.5084,
+    13.8569,
+    14.0634,
+    13.8549,
+    13.7491,
+    13.5828,
+    13.8795,
+    13.9104,
+    13.3325,
+    13.6318,
+    13.5003,
+    13.6341,
+    13.8647,
+    13.6321,
+    13.4122
+  ],
+  "median_ms": 13.8608,
+  "p95_ms": 16.1396,
+  "failures": 0
+}

@@ -80,6 +80,7 @@
   </header>
 
   <main>
+    <aside class="wrap callout" role="note"><strong>Benchmark provenance:</strong> Numeric measurements on this page are historical DeskDive upstream reference data, not independently measured FlyDive results.</aside>
     <section class="page-hero">
       <div class="wrap">
         <div class="breadcrumb"><a href="../">FlyDive</a> / vs OpenAI Skydive</div>
@@ -94,8 +95,8 @@
           <h2>Summary</h2>
           <p><strong>OpenAI Skydive</strong> fits macOS and Windows users who already pay for ChatGPT Pro ($100-$500/mo) or Business Premium ($125/mo) and want a zero-config first-party desktop feature tuned exclusively around OpenAI models. <strong>FlyDive</strong> fits developers and teams who want open-source code (<code>MIT OR Apache-2.0</code>), Linux (X11 and Wayland) support, any model or local offline loop, stdio MCP integration, and auditable local safety gates.</p>
           <div class="media-card">
-            <img src="../assets/deskdive-benchmarks.png" alt="FlyDive v0.5 compared with OpenAI Skydive and measured latency strip" width="1920" height="1080">
-            <div class="media-caption">FlyDive v0.5 comparison against OpenAI Skydive alongside verified December 2026 binary sizes, OS focus checks, capture, takeover release, and local Dexter pointer latency.</div>
+            <img src="../assets/flydive-windows-cli-benchmark.svg" alt="FlyDive Windows CI executable size and CLI startup measurement, not a Skydive comparison" width="1100" height="445">
+            <div class="media-caption">FlyDive-only measurement: 20 fresh CLI processes (warm filesystem), not live desktop or model performance. <a href="https://github.com/plantrungnampl/flydive/actions/runs/51971509721">Source run</a>. Comparative measurements are pending.</div>
           </div>
           <div class="callout">
             <strong>Choosing between desktop automation architectures</strong>

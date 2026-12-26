@@ -3,9 +3,9 @@
 # FlyDive
 
 **Linux・macOS・Windows 向けのネイティブ Rust 製オープンソース・デスクトップ操作基盤。**
-**任意のモデルに対応。単一 ~10–14 MB バイナリ。即時の物理操作引き継ぎとローカル確認ゲート。**
+**任意のモデル。単一のネイティブバイナリ。物理入力による即時中断とローカル確認。**
 
-<sub>FlyDive は <a href="https://github.com/lymvista/DeskDive">DeskDive</a> から独立したフォークです。以下の画像と計測値は DeskDive のものです。</sub>
+<sub>FlyDive は <a href="https://github.com/lymvista/DeskDive">DeskDive</a> から独立したフォークです。</sub>
 
 <p>
   <a href="../../README.md">English</a> |
@@ -23,11 +23,9 @@
   <a href="../../skills/flydive/SKILL.md"><img alt="Works with Claude Code, Codex, OpenCode, Cursor" src="https://img.shields.io/badge/works%20with-Claude%20Code%20|%20Codex%20|%20OpenCode%20|%20Cursor-111214?style=flat-square"></a>
 </p>
 
-<img alt="Google Chrome と Excalidraw を操作する FlyDive の実機デモ" src="../../assets/deskdive-demo.gif" width="880">
-
-<sub>X11 実機キャプチャ（Google Chrome + Excalidraw）：HUD をフレームから除外し、高リスク操作を `Confirm action?` で一時停止。`Stop` 応答 `10.74 ms`、`Cancel` 応答 `15.89 ms`。</sub>
-
 </div>
+
+FlyDive 独自の実機デモは準備中です。[デモとベンチマーク計画](../demo-and-benchmarks.md) を参照してください。
 
 FlyDive は、任意の AI モデル（または普段使いの Coding Agent）に、Electron や CUDA を必要としない高速なローカル画面取得・ポインタ／キーボード操作・クリックスルー HUD を提供します。マウスを動かすかキーを押せば即座に一時停止し、危険なクリックは外部ツールから回避できないローカルの `Confirm` ボタンで止めます。
 
@@ -93,7 +91,7 @@ FlyDive のビルド済みバイナリはまだ公開されていません。[Gi
 
 ## アーキテクチャ概要
 
-![FlyDive v0.4 の 4 層アーキテクチャ](../../assets/deskdive-how-it-works.png)
+![FlyDive architecture diagram](../../assets/flydive-architecture.svg)
 
 FlyDive は、入口層（`ui` / `cli` / `mcp` / `uplink` / ネイティブ HUD）、単一ライター常駐デーモンとローカル安全ゲート、5 ロール推論ルーター（`Speech` / `Brain` / `Decide` / `Motor` / `Verify`、`Brain` のみ必須）、統一された 4 プラットフォームバックエンド（`X11` / `Wayland` / `macOS` / `Windows`）の 4 層で構成されています。詳しくは [docs/architecture.md](../architecture.md) と [v0.4.0 設計ノート](https://lymvista.github.io/DeskDive/notes/v0-4-architecture/ja/)をご覧ください。
 
@@ -110,30 +108,21 @@ FlyDive は、入口層（`ui` / `cli` / `mcp` / `uplink` / ネイティブ HUD�
 
 ## FlyDive vs OpenAI Skydive
 
-![FlyDive v0.4 と OpenAI Skydive の比較](../../assets/deskdive-benchmarks.png)
-
 | 項目 | FlyDive | OpenAI Skydive |
 | --- | --- | --- |
 | **ライセンス** | `MIT OR Apache-2.0` | プロプライエタリ |
 | **モデル** | 5 ロール構成で任意モデル | OpenAI モデルのみ |
 | **対応 OS** | Linux（X11 / Wayland）・macOS・Windows | macOS / Windows の ChatGPT アプリ（Linux 非対応） |
-| **配布・費用** | ~10–14 MB 単一バイナリ、ローカル $0 または BYO キー | ChatGPT Pro（`$100–$500/月`）または Business Premium（`$125/月`）。Plus / Business Standard は 2027 年 1 月 2 日まで週 1 時間限定 |
+| **配布・費用** | 単一のネイティブ Rust バイナリ。ローカルモデルまたは独自の API キー | ChatGPT Pro（`$100–$500/月`）または Business Premium（`$125/月`）。Plus / Business Standard は 2027 年 1 月 2 日まで週 1 時間限定 |
 | **連携形態** | TUI（8 言語）、19 コマンド CLI（`--json`）、MCP、ローカル ACP | コンシューマ向けデスクトップ UI |
 
 *2026 年 12 月 20 日時点の比較です。*
 
 ---
 
-## 4 環境での検証結果
+## プラットフォームの検証
 
-| 環境 | バイナリサイズ | 主な計測値 | 現在の境界 |
-| --- | --- | --- | --- |
-| **Linux X11** | `13.8 MiB` | `5.74 ms` 1080p 取得、`10.74 ms` Stop 応答、`24.83 ms` Dexter | GPU Worker は任意（CUDA のみ） |
-| **Linux Wayland** | `13.8 MiB` | KWin `ScreenShot2` `21.24 ms`、Sway `1.0 <-> 1.5` 動的スケール | ハードウェア由来未検証のため Confirm/ACP カードは拒否 |
-| **macOS Apple Silicon** | `10.2 MiB` | Apple M4 で 5 ケースの操作解放 `5.57–10.63 ms p50` | quarantine 解除と画面収録・アクセシビリティ許可が必要 |
-| **Windows 10/11** | `11.4 MiB` | レイヤード HUD・トレイ復旧・TUI から `~872 ms` で起動 | マルチモニタ同時混在 DPI は未検証 |
-
-詳細な計測方法・Decider 比較・既知の制限は [docs/benchmarks.md](../benchmarks.md) にまとめています。
+Windows CI で CLI の起動を20回測定しました（中央値 13.86 ms、p95 16.14 ms、バイナリ 17.87 MiB）。デスクトップ実測は準備中です。[データと方法](../demo-and-benchmarks.md)。[DeskDive の過去の測定値](../benchmarks.md) は上流の参考資料であり、FlyDive の実測結果ではありません。
 
 ---
 
