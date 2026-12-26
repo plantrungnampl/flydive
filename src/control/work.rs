@@ -65,6 +65,8 @@ pub(super) struct Work {
     pub continuous: bool,
     pub marker: Option<OverlayShape>,
     pub location: Option<Location>,
+    /// Desktop pixel of the last pointer action.
+    pub pointed: Option<(i32, i32)>,
     pub overlay: Arc<dyn Overlay>,
     pub capture_request: CaptureRequest,
     /// Client captures return to their own slot and never become Brain feedback.
@@ -464,11 +466,13 @@ impl Work {
         from: Option<NormPoint>,
         to: NormPoint,
     ) -> Result<(), DesktopError> {
+        let to = to.to_pixel(frame.bounds)?;
         self.location = Some(Location::new(
             frame,
             from.map(|point| point.to_pixel(frame.bounds)).transpose()?,
-            to.to_pixel(frame.bounds)?,
+            to,
         )?);
+        self.pointed = Some(to);
         Ok(())
     }
 

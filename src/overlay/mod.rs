@@ -7,6 +7,7 @@ use tokio::time::Instant;
 
 use crate::desktop::{NormPoint, Rect};
 
+mod answer;
 pub mod companion;
 mod fake;
 pub mod hud_snapshot;
@@ -25,6 +26,7 @@ mod x11;
 
 pub use crate::control::{AnnotationLayer, AnnotationLifecycle, AnnotationOwner};
 pub use crate::surface::tap::FrameTapState;
+pub use answer::{Answer, Clutter};
 pub use fake::{FakeOverlay, NoopOverlay};
 pub use layout::{DEFAULT_TOP_OFFSET, PillLayout};
 #[cfg(target_os = "macos")]
@@ -376,6 +378,27 @@ struct DrawUpdate<'a> {
     pub panel_input: Option<InputShape>,
 }
 
+/// A selectable label. Its text and button rectangles are local pixels.
+#[allow(dead_code)] // Only Windows has native text boxes.
+struct AnswerLabel<'a> {
+    pub bounds: Rect,
+    pub scale: f32,
+    pub face: &'a Pixmap,
+    pub text: &'a str,
+    pub body: Rect,
+    pub copy: Rect,
+    pub close: Rect,
+    /// False while a command runs, so FlyDive's own clicks pass through.
+    pub interactive: bool,
+}
+
+#[allow(dead_code)] // Only Windows has native text boxes.
+struct EditorField<'a> {
+    pub bounds: Rect,
+    pub scale: f32,
+    pub placeholder: &'a str,
+}
+
 trait Surfaces {
     #[allow(dead_code)]
     fn poll_interval(&self) -> Option<std::time::Duration> {
@@ -406,6 +429,22 @@ trait Surfaces {
         self.review_scroll_hit(None);
     }
     fn editor_draft(&mut self, _draft: &str, _marked: Option<&native::ImeEdit>) {}
+    /// Size of wrapped text in this platform's selectable text control.
+    /// None draws the answer on the click-through canvas instead.
+    fn text_size(&mut self, _text: &str, _scale: f32, _width: u32) -> Option<(u32, u32)> {
+        None
+    }
+    fn show_answer(&mut self, _label: Option<AnswerLabel<'_>>) -> ResultOf<()> {
+        Ok(())
+    }
+    fn copy_text(&mut self, _text: &str) -> ResultOf<()> {
+        Err(OverlayError::Unavailable("Clipboard".into()))
+    }
+    /// Cover the drawn command box with a native one while it is open.
+    fn show_editor(&mut self, _field: Option<EditorField<'_>>) -> ResultOf<()> {
+        Ok(())
+    }
+    fn clear_editor(&mut self) {}
     /// Server-clock barrier for input generated before a changed layout.
     fn presentation_time(&mut self) -> ResultOf<Option<u32>> {
         Ok(None)
@@ -721,6 +760,10 @@ pub trait Overlay: Send + Sync {
     fn set_hud_style(&self, _style: crate::config::HudStyle) {}
     fn set_tray_availability(&self, _availability: crate::tray::TrayAvailability) {}
     fn set_quick_panel(&self, _panel: panel::QuickPanel) {}
+    /// Replace the answer label. It stays until the next call or its × button.
+    fn set_answer(&self, _answer: Option<Answer>) {}
+    /// This command started, so the command box may drop its copy of it.
+    fn draft_sent(&self, _command: &str) {}
     fn set_companion_outcome(&self, _outcome: crate::control::CommandOutcome) {}
     fn panel_actions(&self) -> BoxStream<'static, panel::PanelAction> {
         Box::pin(futures::stream::pending())

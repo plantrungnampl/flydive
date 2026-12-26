@@ -139,6 +139,11 @@ impl Dib {
         )
     }
 
+    pub(crate) fn paint(&self, target: HDC) -> bool {
+        let (width, height) = (self.size.0 as i32, self.size.1 as i32);
+        unsafe { BitBlt(target, 0, 0, width, height, self.dc, 0, 0, SRCCOPY) != 0 }
+    }
+
     pub(crate) fn capture(bounds: Rect) -> io::Result<RgbaImage> {
         let _pixels = PhysicalPixels::enter()?;
         let dib = Self::new(bounds.width, bounds.height)?;

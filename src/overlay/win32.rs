@@ -21,8 +21,8 @@ use windows_sys::{
         System::LibraryLoader::GetModuleHandleW,
         UI::{
             Input::KeyboardAndMouse::{
-                GetCapture, GetFocus, ReleaseCapture, SetCapture, SetFocus, TME_LEAVE,
-                TRACKMOUSEEVENT, TrackMouseEvent,
+                GetCapture, GetFocus, ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT,
+                TrackMouseEvent,
             },
             WindowsAndMessaging::*,
         },
@@ -39,6 +39,8 @@ use crate::desktop::win32::{
     gdi::{Dib, PhysicalPixels},
     is_own_input, reserve_clean_capture, take_overlay_press, take_overlay_wheel,
 };
+
+mod text;
 
 const CLASS: PCWSTR = w!("FlyDive.Layer");
 
@@ -63,25 +65,6 @@ struct Pending {
     panel_region: Option<InputShape>,
     face: Option<FaceKind>,
     tracking: HWND,
-    high_surrogate: Option<u16>,
-}
-
-impl Pending {
-    fn character(&mut self, unit: u16) {
-        if (0xd800..=0xdbff).contains(&unit) {
-            self.high_surrogate = Some(unit);
-            return;
-        }
-        let character = char::decode_utf16(self.high_surrogate.take().into_iter().chain([unit]))
-            .find_map(Result::ok);
-        match character {
-            Some('\r') => self.inputs.push(UiInput::Enter),
-            Some('\u{8}') => self.inputs.push(UiInput::Backspace),
-            Some('\u{1b}') => self.inputs.push(UiInput::Escape),
-            Some(ch) if !ch.is_control() => self.inputs.push(UiInput::Text(ch.into())),
-            _ => {}
-        }
-    }
 }
 
 // The window procedure also receives synchronous messages (e.g. IME output)
@@ -205,9 +188,6 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             emit(UiInput::CancelDrag);
         }
         WM_RBUTTONUP if pill && !is_own_input() => emit(UiInput::TogglePanel),
-        WM_CHAR if pill && !is_own_input() && unsafe { GetFocus() } == hwnd => {
-            PENDING.with_borrow_mut(|state| state.character(wp as u16));
-        }
         WM_DISPLAYCHANGE | WM_DPICHANGED | WM_SETTINGCHANGE => {
             PENDING.with_borrow_mut(|state| state.inputs.push(UiInput::Redraw));
         }
@@ -524,6 +504,8 @@ pub(super) struct Windows {
     passive: Option<Layer>,
     pill: Layer,
     panel: Layer,
+    editor: text::TextBox,
+    label: text::TextBox,
     capture_guard: Option<CaptureGuard>,
     panel_visible: bool,
     wake: Arc<Mutex<isize>>,
@@ -565,6 +547,8 @@ impl Windows {
                 return Err(backend(io::Error::last_os_error()));
             }
         }
+        let editor = text::TextBox::editor(pill.hwnd)?;
+        let label = text::TextBox::label()?;
         PENDING.with_borrow_mut(|s| {
             s.pill = pill.hwnd;
             s.panel = panel.hwnd;
@@ -576,6 +560,8 @@ impl Windows {
             capture_guard: None,
             pill,
             panel,
+            editor,
+            label,
             panel_visible: false,
             exclusion,
             visible: false,
@@ -620,19 +606,11 @@ impl Windows {
                 ShowWindow(self.panel.hwnd, command);
             }
         }
-    }
-
-    fn focus_editor(&self) -> Result<(), OverlayError> {
-        unsafe {
-            if GetForegroundWindow() != self.pill.hwnd && SetForegroundWindow(self.pill.hwnd) == 0 {
-                return Err(OverlayError::Backend("SetForegroundWindow".into()));
-            }
-            SetFocus(self.pill.hwnd);
-            if GetFocus() != self.pill.hwnd {
-                return Err(backend(io::Error::last_os_error()));
+        for field in [&self.editor, &self.label] {
+            if field.on {
+                field.show(command != SW_HIDE);
             }
         }
-        Ok(())
     }
 
     fn set_scroll_hit(&self, hit: Option<(u64, Rect)>, desktop_review: bool) {
@@ -677,6 +655,47 @@ impl Surfaces for Windows {
 
     fn permission_scroll_hit(&mut self, hit: (u64, Rect)) {
         self.set_scroll_hit(Some(hit), false);
+    }
+
+    fn text_size(&mut self, text: &str, scale: f32, width: u32) -> Option<(u32, u32)> {
+        self.label.measure(text, scale, width).ok()
+    }
+
+    fn show_answer(&mut self, label: Option<AnswerLabel<'_>>) -> ResultOf<()> {
+        let on = label.is_some();
+        if let Some(label) = label {
+            self.label.place_label(&label)?;
+        } else if self.label.on {
+            text::leave_label();
+        }
+        if self.label.on != on {
+            self.label.on = on;
+            self.label.show(on && self.visible);
+        }
+        Ok(())
+    }
+
+    fn copy_text(&mut self, text: &str) -> ResultOf<()> {
+        text::copy(self.canvas.hwnd, text)
+    }
+
+    fn show_editor(&mut self, field: Option<EditorField<'_>>) -> ResultOf<()> {
+        let on = field.is_some();
+        if let Some(field) = field {
+            self.editor.place_editor(field)?;
+        } else if self.editor.on {
+            // Hiding the active window would let Windows pick the next one.
+            self.set_editing(false)?;
+        }
+        if self.editor.on != on {
+            self.editor.on = on;
+            self.editor.show(on && self.visible);
+        }
+        Ok(())
+    }
+
+    fn clear_editor(&mut self) {
+        self.editor.clear();
     }
 
     fn supports_partial_canvas_updates(&self) -> bool {
@@ -824,9 +843,15 @@ impl Surfaces for Windows {
 
     fn capture_excluded(&self) -> Result<bool, OverlayError> {
         Ok(self.exclusion == Exclusion::All
-            && [self.canvas.hwnd, self.pill.hwnd, self.panel.hwnd]
-                .into_iter()
-                .all(capture_excluded))
+            && [
+                self.canvas.hwnd,
+                self.pill.hwnd,
+                self.panel.hwnd,
+                self.editor.hwnd,
+                self.label.hwnd,
+            ]
+            .into_iter()
+            .all(capture_excluded))
     }
 
     fn workspace(&self) -> Result<Rect, OverlayError> {
@@ -864,6 +889,7 @@ impl Surfaces for Windows {
         // Temporary capture hides must not clear the recording policy or the
         // retained DrawUpdate. The last restore often requires no repaint.
         if !visible {
+            text::leave_label();
             self.show_layers(SW_HIDE);
             if let Err(error) = flush() {
                 self.show_layers(SW_SHOWNOACTIVATE);
@@ -886,7 +912,7 @@ impl Surfaces for Windows {
         self.visible = true;
         flush()?;
         if self.target.is_some() {
-            self.focus_editor()?;
+            self.editor.focus()?;
         }
         if declined {
             return Err(OverlayError::Unavailable(
@@ -900,18 +926,18 @@ impl Surfaces for Windows {
         if editing && self.target.is_none() {
             // The controller has now acknowledged BeginEdit by presenting
             // Editing. Earlier passive clicks never activate this window.
-            self.target = Some(unsafe { GetForegroundWindow() });
+            self.target = Some(text::behind_label(unsafe { GetForegroundWindow() }));
             if self.visible
-                && let Err(error) = self.focus_editor()
+                && let Err(error) = self.editor.focus()
             {
                 let _ = self.set_editing(false);
                 return Err(error);
             }
         } else if !editing && let Some(target) = self.target.take() {
-            PENDING.with_borrow_mut(|state| state.high_surrogate = None);
+            text::replace_previous(self.editor.hwnd, target);
             unsafe {
                 // If the user switched apps, honor that choice.
-                if GetForegroundWindow() == self.pill.hwnd
+                if GetForegroundWindow() == self.editor.hwnd
                     && IsWindow(target) != 0
                     && SetForegroundWindow(target) == 0
                 {
@@ -934,7 +960,11 @@ impl Surfaces for Windows {
             }
         }
         let mut inputs = PENDING.with_borrow_mut(|state| std::mem::take(&mut state.inputs));
-        if self.visible && self.target.is_some() && unsafe { GetFocus() } != self.pill.hwnd {
+        if self.visible
+            && self.target.is_some()
+            && unsafe { GetFocus() } != self.editor.text
+            && !text::label_focused()
+        {
             self.set_editing(false)?;
             inputs.push(UiInput::FocusLost);
         }
@@ -951,6 +981,7 @@ impl Drop for Windows {
         *self.wake.lock().unwrap() = 0;
         let _ = self.set_editing(false);
         PENDING.with_borrow_mut(|s| *s = Pending::default());
+        text::reset();
     }
 }
 
@@ -1075,16 +1106,5 @@ mod tests {
                 [.., UiInput::Release(..), UiInput::CancelDrag]
             ));
         });
-    }
-
-    #[test]
-    fn editor_decodes_surrogate_pairs_and_control_characters() {
-        let mut state = Pending::default();
-        for unit in "字🌊\u{8}\r\u{1b}".encode_utf16() {
-            state.character(unit);
-        }
-        assert!(matches!(state.inputs.as_slice(), [
-            UiInput::Text(a), UiInput::Text(b), UiInput::Backspace, UiInput::Enter, UiInput::Escape
-        ] if a == "字" && b == "🌊"));
     }
 }

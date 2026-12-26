@@ -79,6 +79,7 @@ pub struct Harness {
     pub pixel: AtomicU8,
     pub window: AtomicU64,
     pub entry: Option<TextEntryEvidence>,
+    pub focused: Option<FocusedInput>,
     pub fail_capture: AtomicBool,
     /// Capture works, but nothing can be injected, as on native Wayland today.
     pub capture_only: AtomicBool,
@@ -185,6 +186,10 @@ pub fn envelope(status: &ControlStatus) -> Envelope {
 }
 
 impl DesktopBackend for Harness {
+    fn focused_input(&self) -> BoxFuture<'_, Option<FocusedInput>> {
+        Box::pin(std::future::ready(self.focused))
+    }
+
     fn text_entry_evidence(&self) -> BoxFuture<'_, Result<TextEntryEvidence, DesktopError>> {
         Box::pin(async { Ok(self.entry.clone().unwrap_or(TextEntryEvidence::Clear)) })
     }
@@ -576,6 +581,8 @@ pub struct Recorder {
     pub io: Arc<Harness>,
     pub shown: Mutex<Vec<(Scene, HudContext)>>,
     pub cues: Mutex<Vec<HudCue>>,
+    pub answers: Mutex<Vec<Option<Answer>>>,
+    pub sent: Mutex<Vec<String>>,
     pub recognition: Events<Result<SpeechEvent, ModelError>>,
     pub microphone: Mutex<Option<tokio_util::sync::CancellationToken>>,
 }
@@ -614,6 +621,14 @@ impl Overlay for Recorder {
 
     fn invalidate_feedback(&self, _generation_id: u64) {
         self.io.log("invalidate");
+    }
+
+    fn set_answer(&self, answer: Option<Answer>) {
+        self.answers.lock().unwrap().push(answer);
+    }
+
+    fn draft_sent(&self, command: &str) {
+        self.sent.lock().unwrap().push(command.into());
     }
 
     fn feedback(&self, cue: HudCue) {

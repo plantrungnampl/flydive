@@ -18,8 +18,8 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     control::EntryEvidenceRef,
     desktop::{
-        DesktopError, EntryEvidence, EntryReason, EntrySource, EntryState, Rect, SemanticSnapshot,
-        WindowIdentity,
+        DesktopError, EntryEvidence, EntryReason, EntrySource, EntryState, FocusedInput, Rect,
+        SemanticSnapshot, WindowIdentity,
         semantic::{SemanticNode, SemanticProvider, SnapshotBuilder, SnapshotLimits},
     },
     subprocess::{
@@ -48,6 +48,7 @@ struct Limits {
 #[derive(Serialize, Deserialize)]
 enum Query {
     FocusedEntry,
+    FocusedInput,
     Snapshot {
         binding: SurfaceBindingRef,
         topology_revision: u64,
@@ -63,6 +64,7 @@ enum Reply {
         window: WindowIdentity,
         protected: bool,
     },
+    Input(Option<FocusedInput>),
     Snapshot(SemanticSnapshot),
     Unavailable(EntryReason),
 }
@@ -121,6 +123,8 @@ impl Client {
         let started = Instant::now();
         let (kind, timeout) = match &query {
             Query::FocusedEntry => (HelperKind::SemanticEntry, STATELESS_TIMEOUT),
+            // It only places a label, so a slow helper start may take longer.
+            Query::FocusedInput => (HelperKind::SemanticEntry, 2 * STATELESS_TIMEOUT),
             Query::Snapshot { limits, .. } => (HelperKind::SemanticSnapshot, limits.timeout),
         };
         let mut config = HelperConfig::new(kind, self.executable.clone(), MAX_REQUEST, MAX_REPLY);
@@ -181,6 +185,16 @@ impl SemanticProvider for Client {
         Box::pin(async move {
             let (sampled_mono_us, reply) = self.query(Query::FocusedEntry).await?;
             reply.into_entry(sampled_mono_us)
+        })
+    }
+
+    fn focused_input(&self) -> BoxFuture<'_, Result<Option<FocusedInput>, DesktopError>> {
+        Box::pin(async move {
+            match self.query(Query::FocusedInput).await? {
+                (_, Reply::Input(field)) => Ok(field),
+                (_, Reply::Unavailable(_)) => Ok(None),
+                _ => Err(transport_error(HelperError::Io)),
+            }
         })
     }
 }
@@ -297,6 +311,7 @@ mod native {
         let sampled = started.elapsed().as_micros() as u64;
         let reply = match request {
             Query::FocusedEntry => focused_entry(&uia),
+            Query::FocusedInput => focused_input(&uia),
             Query::Snapshot {
                 binding,
                 topology_revision,
@@ -385,6 +400,36 @@ mod native {
             return Err(EntryReason::NoValue);
         }
         bool::try_from(value).map_err(reason)
+    }
+
+    fn focused_input(uia: &IUIAutomation) -> Result<Reply, EntryReason> {
+        let focus = unsafe { uia.GetFocusedElement() }.map_err(reason)?;
+        let protected = boolean(uia, &focus, UIA_IsPasswordPropertyId, || true).unwrap_or_default();
+        let kind = unsafe { focus.CurrentControlType() }.map_err(reason)?;
+        if !protected
+            && ![
+                UIA_EditControlTypeId,
+                UIA_DocumentControlTypeId,
+                UIA_ComboBoxControlTypeId,
+            ]
+            .contains(&kind)
+        {
+            return Ok(Reply::Input(None));
+        }
+        // Without this, a scaled display reports virtualized coordinates.
+        let _pixels = win32::gdi::PhysicalPixels::enter().map_err(|_| EntryReason::QueryFailed)?;
+        let r = unsafe { focus.CurrentBoundingRectangle() }.map_err(reason)?;
+        Ok(Reply::Input((r.right > r.left && r.bottom > r.top).then(
+            || FocusedInput {
+                bounds: Rect {
+                    x: r.left,
+                    y: r.top,
+                    width: r.right.abs_diff(r.left),
+                    height: r.bottom.abs_diff(r.top),
+                },
+                protected,
+            },
+        )))
     }
 
     fn focused_entry(uia: &IUIAutomation) -> Result<Reply, EntryReason> {

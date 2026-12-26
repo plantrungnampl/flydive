@@ -4,7 +4,10 @@ pub mod support;
 #[path = "fixtures/xvfb.rs"]
 mod xvfb;
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{Arc, atomic::Ordering},
+    time::Duration,
+};
 
 use flydive::{control::*, desktop::*, models::*, overlay::*};
 use flydive::{
@@ -463,6 +466,200 @@ async fn accepted_editor_command_survives_annotations_and_retires_with_the_turn(
         .unwrap();
     until(|| hud.last().0.pill == PillState::Ready).await;
     assert!(hud.last().1.command.is_none());
+}
+
+/// Every change to the answer label, oldest first. None removes it.
+fn answers(hud: &Recorder) -> Vec<Option<Answer>> {
+    hud.answers.lock().unwrap().clone()
+}
+
+/// Run one command to its end, with `act` between the prompt and the answer.
+async fn answer_command<F: Future<Output = ()>>(
+    hud: &Recorder,
+    control: &ControlHandle,
+    answer: &str,
+    act: impl FnOnce() -> F,
+) {
+    let before = hud.io.brains.lock().unwrap().len();
+    control.command("next".into()).await.unwrap();
+    until(|| hud.io.brains.lock().unwrap().len() > before || before > 0).await;
+    until(|| hud.last().0.pill == PillState::Running).await;
+    act().await;
+    let brain = hud.io.brains.lock().unwrap().last().unwrap().1.clone();
+    if !answer.is_empty() {
+        brain
+            .unbounded_send(BrainEvent::TextDelta(answer.into()))
+            .unwrap();
+    }
+    brain.unbounded_send(BrainEvent::Finished).unwrap();
+    until(|| hud.last().0.pill == PillState::Ready).await;
+    // The label follows the Ready state. A status round trip orders them.
+    control.status().await.unwrap();
+}
+
+#[tokio::test]
+async fn the_final_answer_stays_until_a_newer_answer_replaces_it() {
+    let hud = Arc::new(Recorder::default());
+    let control = hud.start().await;
+    answer_command(
+        &hud,
+        &control,
+        "**Nhập mật khẩu** vào ô `Password`",
+        async || {},
+    )
+    .await;
+    let shown = answers(&hud);
+    assert_eq!(shown.len(), 1);
+    assert_eq!(
+        shown[0].as_ref().unwrap().text,
+        "Nhập mật khẩu vào ô Password"
+    );
+    // The drawings a model makes are no longer mixed with its answer.
+    assert!(hud.last().1.annotations.is_none());
+
+    // A command without an answer, editing and pausing all leave it alone.
+    answer_command(&hud, &control, "", async || {}).await;
+    hud.io.hud.push(OverlayEvent::BeginEdit);
+    until(|| hud.last().0.pill == PillState::Editing).await;
+    hud.io.hud.push(OverlayEvent::CancelEdit);
+    until(|| hud.last().0.pill == PillState::Paused).await;
+    control.resume().await.unwrap();
+    assert_eq!(answers(&hud).len(), 1);
+
+    answer_command(&hud, &control, &"a".repeat(5_000), async || {}).await;
+    let shown = answers(&hud);
+    assert_eq!(shown.len(), 2);
+    let newest = shown[1].as_ref().unwrap();
+    assert_eq!(newest.text.chars().count(), 601);
+    assert_eq!(newest.full.len(), 5_000);
+}
+
+#[tokio::test]
+async fn a_stopped_command_never_shows_half_an_answer() {
+    let hud = Arc::new(Recorder::default());
+    let control = hud.start().await;
+    control.command("connect".into()).await.unwrap();
+    until(|| !hud.io.brains.lock().unwrap().is_empty()).await;
+    let mut events = control.events().await.unwrap();
+    hud.io.brains.lock().unwrap()[0]
+        .1
+        .unbounded_send(BrainEvent::TextDelta("half an answer".into()))
+        .unwrap();
+    while !matches!(events.recv().await.unwrap(), SessionEvent::Text(_)) {}
+    control.stop().await.unwrap();
+    assert!(answers(&hud).is_empty());
+}
+
+#[tokio::test]
+async fn the_clear_command_also_closes_the_answer() {
+    let hud = Arc::new(Recorder::default());
+    let control = hud.start().await;
+    answer_command(&hud, &control, "Done", async || {}).await;
+    control.command("clear".into()).await.unwrap();
+    until(|| answers(&hud).last() == Some(&None)).await;
+}
+
+fn around(rect: Rect, x: i32, y: i32) -> bool {
+    rect.contains(x, y) && rect.width < 100 && rect.height < 100
+}
+
+#[tokio::test]
+async fn the_answer_names_the_place_it_is_about() {
+    let field = Rect {
+        x: 100,
+        y: 200,
+        width: 300,
+        height: 30,
+    };
+    let focused = |protected| {
+        Arc::new(Recorder {
+            io: Arc::new(Harness {
+                focused: Some(FocusedInput {
+                    bounds: field,
+                    protected,
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        })
+    };
+    let near = |hud: &Recorder| answers(hud).last().unwrap().as_ref().unwrap().near;
+
+    // A password box is always the subject.
+    let hud = focused(true);
+    let control = hud.start().await;
+    answer_command(&hud, &control, "Type your password", async || {}).await;
+    assert_eq!(near(&hud), Some(field));
+
+    // An ordinary focused box says nothing about a plain question.
+    let hud = focused(false);
+    let control = hud.start().await;
+    answer_command(&hud, &control, "42", async || {}).await;
+    let answer = answers(&hud)[0].clone().unwrap();
+    assert_eq!(answer.near, None);
+    assert!(answer.clutter.is_some());
+
+    // The model points somewhere else: the drawing wins over the focus.
+    let center = NormPoint { x: 0.5, y: 0.5 };
+    let submit = async |control: &ControlHandle, action| {
+        control
+            .submit(
+                envelope(&control.status().await.unwrap()),
+                Update::Ready(action),
+            )
+            .await
+            .unwrap();
+    };
+    answer_command(&hud, &control, "Here", async || {
+        submit(
+            &control,
+            Action::Circle {
+                center,
+                radius_px: 10.,
+            },
+        )
+        .await
+    })
+    .await;
+    assert!(around(near(&hud).unwrap(), 299, 249), "{:?}", near(&hud));
+
+    // The next command starts without the old spot.
+    answer_command(&hud, &control, "42", async || {}).await;
+    assert_eq!(near(&hud), None);
+
+    // Clicking inside the focused box means the whole box.
+    answer_command(&hud, &control, "Clicked", async || {
+        submit(
+            &control,
+            Action::Move {
+                target: Target::Point(NormPoint { x: 0.4, y: 0.42 }),
+            },
+        )
+        .await
+    })
+    .await;
+    assert_eq!(near(&hud), Some(field));
+}
+
+#[tokio::test]
+async fn the_command_box_learns_which_draft_really_started() {
+    let hud = Arc::new(Recorder::default());
+    let control = hud.start().await;
+    let submit = async |text: &str| {
+        hud.io.hud.push(OverlayEvent::BeginEdit);
+        until(|| hud.last().0.pill == PillState::Editing).await;
+        hud.io.hud.push(OverlayEvent::SubmitCommand(text.into()));
+        until(|| hud.last().0.pill != PillState::Editing).await;
+    };
+    hud.io.fail_capture.store(true, Ordering::Relaxed);
+    submit("refused").await;
+    until(|| hud.last().0.pill == PillState::Paused).await;
+    assert!(hud.sent.lock().unwrap().is_empty());
+    control.resume().await.unwrap();
+    hud.io.fail_capture.store(false, Ordering::Relaxed);
+    submit("accepted").await;
+    until(|| !hud.sent.lock().unwrap().is_empty()).await;
+    assert_eq!(*hud.sent.lock().unwrap(), ["accepted"]);
 }
 
 #[tokio::test]

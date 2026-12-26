@@ -5,7 +5,7 @@ use futures::future::BoxFuture;
 use serde::{Deserialize, Serialize};
 use tokio::{sync::Mutex, time::Instant};
 
-use super::{DesktopError, Rect, WindowIdentity};
+use super::{DesktopError, FocusedInput, Rect, WindowIdentity};
 use crate::{
     decimal,
     subprocess::STATELESS_TIMEOUT,
@@ -135,6 +135,10 @@ pub trait SemanticProvider: Send + Sync {
         limits: SnapshotLimits,
     ) -> BoxFuture<'a, Result<SemanticSnapshot, DesktopError>>;
     fn focused_entry(&self) -> BoxFuture<'_, Result<EntryEvidence, DesktopError>>;
+    /// Only the position of the focused text field. It decides nothing.
+    fn focused_input(&self) -> BoxFuture<'_, Result<Option<FocusedInput>, DesktopError>> {
+        Box::pin(async { Ok(None) })
+    }
 }
 
 /// Use the native application identifier, never the window title or a substring.
@@ -338,6 +342,8 @@ pub struct SemanticCoordinator {
     provider: Arc<dyn SemanticProvider>,
     traversal: Capacity,
     entry: Capacity,
+    /// A slow position query must never hold back the password check.
+    position: Capacity,
 }
 
 impl SemanticCoordinator {
@@ -346,6 +352,7 @@ impl SemanticCoordinator {
             provider,
             traversal: Capacity::default(),
             entry: Capacity::default(),
+            position: Capacity::default(),
         }
     }
 
@@ -413,6 +420,13 @@ impl SemanticProvider for SemanticCoordinator {
         Box::pin(
             self.entry
                 .run(STATELESS_TIMEOUT, || self.provider.focused_entry()),
+        )
+    }
+
+    fn focused_input(&self) -> BoxFuture<'_, Result<Option<FocusedInput>, DesktopError>> {
+        Box::pin(
+            self.position
+                .run(2 * STATELESS_TIMEOUT, || self.provider.focused_input()),
         )
     }
 }

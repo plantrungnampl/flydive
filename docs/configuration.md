@@ -116,7 +116,11 @@ Under `[ui]`:
 - `hud_anchor`: `"top-left"`, `"top-right"`, `"middle-left"`, `"middle-right"`, `"bottom-left"`, `"bottom-right"`
 - `hud_scale`: `0.5` to `3.0`
 - `hud_monitor`: optional display identifier pinning HUD placement independently of the captured display. Can be overridden per invocation with `--hud-monitor <ID>`.
-- `share_annotations`: `false` by default. On Windows, allows only the separate non-interactive passive annotation layer to be shared when display affinity exclusion is effective. Pill, Panel, Canvas, Confirm, review previews, and REC remain excluded.
+- `share_annotations`: `false` by default. On Windows, allows only the separate non-interactive passive annotation layer to be shared when display affinity exclusion is effective. Pill, Panel, Canvas, Confirm, review previews, the answer label, the command box, and REC remain excluded.
+
+The answer label shows the first 600 characters of the last answer. It stays until you press its × button, type `clear`, get a newer answer, or quit FlyDive. It hides only while a Confirm card is open. On Windows you can select its text, press Ctrl+C, or use its copy button to copy the whole answer (up to 20,000 characters). While a command runs, clicks pass through it. FlyDive places it beside the text field or spot that the answer is about. Without such a spot, it uses the emptiest place on that display, clear of the bar, the command box, and the taskbar. The label is not part of a recorded HUD.
+
+On Windows the command box is a native text field, so selection, Ctrl+A/C/X/V/Z, word movement, and input methods work as in other programs. It keeps an unsent draft when it closes, and empties only when the command starts. The draft stays in memory: it is not logged, saved, or sent before you submit it.
 
 CLI HUD overrides (per invocation):
 - `--hud auto`: falls back gracefully without failing when no overlay surface is available (disclosed in host status).

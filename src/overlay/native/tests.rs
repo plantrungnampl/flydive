@@ -1,4 +1,5 @@
 use super::*;
+use crate::overlay::answer::overlap;
 use crate::overlay::layout::appkit_geometry;
 use crate::ui_copy::*;
 use futures::{FutureExt, StreamExt};
@@ -53,9 +54,59 @@ struct TestSurfaces {
     canvas: Option<Pixmap>,
     pill_bounds: Option<Rect>,
     canvas_reset: bool,
+    native_text: bool,
+    answer: Option<ShownAnswer>,
+    editor: Option<Rect>,
+    copied: Vec<String>,
+    cleared: usize,
+}
+
+struct ShownAnswer {
+    bounds: Rect,
+    text: String,
+    face: Pixmap,
+    body: Rect,
+    copy: Rect,
+    close: Rect,
+    interactive: bool,
 }
 
 impl Surfaces for TestSurfaces {
+    fn text_size(&mut self, text: &str, scale: f32, width: u32) -> Option<(u32, u32)> {
+        let natural = (text.chars().count() as f32 * 8. * scale) as u32;
+        let lines = natural.div_ceil(width).max(1);
+        self.native_text
+            .then_some((natural.min(width), lines * (18. * scale) as u32))
+    }
+    fn show_answer(&mut self, label: Option<AnswerLabel<'_>>) -> ResultOf<()> {
+        self.answer = label.map(|l| {
+            assert_eq!(
+                (l.face.width(), l.face.height()),
+                (l.bounds.width, l.bounds.height)
+            );
+            ShownAnswer {
+                bounds: l.bounds,
+                text: l.text.into(),
+                face: l.face.clone(),
+                body: l.body,
+                copy: l.copy,
+                close: l.close,
+                interactive: l.interactive,
+            }
+        });
+        Ok(())
+    }
+    fn copy_text(&mut self, text: &str) -> ResultOf<()> {
+        self.copied.push(text.into());
+        Ok(())
+    }
+    fn show_editor(&mut self, field: Option<EditorField<'_>>) -> ResultOf<()> {
+        self.editor = field.map(|f| f.bounds);
+        Ok(())
+    }
+    fn clear_editor(&mut self) {
+        self.cleared += 1;
+    }
     fn confirm_pill_visible(&mut self) -> ResultOf<()> {
         if !self.visible || std::mem::take(&mut self.fail_visibility) {
             return Err(OverlayError::Unavailable("Pill not visible".into()));
@@ -851,7 +902,7 @@ async fn feedback_rejects_old_generations_and_sequences_and_cannot_edit_a_draft(
     hud.poll().unwrap();
     assert_eq!(hud.command, "draft");
     show(&mut hud, PillState::Running);
-    assert!(hud.command.is_empty() && hud.animation.partial.is_empty());
+    assert!(hud.command == "draft" && hud.animation.partial.is_empty());
     let expected = hud
         .renderer
         .pill(
@@ -2397,7 +2448,7 @@ fn composition_cancels_drag_and_never_crosses_edit_sessions() {
     )
     .unwrap();
     hud.request(Command::Restore).unwrap();
-    assert!(hud.command.is_empty() && hud.marked.is_none());
+    assert!(hud.command == "draft" && hud.marked.is_none());
     hud.windows.inputs = vec![
         UiInput::Preedit(edit("ni")),
         UiInput::Escape,
@@ -2411,12 +2462,12 @@ fn composition_cancels_drag_and_never_crosses_edit_sessions() {
         events.next().now_or_never().unwrap().unwrap().unwrap(),
         OverlayEvent::CancelEdit
     );
-    assert!(!hud.windows.editing && hud.marked.is_none() && hud.command.is_empty());
+    assert!(!hud.windows.editing && hud.marked.is_none() && hud.command == "draft");
     show(&mut hud, PillState::Ready);
     hud.windows.inputs = vec![UiInput::Release(60, 500), UiInput::CommitText(edit("好"))];
     hud.poll().unwrap();
     assert_eq!(hud.windows.pill_bounds, Some(b));
-    assert!(!hud.chrome.open && hud.command.is_empty());
+    assert!(!hud.chrome.open && hud.command == "draft");
     assert!(events.next().now_or_never().is_none());
     assert!(actions.next().now_or_never().is_none());
 }
@@ -3568,4 +3619,266 @@ async fn a_long_request_scrolls_without_moving_actions_or_the_uplink_name() {
     assert!(rows(&before, 60, 300) != rows(after, 60, 300));
     let bottom = before.height() as usize;
     assert!(rows(&before, bottom - 50, bottom) == rows(after, bottom - 50, bottom));
+}
+
+fn answer(text: &str) -> Answer {
+    Answer {
+        text: text.into(),
+        full: format!("{text} and the rest"),
+        near: None,
+        window: None,
+        clutter: None,
+    }
+}
+
+fn answered() -> Hud<TestSurfaces> {
+    let mut hud = live_on(1280, 96);
+    hud.windows.native_text = true;
+    show(&mut hud, PillState::Ready);
+    hud.request(Command::Answer(Some(answer("Type the password"))))
+        .unwrap();
+    hud
+}
+
+fn shown(hud: &Hud<TestSurfaces>) -> &ShownAnswer {
+    hud.windows
+        .answer
+        .as_ref()
+        .expect("the answer is on screen")
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_answer_label_survives_hover_time_and_every_ordinary_state() {
+    let mut hud = answered();
+    let first = shown(&hud).bounds;
+    for state in [
+        PillState::Editing,
+        PillState::Running,
+        PillState::Paused,
+        PillState::Listening,
+        PillState::Terminated,
+        PillState::Ready,
+    ] {
+        show(&mut hud, state);
+        hud.windows.pointer = Some(center(first));
+        tokio::time::advance(Duration::from_secs(3600)).await;
+        hud.windows.inputs = vec![UiInput::FocusLost];
+        hud.poll().unwrap();
+        assert_eq!(shown(&hud).text, "Type the password");
+        assert_eq!(shown(&hud).bounds, first, "the label must not jump");
+    }
+    // Neither a context without an answer nor a capture hides it for good.
+    hud.request(Command::Present(scene(PillState::Ready), None))
+        .unwrap();
+    hud.request(Command::Hide).unwrap();
+    hud.request(Command::Restore).unwrap();
+    assert_eq!(shown(&hud).bounds, first);
+}
+
+#[test]
+fn only_its_close_button_or_a_newer_answer_removes_the_label() {
+    let mut hud = answered();
+    let mut events = hud.events.stream();
+    hud.request(Command::Answer(Some(answer("Newer")))).unwrap();
+    assert_eq!(shown(&hud).text, "Newer");
+    let label = shown(&hud);
+    for button in [label.copy, label.close] {
+        assert!(!overlap(button, label.body), "{button:?} covers the text");
+        assert!(button.x + button.width as i32 <= label.bounds.width as i32);
+        assert!(button.y + button.height as i32 <= label.bounds.height as i32);
+    }
+    hud.windows.inputs = vec![UiInput::AnswerClose];
+    hud.poll().unwrap();
+    assert!(hud.windows.answer.is_none());
+    show(&mut hud, PillState::Running);
+    show(&mut hud, PillState::Ready);
+    assert!(hud.windows.answer.is_none());
+    // Closing it is local. FlyDive neither pauses nor stops.
+    assert!(events.next().now_or_never().is_none());
+}
+
+#[test]
+fn a_running_command_can_click_through_the_label() {
+    let mut hud = answered();
+    assert!(shown(&hud).interactive);
+    show(&mut hud, PillState::Running);
+    assert!(!shown(&hud).interactive);
+    show(&mut hud, PillState::Ready);
+    assert!(shown(&hud).interactive);
+}
+
+#[test]
+fn a_confirm_card_hides_the_label_only_while_it_is_open() {
+    let mut hud = answered();
+    let first = shown(&hud).bounds;
+    hud.request(Command::Present(
+        scene(review_state()),
+        Some(HudContext {
+            generation_id: 7,
+            ..Default::default()
+        }),
+    ))
+    .unwrap();
+    assert!(hud.windows.answer.is_none());
+    show(&mut hud, PillState::Ready);
+    assert_eq!(shown(&hud).bounds, first);
+}
+
+#[test]
+fn the_label_keeps_clear_of_the_command_box_and_follows_its_display() {
+    let mut hud = answered();
+    let first = shown(&hud).bounds;
+    show(&mut hud, PillState::Editing);
+    assert!(!overlap(first, hud.windows.pill_bounds.unwrap()));
+    show(&mut hud, PillState::Ready);
+    // The display shrinks and its scale doubles.
+    hud.windows.dock = Some(Rect {
+        x: 0,
+        y: 0,
+        width: 900,
+        height: 500,
+    });
+    hud.windows.work_area = Some(Rect {
+        x: 0,
+        y: 0,
+        width: 900,
+        height: 460,
+    });
+    redraw(&mut hud, 192);
+    let moved = shown(&hud).bounds;
+    assert!(moved.width > first.width);
+    assert_eq!(
+        layout::intersection(moved, hud.windows.work_area.unwrap()),
+        Some(moved)
+    );
+    assert!(!overlap(moved, hud.windows.pill_bounds.unwrap()));
+}
+
+#[test]
+fn the_copy_button_copies_the_whole_answer_and_keeps_the_label() {
+    let mut hud = answered();
+    let before = shown(&hud).face.clone();
+    hud.windows.inputs = vec![UiInput::AnswerCopy];
+    hud.poll().unwrap();
+    assert_eq!(hud.windows.copied, ["Type the password and the rest"]);
+    assert_ne!(shown(&hud).face.data(), before.data(), "a tick confirms it");
+}
+
+#[test]
+fn without_native_text_the_answer_is_drawn_on_the_private_canvas() {
+    let mut hud = live_hud();
+    show(&mut hud, PillState::Ready);
+    let plain = hud.windows.canvas.clone().unwrap();
+    let mut marked = scene(PillState::Ready);
+    marked.shapes.push(OverlayShape::Box {
+        bounds: Rect {
+            x: -300,
+            y: 400,
+            width: 20,
+            height: 20,
+        },
+    });
+    hud.request(Command::Answer(Some(answer("Hi")))).unwrap();
+    assert!(hud.windows.answer.is_none());
+    let labelled = hud.windows.canvas.clone().unwrap();
+    assert_ne!(labelled.data(), plain.data());
+    // Clearing the drawing next to it leaves the answer where it was.
+    hud.request(Command::Present(marked, None)).unwrap();
+    hud.request(Command::Present(scene(PillState::Ready), None))
+        .unwrap();
+    assert_eq!(hud.windows.canvas.as_ref().unwrap().data(), labelled.data());
+    // A Confirm card stands alone, and the answer returns after it.
+    let review = |hud: &mut Hud<TestSurfaces>| {
+        let context = HudContext {
+            generation_id: 7,
+            ..Default::default()
+        };
+        hud.request(Command::Present(scene(review_state()), Some(context)))
+            .unwrap();
+        hud.windows.canvas.clone().unwrap()
+    };
+    let mut alone = live_hud();
+    show(&mut alone, PillState::Ready);
+    assert_eq!(review(&mut hud).data(), review(&mut alone).data());
+    show(&mut hud, PillState::Ready);
+    assert_eq!(hud.windows.canvas.as_ref().unwrap().data(), labelled.data());
+    hud.request(Command::Answer(None)).unwrap();
+    assert_eq!(hud.windows.canvas.as_ref().unwrap().data(), plain.data());
+}
+
+#[test]
+fn an_unsent_draft_comes_back_however_the_command_box_closed() {
+    let mut hud = live_on(1280, 96);
+    let reopen = |hud: &mut Hud<TestSurfaces>, generation_id| {
+        hud.request(Command::Present(
+            scene(PillState::Editing),
+            Some(HudContext {
+                generation_id,
+                ..Default::default()
+            }),
+        ))
+        .unwrap();
+    };
+    reopen(&mut hud, 1);
+    hud.windows.inputs = vec![UiInput::Draft("nhắn cho Phương".into())];
+    hud.poll().unwrap();
+    for (generation, close) in [(2, UiInput::FocusLost), (3, UiInput::Escape)] {
+        hud.windows.inputs = vec![close];
+        hud.poll().unwrap();
+        assert!(!hud.windows.editing);
+        show(&mut hud, PillState::Paused);
+        reopen(&mut hud, generation);
+        assert_eq!(hud.command, "nhắn cho Phương");
+    }
+    // FlyDive pauses or stops while the box is open.
+    show(&mut hud, PillState::Terminated);
+    reopen(&mut hud, 4);
+    assert_eq!(hud.command, "nhắn cho Phương");
+}
+
+#[test]
+fn only_a_command_that_started_empties_the_command_box() {
+    let mut hud = live_on(1280, 96);
+    let mut events = hud.events.stream();
+    show(&mut hud, PillState::Editing);
+    hud.windows.inputs = vec![UiInput::Draft("open mail".into()), UiInput::Enter];
+    hud.poll().unwrap();
+    assert_eq!(
+        events.next().now_or_never().unwrap().unwrap().unwrap(),
+        OverlayEvent::SubmitCommand("open mail".into())
+    );
+    assert!(!hud.windows.editing);
+    // Refused: nothing told the HUD that it started.
+    show(&mut hud, PillState::Ready);
+    show(&mut hud, PillState::Editing);
+    assert_eq!(hud.command, "open mail");
+    hud.request(Command::DraftSent("an older command".into()))
+        .unwrap();
+    assert_eq!(
+        (hud.command.as_str(), hud.windows.cleared),
+        ("open mail", 0)
+    );
+    hud.request(Command::DraftSent("open mail".into())).unwrap();
+    assert_eq!((hud.command.as_str(), hud.windows.cleared), ("", 1));
+}
+
+#[test]
+fn a_native_command_box_covers_the_drawn_one_only_while_editing() {
+    let mut hud = live_on(1280, 96);
+    hud.windows.native_text = true;
+    show(&mut hud, PillState::Ready);
+    assert_eq!(hud.windows.editor, None);
+    show(&mut hud, PillState::Editing);
+    let layout = hud.layout.as_ref().unwrap();
+    let field = layout.editor.unwrap();
+    assert_eq!(
+        hud.windows.editor,
+        Some(Rect {
+            x: layout.bounds.x + field.x,
+            y: layout.bounds.y + field.y,
+            ..field
+        })
+    );
+    show(&mut hud, PillState::Running);
+    assert_eq!(hud.windows.editor, None);
 }

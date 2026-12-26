@@ -130,6 +130,8 @@ pub(super) struct Owner {
     audio: Option<Arc<dyn AudioBackend>>,
     models: ModelBundle,
     annotations: Option<Arc<AnnotationLayer>>,
+    /// Where this turn last acted or drew.
+    spot: Option<Rect>,
     last_escape: Option<InputEvent>,
     motion: intervention::MotionWindow,
     takeover_until: Option<Instant>,
@@ -323,6 +325,7 @@ impl Owner {
             audio,
             models,
             annotations: None,
+            spot: None,
             last_escape: None,
             motion: Default::default(),
             takeover_until: None,
@@ -949,9 +952,11 @@ impl Owner {
                         && let Err(error) = self
                             .remote
                             .registry
-                            .handoff(self.remote.edit_destination, text)
+                            .handoff(self.remote.edit_destination, text.clone())
                     {
                         self.report_error(error);
+                    } else {
+                        self.overlay.draft_sent(&text);
                     }
                 }
             }
@@ -1133,7 +1138,12 @@ impl Owner {
                     self.pause_with_error(&error).await;
                     Err(error)
                 } else {
-                    result.map(|input| self.start_turn(input))
+                    result.map(|input| {
+                        if let BrainInput::Text(text) = &input {
+                            self.overlay.draft_sent(text);
+                        }
+                        self.start_turn(input)
+                    })
                 };
                 if let Some(reply) = reply {
                     let _ = reply.send(result);
@@ -1307,6 +1317,9 @@ impl Owner {
             }
             Completion::Annotated(reply, result, receipt) => {
                 let result = result.map(|annotations| {
+                    if let Some(layer) = &annotations {
+                        self.spot = canvas::spot(layer).or(self.spot);
+                    }
                     self.annotations = annotations;
                     self.status.scene_revision += 1;
                     receipt.unwrap_or_else(|| self.ack())
@@ -1389,6 +1402,7 @@ impl Owner {
             continuous: self.models.capabilities.continuous_motor,
             marker: None,
             location: None,
+            pointed: None,
             desktop: self.desktop.clone(),
             overlay: self.overlay.clone(),
             capture_request: self.capture_request.clone(),
