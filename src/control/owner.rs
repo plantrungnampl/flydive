@@ -438,6 +438,9 @@ impl Owner {
         let mut watch_tray = self.runtime.tray.is_some();
         self.overlay.set_motion_trail(self.config.motion_trail);
         let mut state = self.status.state;
+        let sees_prompts = self.desktop.system_prompt().is_some();
+        let mut prompt_check = tokio::time::interval(intervention::PROMPT_POLL);
+        prompt_check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             // Arm before testing idle so the last read cannot fall between
             // the idle check and registration of the receiver wakeup.
@@ -467,6 +470,7 @@ impl Owner {
             let has_pending = self.pending.is_some();
             let can_request = self.job.is_none() && self.browser_check.is_none();
             let has_work = self.has_work();
+            let watch_prompt = sees_prompts && self.watches_prompt();
             let entry_watch = self.pending.as_mut().and_then(|p| p.entry_watch.as_mut());
             tokio::select! {
                 biased;
@@ -579,6 +583,7 @@ impl Owner {
                     Ok(()) => self.overlay.set_tray_availability(*tray_avail.borrow_and_update()),
                     Err(_) => watch_tray = false,
                 },
+                _ = prompt_check.tick(), if watch_prompt => self.check_prompt().await,
                 // Queued input and controls are read first, so the user always wins.
                 _ = async { tokio::time::sleep_until(auto_resume.unwrap()).await }, if auto_resume.is_some() => {
                     self.resume_after_stillness().await;
@@ -1108,8 +1113,8 @@ impl Owner {
                 .then_some(crate::i18n::MsgKey::PointingActive)
                 .or_else(|| {
                     self.auto_resume
-                        .is_some()
-                        .then_some(crate::i18n::MsgKey::PauseAutoResume)
+                        .as_ref()
+                        .map(intervention::AutoResume::notice)
                 })
                 .or_else(|| {
                     (self.status.state == Paused && self.suspended.is_some())
@@ -1270,10 +1275,13 @@ impl Owner {
                 Err(error) => self.finish_step(reply, None, Err(error)),
             },
             Completion::Proposed(reply, result) => {
-                if self.reconfirmed > 0
-                    && let Err(error) = &result
-                    && (matches!(error, ControlError::InvalidRequest(_))
-                        || matches!(error, ControlError::ReviewRejected(r) if r.screen_changed()))
+                let gone = |error: &ControlError| {
+                    matches!(error, ControlError::InvalidRequest(_))
+                        || matches!(error, ControlError::ReviewRejected(r) if r.screen_changed())
+                };
+                if let Err(error) = &result
+                    && ((self.reconfirmed > 0 && gone(error))
+                        || (self.elevated_target() && self.reviews_model_step()))
                 {
                     let mut pending = self.pending.take().expect("active proposal");
                     let reply = pending.destination();

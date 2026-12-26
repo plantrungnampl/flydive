@@ -92,3 +92,5 @@ jobs:
           components: clippy
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
+      - name: Test administrator prompts and windows
+        run: cargo test --locked --lib desktop::win32::prompt -- --ignored --test-threads 1

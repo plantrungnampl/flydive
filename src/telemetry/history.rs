@@ -138,6 +138,7 @@ impl StepFailure {
                 R::InterventionUnavailable => "Physical input cannot be monitored",
                 R::ProtectedEntry => "The focused field is a password or other private field",
                 R::EntryEvidenceRequired => "The focused field could not be checked in time",
+                R::ElevatedWindow => "The window runs as administrator and refuses input",
                 R::StaleTarget => "The target moved, changed or disappeared",
                 R::StaleContext => "The request refers to an older screen",
                 R::ObservationExpired => "The screenshot was too old",

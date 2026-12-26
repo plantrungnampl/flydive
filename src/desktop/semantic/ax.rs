@@ -61,18 +61,24 @@ pub(in crate::desktop) async fn text_entry(apps: &[String]) -> TextEntryEvidence
     };
     let bundle = !apps.is_empty();
     let mut evidence = probe(bundle, false).await;
+    let mut unsettled = false;
     if matches!(evidence, TextEntryEvidence::UnknownFocus { .. })
         && !excluded(&evidence)
         && wake().await
     {
         evidence = await_focus(bundle).await;
+        unsettled = evidence == TextEntryEvidence::Unavailable;
     }
     if !matches!(
         evidence,
         TextEntryEvidence::Clear | TextEntryEvidence::Protected
     ) {
-        // Sample once more to log why. The newest answer is the one that counts.
+        // Sample once more to log why. The newest answer is the one that counts,
+        // except that a wait without a steady answer never ends in permission.
         evidence = probe(bundle, true).await;
+        if unsettled && evidence == TextEntryEvidence::Clear {
+            evidence = TextEntryEvidence::Unavailable;
+        }
     }
     if excluded(&evidence) {
         return TextEntryEvidence::Unavailable;

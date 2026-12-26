@@ -626,6 +626,8 @@ pub enum PauseCause {
     ExternalInput,
     MonitorLost,
     NoProgress,
+    /// The system asks for something only the user can give, such as a password.
+    SystemPrompt,
     Review(ReviewRejection),
 }
 
@@ -673,6 +675,7 @@ impl PauseCause {
             Self::ExternalInput => "external_input",
             Self::MonitorLost => "monitor_lost",
             Self::NoProgress => "no_progress",
+            Self::SystemPrompt => "system_prompt",
             Self::Review(reason) => reason.code(),
         }
     }
@@ -686,6 +689,7 @@ impl PauseCause {
             Self::ExternalInput => PauseExternalInput,
             Self::MonitorLost => PauseMonitorLost,
             Self::NoProgress => PauseNoProgress,
+            Self::SystemPrompt => PauseSystemPrompt,
             Self::Review(reason) => match reason {
                 FocusChanged => ReviewFocusChanged,
                 DisplayChanged => ReviewDisplayChanged,
