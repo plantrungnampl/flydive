@@ -105,16 +105,16 @@ impl Chrome {
 
     pub(super) fn panel_status(
         &mut self,
-        cause: Option<crate::control::PauseCause>,
+        pause: Option<crate::i18n::MsgKey>,
         sharing: bool,
     ) -> bool {
-        if self.panel.pause_cause == cause && self.panel.sharing_annotations == sharing {
+        if self.panel.pause_notice == pause && self.panel.sharing_annotations == sharing {
             return false;
         }
-        if cause.is_some() && self.panel.pause_cause != cause {
+        if pause.is_some() && self.panel.pause_notice != pause {
             self.panel.reset();
         }
-        self.panel.pause_cause = cause;
+        self.panel.pause_notice = pause;
         self.panel.sharing_annotations = sharing;
         self.invalidate();
         self.open

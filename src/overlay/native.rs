@@ -1567,11 +1567,11 @@ impl<S: Surfaces> Hud<S> {
             .passive
             .as_ref()
             .filter(|_| !self.replay_visible && !self.retired);
-        let cause = self
+        let pause = self
             .context
-            .pause_cause
+            .pause_notice()
             .filter(|_| *state == PillState::Paused && !self.retired);
-        let repaint = self.chrome.panel_status(cause, passive.is_some()) || repaint;
+        let repaint = self.chrome.panel_status(pause, passive.is_some()) || repaint;
         let compact = self.chrome.compact;
         if compact && repaint {
             self.pill = Some(self.chrome.draw(

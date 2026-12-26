@@ -276,7 +276,10 @@ fn live_context(live: &LiveContext, item: &BrainInput) -> Option<String> {
     }
     let mut earlier = false;
     for request in &live.unfinished {
-        let done = json!(request.actions);
+        let mut done = json!(request.actions).to_string();
+        if request.omitted > 0 {
+            done += &format!(" after {} earlier actions not listed", request.omitted);
+        }
         if live.objective.as_ref() == Some(&request.text) {
             lines.push(format!(
                 "The current objective was already started, then interrupted by the user's own input. Actions carried out so far: {done}. Continue from the current screen and do not repeat finished steps."

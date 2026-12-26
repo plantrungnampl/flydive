@@ -674,7 +674,7 @@ impl Popover {
                 sheet.choices(model, picker, self.skin_notice);
             } else {
                 for (key, ink) in [
-                    self.pause_cause.map(|cause| (cause.message_key(), PAUSE)),
+                    self.pause_notice.map(|key| (key, PAUSE)),
                     self.sharing_annotations
                         .then_some((MsgKey::ShareAnnotationsActive, SECONDARY)),
                 ]

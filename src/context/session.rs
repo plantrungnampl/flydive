@@ -14,6 +14,8 @@ use crate::{
 pub struct UnfinishedRequest {
     pub text: String,
     pub actions: Vec<HistoryAction>,
+    /// Older actions left out of `actions`.
+    pub omitted: usize,
 }
 
 pub struct Objective {
@@ -88,6 +90,8 @@ impl SessionContext {
     pub const MAX_TASKS: usize = 64;
     /// Shared by every unfinished request. The newest one always survives.
     pub const MAX_UNFINISHED_CHARS: usize = 2_000;
+    pub const MAX_UNFINISHED: usize = 8;
+    /// For each request.
     pub const MAX_UNFINISHED_ACTIONS: usize = 32;
 
     pub fn set_objective(&mut self, turn_id: u64, text: impl Into<String>) {
@@ -122,6 +126,7 @@ impl SessionContext {
             None => UnfinishedRequest {
                 text,
                 actions: Vec::new(),
+                omitted: 0,
             },
         };
         request.actions.extend(actions);
@@ -130,12 +135,14 @@ impl SessionContext {
             .len()
             .saturating_sub(Self::MAX_UNFINISHED_ACTIONS);
         request.actions.drain(..excess);
+        request.omitted += excess;
         self.unfinished.push(request);
         let mut used = 0;
         let kept = self
             .unfinished
             .iter()
             .rev()
+            .take(Self::MAX_UNFINISHED)
             .take_while(|r| {
                 used += r.text.chars().count();
                 used <= Self::MAX_UNFINISHED_CHARS
@@ -380,12 +387,19 @@ mod tests {
             context.unfinished[2].actions.len(),
             SessionContext::MAX_UNFINISHED_ACTIONS
         );
+        assert_eq!(context.unfinished[2].omitted, 8);
         context.keep_unfinished(&"界".repeat(1_999), []);
         assert_eq!(context.unfinished.len(), 2);
         assert_eq!(context.unfinished[0].text, "c");
         context.keep_unfinished(&"x".repeat(5_000), []);
         assert_eq!(context.unfinished.len(), 1);
         assert_eq!(context.unfinished[0].text.len(), 2_000);
+
+        for i in 0..20 {
+            context.keep_unfinished(&i.to_string(), []);
+        }
+        let texts: Vec<_> = context.unfinished.iter().map(|r| r.text.as_str()).collect();
+        assert_eq!(texts, ["12", "13", "14", "15", "16", "17", "18", "19"]);
 
         let revision = context.context_revision;
         context.reset();

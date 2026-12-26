@@ -519,7 +519,7 @@ impl Owner {
             self.status.state = Paused;
             self.status.error_pause = self.status.pause_cause.is_none();
         }
-        if forget {
+        if forget || drained.is_err() {
             self.context.clear_unfinished();
         } else if let Some(text) = unfinished {
             let actions = self.turn.iter().flat_map(landed_actions);

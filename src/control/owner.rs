@@ -498,10 +498,6 @@ impl Owner {
                             held_after = self.held.known_count(), "release_reconciled");
                     }
                 }
-                // Queued input is read first, so a click or key always wins.
-                _ = async { tokio::time::sleep_until(auto_resume.unwrap()).await }, if auto_resume.is_some() => {
-                    self.resume_after_stillness().await;
-                }
                 result = async { self.hint_repaint.as_mut().unwrap().await }, if self.hint_repaint.is_some() => {
                     self.hint_repaint = None;
                     if let Err(error) = result {
@@ -555,6 +551,10 @@ impl Owner {
                     Ok(()) => self.overlay.set_tray_availability(*tray_avail.borrow_and_update()),
                     Err(_) => watch_tray = false,
                 },
+                // Queued input and controls are read first, so the user always wins.
+                _ = async { tokio::time::sleep_until(auto_resume.unwrap()).await }, if auto_resume.is_some() => {
+                    self.resume_after_stillness().await;
+                }
                 work = next_work(
                     &mut self.dialogue,
                     &mut self.playback,
@@ -849,6 +849,7 @@ impl Owner {
                 let result = if self.status.state == Terminated {
                     Err(ControlError::Blocked(Terminated))
                 } else if self.status.state == Paused {
+                    self.context.clear_unfinished();
                     self.cancel_auto_resume().await;
                     Ok(())
                 } else {

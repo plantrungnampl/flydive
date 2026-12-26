@@ -155,6 +155,14 @@ impl Desk {
     }
 
     async fn with(config: ControlConfig, replies: impl IntoIterator<Item = Value>) -> Self {
+        Self::with_audio(config, replies, None).await
+    }
+
+    async fn with_audio(
+        config: ControlConfig,
+        replies: impl IntoIterator<Item = Value>,
+        audio: Option<Arc<dyn AudioBackend>>,
+    ) -> Self {
         let io = Arc::new(Harness::default());
         let chat = Chat::new(replies).await;
         let mut profile = fixture::profile("deepseek-chat", Some(chat.url.clone()));
@@ -163,7 +171,7 @@ impl Desk {
             config,
             io.clone(),
             io.clone(),
-            None,
+            audio,
             ModelBundle {
                 decider: Arc::new(NoopDecider),
                 speech: io.clone(),
@@ -521,6 +529,63 @@ async fn changing_the_mode_ends_the_wait() {
         .await
         .unwrap();
     desk.assert_stays_paused().await;
+}
+
+#[tokio::test]
+async fn pausing_during_the_wait_forgets_the_request() {
+    let desk = Desk::new(1, []).await;
+    desk.begin(1).await;
+    desk.nudge();
+    desk.paused().await;
+    desk.control.pause().await.unwrap();
+    desk.control.resume().await.unwrap();
+    assert!(!text(&desk.next(SECOND).await).contains(FIRST));
+}
+
+/// Cleanup after an interruption fails on this sink.
+struct Stuck(Arc<AtomicBool>);
+
+impl AudioBackend for Stuck {
+    fn capture_16k(&self) -> BoxStream<'static, Result<Pcm, AudioError>> {
+        futures::stream::pending().boxed()
+    }
+
+    fn play_24k(&self, _: Pcm) -> BoxFuture<'_, Result<(), AudioError>> {
+        futures::future::ready(Ok(())).boxed()
+    }
+
+    fn flush_playback(&self) -> BoxFuture<'_, Result<(), AudioError>> {
+        let stuck = self.0.load(Ordering::SeqCst);
+        futures::future::ready(if stuck {
+            Err(AudioError::Unavailable("stuck".into()))
+        } else {
+            Ok(())
+        })
+        .boxed()
+    }
+
+    fn is_playing(&self) -> bool {
+        false
+    }
+}
+
+#[tokio::test]
+async fn a_failed_cleanup_forgets_the_request_and_does_not_restart() {
+    let settings = ControlConfig {
+        auto_resume_secs: 1,
+        ..config()
+    };
+    let stuck = Arc::new(AtomicBool::new(false));
+    let audio = Arc::new(Stuck(stuck.clone()));
+    let desk = Desk::with_audio(settings, [], Some(audio)).await;
+    desk.begin(1).await;
+    stuck.store(true, Ordering::SeqCst);
+    desk.nudge();
+    desk.paused().await;
+    desk.assert_stays_paused().await;
+    stuck.store(false, Ordering::SeqCst);
+    desk.control.resume().await.unwrap();
+    assert!(!text(&desk.next(SECOND).await).contains(FIRST));
 }
 
 /// A sink that never finishes the clip it was given.
