@@ -1504,7 +1504,8 @@ fn dispatch(mut cli: Cli) -> Result<(), Error> {
     if matches!(cli.command, Some(Command::Run { .. }))
         && let Some(path) = guard.file()
     {
-        eprintln!("Log file: {}", path.display());
+        // A closed stderr must not end the run.
+        let _ = writeln!(io::stderr(), "Log file: {}", path.display());
     }
     tracing::debug!(target: "flydive::cli", "logging_started");
     #[cfg(target_os = "macos")]
@@ -1562,7 +1563,10 @@ fn install_logging(
             if stopping {
                 eprintln!("Could not open the log file. Using stderr for daemon stop.");
             } else if default_file {
-                eprintln!("Could not open the default log file. Using stderr.");
+                let _ = writeln!(
+                    io::stderr(),
+                    "Could not open the default log file. Using stderr."
+                );
             }
             settings.max_file_bytes = 0;
             logging::install(&settings, &overrides, role)
