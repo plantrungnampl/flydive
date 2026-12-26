@@ -7,14 +7,20 @@ permissions:
 jobs:
   probe:
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
       - run: dotnet build probe/probe.csproj -c Release -o out
-      - run: ./out/probe.exe drive
-        timeout-minutes: 3
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --locked --example e2e
+      - shell: bash
+        run: mkdir -p result && ./target/debug/examples/e2e.exe > result/log.txt 2>&1
+        timeout-minutes: 4
+      - shell: bash
+        run: |
+          for t in only_windows_that own_pointer; do cargo test --locked --test native_win32_suite $t > t.txt 2>&1; echo "=== test $t" >> result/log.txt; tail -40 t.txt >> result/log.txt; done
       - if: always()
         shell: pwsh
         run: |

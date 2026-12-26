@@ -1,10 +1,14 @@
 <!doctype html><title>page</title>
 <style>body{margin:0;font:16px sans-serif}canvas{position:absolute;left:0;top:0;width:300px;height:300px;background:#eef;touch-action:none}
-a,select,b{position:absolute;left:320px}a{top:20px}select{top:80px;width:120px}b{top:140px;width:120px;height:40px;background:#cfc}</style>
-<canvas></canvas><a href="https://example.com/">draggable link</a><select><option>one<option>two<option>three</select><b draggable=true>box</b>
-<script>let log=[],n=0;function put(s){log.push(s);document.title='L'+(++n)+' '+log.slice(-12).join(' ')}
-const c=document.querySelector('canvas');let mv=[];
-for(const t of ['pointerdown','pointerup','pointercancel','dblclick','lostpointercapture'])c.addEventListener(t,e=>{put(t.replace('pointer','')+e.button+'/'+e.buttons+'@'+Math.round(e.clientX)+','+Math.round(e.clientY)+(mv.length?' mv['+mv.join(';')+']':''));mv=[];if(t=='pointerdown')c.setPointerCapture(e.pointerId)});
-c.addEventListener('pointermove',e=>mv.push(e.buttons+'@'+Math.round(e.clientX)));
-document.querySelector('select').onchange=e=>put('SEL:'+e.target.value);
-for(const t of ['dragstart','dragend'])document.addEventListener(t,e=>put(t+(e.dataTransfer?e.dataTransfer.dropEffect:'')));</script>
+button{position:absolute;left:320px;top:20px;width:150px;height:60px}p{position:absolute;left:320px;top:100px;width:150px}
+input{position:absolute;left:320px;top:220px;width:140px}div{position:absolute;left:0;top:320px;width:480px;height:200px;overflow:auto}div i{display:block;height:3000px}</style>
+<canvas></canvas><button>B</button><p>select this text by dragging across it</p><input><div><i>scroll</i></div>
+<script>let log=[],n=0;function put(s){log.push(s);document.title='L'+(++n)+' '+log.slice(-14).join(' ')}
+const c=document.querySelector('canvas');let moves=0;
+for(const t of ['pointerdown','pointerup','pointercancel','pointerleave','dblclick','contextmenu'])c.addEventListener(t,e=>{put(t.replace('pointer','')+':'+(e.pointerType||'')+e.button+'/'+e.buttons+'@'+Math.round(e.clientX)+','+Math.round(e.clientY)+(moves?' mv'+moves:''));moves=0;if(t=='pointerdown')c.setPointerCapture(e.pointerId)});
+c.addEventListener('pointermove',e=>{if(e.buttons)moves++});
+document.querySelector('button').onclick=e=>put('BTN'+e.detail);
+document.querySelector('button').onmouseenter=e=>put('hover');
+document.querySelector('input').onfocus=()=>put('focus');
+document.querySelector('div').onscroll=e=>put('scroll'+e.target.scrollTop);
+document.onselectionchange=()=>{const s=String(getSelection());if(s)put('sel'+s.length)};</script>
