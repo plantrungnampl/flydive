@@ -1,0 +1,22 @@
+name: probe
+on:
+  push:
+    branches: ["nam.an/project-thread-f8kicd"]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: dotnet build probe/probe.csproj -c Release -o out
+      - run: ./out/probe.exe drive
+        timeout-minutes: 8
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: probe
+          path: result/
