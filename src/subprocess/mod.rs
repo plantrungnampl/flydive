@@ -277,7 +277,7 @@ fn supervise(
         let (reader, stdout) = io::pipe().map_err(|_| HelperError::Io)?;
         let command = config.command();
         session.check()?;
-        let process = platform::spawn(command, stdin, stdout)?;
+        let process = platform::spawn(command, config.kind, stdin, stdout)?;
         Ok((process, writer, reader))
     };
     let (process, writer, reader) = match launch() {

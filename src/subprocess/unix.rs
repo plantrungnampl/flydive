@@ -9,12 +9,13 @@ use std::{
     thread,
 };
 
-use super::{HelperError, TEARDOWN_GRACE};
+use super::{HelperError, HelperKind, TEARDOWN_GRACE};
 
 pub(super) struct Process(Child);
 
 pub(super) fn spawn(
     mut command: Command,
+    _: HelperKind,
     stdin: PipeReader,
     stdout: PipeWriter,
 ) -> Result<Process, HelperError> {

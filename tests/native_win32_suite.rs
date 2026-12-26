@@ -1147,7 +1147,7 @@ mod relinquishment {
 }
 
 #[cfg(windows)]
-use flydive::subprocess::{HelperError, TEARDOWN_GRACE};
+use flydive::subprocess::{HelperError, HelperKind, TEARDOWN_GRACE};
 #[cfg(windows)]
 #[path = "../src/subprocess/windows.rs"]
 mod helper_process;
@@ -1391,7 +1391,7 @@ mod private_store {
 
 #[cfg(windows)]
 mod job_runtime {
-    use super::helper_process;
+    use super::{HelperKind, helper_process};
     use std::{
         io::{self, Read, Write},
         os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
@@ -1493,7 +1493,9 @@ mod job_runtime {
             if let Some(root) = std::env::var_os("SystemRoot") {
                 command.env("SystemRoot", root);
             }
-            let process = helper_process::spawn(command, child_in, child_out).unwrap();
+            let process =
+                helper_process::spawn(command, HelperKind::PolicyEvaluator, child_in, child_out)
+                    .unwrap();
             let deadline = Instant::now() + Duration::from_secs(5);
             let mut bytes = Vec::new();
             let handles = loop {

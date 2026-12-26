@@ -24,15 +24,16 @@ use windows_sys::Win32::{
         Pipes::PeekNamedPipe,
         Threading::{
             CREATE_NO_WINDOW, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessW,
-            DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess,
-            InitializeProcThreadAttributeList, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
-            PROCESS_INFORMATION, ResumeThread, STARTF_USESTDHANDLES, STARTUPINFOEXW,
-            TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject,
+            DETACHED_PROCESS, DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT,
+            GetExitCodeProcess, InitializeProcThreadAttributeList,
+            PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROCESS_INFORMATION, ResumeThread,
+            STARTF_USESTDHANDLES, STARTUPINFOEXW, TerminateProcess, UpdateProcThreadAttribute,
+            WaitForSingleObject,
         },
     },
 };
 
-use super::{HelperError, TEARDOWN_GRACE};
+use super::{HelperError, HelperKind, TEARDOWN_GRACE};
 const GRACE_MS: u32 = TEARDOWN_GRACE.as_millis() as u32;
 
 pub(super) struct Process {
@@ -140,6 +141,7 @@ fn job() -> Result<OwnedHandle, HelperError> {
 
 pub(super) fn spawn(
     command: Command,
+    kind: HelperKind,
     stdin: PipeReader,
     stdout: PipeWriter,
 ) -> Result<Process, HelperError> {
@@ -161,6 +163,12 @@ pub(super) fn spawn(
     startup.StartupInfo.hStdInput = handles[0];
     startup.StartupInfo.hStdOutput = handles[1];
     startup.StartupInfo.hStdError = handles[2];
+    // A hidden console adds 40 to 55 ms to every start. Our own helper never
+    // needs one. Other programs might open a visible console without it.
+    let console = match kind {
+        HelperKind::SemanticEntry | HelperKind::SemanticSnapshot => DETACHED_PROCESS,
+        HelperKind::PolicyEvaluator | HelperKind::ExternalSurface => CREATE_NO_WINDOW,
+    };
     let mut info = PROCESS_INFORMATION::default();
     // SAFETY: the three child handles, aligned attribute storage, command line
     // and environment stay live until CreateProcessW has copied them.
@@ -195,7 +203,7 @@ pub(super) fn spawn(
                 null(),
                 1,
                 CREATE_SUSPENDED
-                    | CREATE_NO_WINDOW
+                    | console
                     | CREATE_UNICODE_ENVIRONMENT
                     | EXTENDED_STARTUPINFO_PRESENT,
                 env.as_ptr().cast(),
@@ -305,7 +313,13 @@ fn empty_pipe_requires_writer_closure_after_exit() {
     if let Some(root) = std::env::var_os("SystemRoot") {
         command.env("SystemRoot", root);
     }
-    let process = spawn(command, stdin, writer.try_clone().unwrap()).unwrap();
+    let process = spawn(
+        command,
+        HelperKind::PolicyEvaluator,
+        stdin,
+        writer.try_clone().unwrap(),
+    )
+    .unwrap();
     assert_eq!(
         unsafe { WaitForSingleObject(process.child.as_raw_handle(), 5000) },
         WAIT_OBJECT_0
@@ -324,6 +338,40 @@ fn empty_pipe_requires_writer_closure_after_exit() {
     );
     drop(writer);
     assert_eq!(available(&reader, true).unwrap(), 0);
+}
+
+#[test]
+fn only_our_own_helpers_run_without_a_console() {
+    const CHILD: &str = "FLYDIVE_SUBPROCESS_CONSOLE";
+    if std::env::var_os(CHILD).is_some() {
+        let code_page = unsafe { windows_sys::Win32::System::Console::GetConsoleCP() };
+        std::process::exit(if code_page == 0 { 7 } else { 8 });
+    }
+    for (kind, code) in [
+        (HelperKind::SemanticEntry, 7),
+        (HelperKind::SemanticSnapshot, 7),
+        (HelperKind::PolicyEvaluator, 8),
+        (HelperKind::ExternalSurface, 8),
+    ] {
+        let (stdin, _input) = io::pipe().unwrap();
+        let (_reader, stdout) = io::pipe().unwrap();
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command
+            .args(["--nocapture", "only_our_own_helpers_run_without_a_console"])
+            .env_clear()
+            .env(CHILD, "1")
+            .env("SystemRoot", std::env::var_os("SystemRoot").unwrap());
+        let process = spawn(command, kind, stdin, stdout).unwrap();
+        assert_eq!(
+            unsafe { WaitForSingleObject(process.child.as_raw_handle(), 5000) },
+            WAIT_OBJECT_0
+        );
+        assert_eq!(
+            process.exit_status().unwrap().unwrap().code(),
+            Some(code),
+            "{kind:?}"
+        );
+    }
 }
 
 impl Drop for Process {
