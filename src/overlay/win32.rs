@@ -1087,6 +1087,11 @@ impl Drop for Windows {
     }
 }
 
+/// Every HUD of this process shares the review card and its scroll target, and
+/// closing one clears them. Hold this while a test has a real HUD.
+#[cfg(test)]
+static ONE_HUD: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1118,6 +1123,7 @@ mod tests {
     #[test]
     #[ignore = "requires an interactive Windows desktop supporting affinity before layering"]
     fn protected_hud_uses_native_capture_until_a_layer_loses_affinity() {
+        let _alone = ONE_HUD.blocking_lock();
         let mut windows = Windows::new().unwrap();
         assert_eq!(windows.capture_strategy().unwrap(), CaptureStrategy::Native);
         assert!(
@@ -1133,6 +1139,7 @@ mod tests {
 
     #[tokio::test]
     async fn scroll_registration_returns_only_with_the_acknowledged_review() {
+        let _alone = ONE_HUD.lock().await;
         let hud = NativeOverlay::with_options(HudOptions {
             share_annotations: true,
             ..Default::default()
@@ -1198,6 +1205,7 @@ mod tests {
 
     #[test]
     fn mouse_up_finishes_drag_before_capture_change() {
+        let _alone = ONE_HUD.blocking_lock();
         let windows = Windows::new().unwrap();
         let hwnd = windows.pill.hwnd;
         unsafe {
