@@ -465,6 +465,9 @@ impl Owner {
         cause: ControlError,
     ) -> Result<(), ControlError> {
         self.auto_resume = None;
+        if state == Paused && self.turn.is_some() {
+            self.log_pause();
+        }
         let answered = self.answered();
         let unfinished = self.unfinished_request().filter(|_| !answered);
         // Closing the editor leaves the request it interrupted as it was.
@@ -1066,6 +1069,37 @@ impl Owner {
         tracing::warn!(target: "flydive::control",
             action, step, reason = failure.code(), detail = failure.description(),
             session_tag = self.session_tag.as_str(), turn = self.turn_id, "action_failed");
+    }
+
+    /// An approval that could not be used. Codes only.
+    pub(super) fn log_rejection(&self, reason: ReviewRejection) {
+        if self.protected_input {
+            return;
+        }
+        let (action, step) = self.action.unwrap_or(("none", 0));
+        let drift = self
+            .attempt
+            .as_ref()
+            .and_then(|a| a.progress.lock().unwrap().drift);
+        tracing::warn!(target: "flydive::control",
+            action, step, reason = reason.code(), check = drift.map_or("none", gate::Drift::code),
+            session_tag = self.session_tag.as_str(), turn = self.turn_id, "approval_rejected");
+    }
+
+    /// Codes only: what stopped the request, and whether a card was open.
+    fn log_pause(&self) {
+        if self.protected_input {
+            return;
+        }
+        let card = match &self.pending {
+            Some(review) if review.rechecking() => "approved",
+            Some(_) => "open",
+            None => "none",
+        };
+        tracing::warn!(target: "flydive::control",
+            cause = self.status.pause_cause.map_or("error", PauseCause::code),
+            input = self.takeover.as_ref().map_or("none", |t| t.input_class), card,
+            session_tag = self.session_tag.as_str(), turn = self.turn_id, "request_paused");
     }
 
     fn push_history_step(

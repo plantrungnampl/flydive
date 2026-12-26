@@ -593,7 +593,12 @@ impl Work {
                 execution::window_geometry(desktop, frame)?,
             ))
         })
-        .map_err(ControlError::ReviewRejected)?;
+        .map_err(|drift| {
+            if let Some(attempt) = &self.attempt {
+                attempt.progress.lock().unwrap().drift = Some(drift);
+            }
+            ControlError::ReviewRejected(drift.reason())
+        })?;
         Ok(fresh)
     }
 

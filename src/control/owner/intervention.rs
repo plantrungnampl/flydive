@@ -93,7 +93,7 @@ pub(super) struct Takeover {
     started: Instant,
     epoch: ExecutionEpoch,
     source: InputSource,
-    input_class: &'static str,
+    pub(super) input_class: &'static str,
     active_control: bool,
     review_state: &'static str,
     held_before: Option<usize>,

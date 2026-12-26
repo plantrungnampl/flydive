@@ -466,6 +466,7 @@ impl Owner {
             }
         };
         self.review_fact(approval.review_id(), ReviewDisposition::Rejected(reason));
+        self.log_rejection(reason);
         let mut node_refusal = None;
         if let Some(a) = &self.attempt {
             let code = a

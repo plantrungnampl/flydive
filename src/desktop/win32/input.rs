@@ -21,7 +21,7 @@ const ENTER_QUIET: Duration = Duration::from_millis(700);
 /// is new, even if the secure desktop swallowed the release in between.
 const KEY_REPEAT_GAP: Duration = Duration::from_millis(1_200);
 /// Windows passes a key on without waiting for a hook that answers too late.
-const HOOK_LATE_MS: u32 = 150;
+const HOOK_LATE_MS: i32 = 150;
 
 const MARKER: usize = 0x4444_5645;
 const EVENT_CAPACITY: usize = 512;
@@ -695,7 +695,7 @@ mod native {
                 event.dwExtraInfo,
             );
             let now = unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount() };
-            let late = now.wrapping_sub(event.time) > HOOK_LATE_MS;
+            let late = now.wrapping_sub(event.time) as i32 > HOOK_LATE_MS;
             let card = card
                 .filter(|card| at < card.until)
                 .map(|card| (card.presentation_id, card.shown));

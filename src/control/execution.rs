@@ -99,6 +99,8 @@ pub(super) struct Progress {
     pub decision: Option<PolicyDecision>,
     pub defer_proposal: bool,
     pub refusal: Option<RefusalCode>,
+    /// Why the screen no longer matched the approved card.
+    pub drift: Option<gate::Drift>,
     pub received: Option<bool>,
     pub application: Option<crate::surface::ApplicationDisposition>,
     pub held: Option<HeldInputs>,
@@ -139,6 +141,7 @@ impl Attempt {
                 decision: None,
                 defer_proposal: false,
                 refusal: None,
+                drift: None,
                 received: None,
                 application: None,
                 held: None,

@@ -824,13 +824,51 @@ fn visible_frame(
     Some(visible)
 }
 
+/// The part of the screen that no longer matches the card the user approved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Drift {
+    Display,
+    Window,
+    /// The same window under another title.
+    WindowTitle,
+    TargetArea,
+    WholeWindow,
+    WholeScreen,
+    Evidence,
+}
+
+impl Drift {
+    pub(super) fn code(self) -> &'static str {
+        match self {
+            Self::Display => "display",
+            Self::Window => "window",
+            Self::WindowTitle => "window_title",
+            Self::TargetArea => "target_area",
+            Self::WholeWindow => "whole_window",
+            Self::WholeScreen => "whole_screen",
+            Self::Evidence => "evidence",
+        }
+    }
+
+    pub(super) fn reason(self) -> ReviewRejection {
+        match self {
+            Self::Display => ReviewRejection::DisplayChanged,
+            Self::Window | Self::WindowTitle => ReviewRejection::FocusChanged,
+            Self::TargetArea | Self::WholeWindow | Self::WholeScreen => {
+                ReviewRejection::TargetChanged
+            }
+            Self::Evidence => ReviewRejection::EvidenceUnavailable,
+        }
+    }
+}
+
 // The human pointer can move independently of the target during confirmation.
 pub(super) fn recheck(
     before: &Observation,
     after: &Observation,
     pin: &ResolvedAction,
     evidence: impl Fn(&Observation) -> Option<(WindowIdentity, WindowGeometry)>,
-) -> Result<(), ReviewRejection> {
+) -> Result<(), Drift> {
     use crate::frame::{FrameGate, RoiComparison};
     if before.bounds != after.bounds
         || before.bounds != pin.bounds
@@ -838,10 +876,21 @@ pub(super) fn recheck(
         || before.frame.dimensions() != after.frame.dimensions()
         || !on_display(pin, &after.monitors)
     {
-        return Err(ReviewRejection::DisplayChanged);
+        return Err(Drift::Display);
     }
     if before.active_window != after.active_window {
-        return Err(ReviewRejection::FocusChanged);
+        let untitled = |frame: &Observation| {
+            let window = frame.active_window.clone()?;
+            Some(crate::desktop::WindowInfo {
+                title: String::new(),
+                ..window
+            })
+        };
+        return Err(if untitled(before) == untitled(after) {
+            Drift::WindowTitle
+        } else {
+            Drift::Window
+        });
     }
     // A passive sample or a collapsed raster cannot establish the reviewed
     // location, even if both buffers are byte-for-byte equal.
@@ -852,7 +901,7 @@ pub(super) fn recheck(
         || width < before.bounds.width.min(2)
         || height < before.bounds.height.min(2)
     {
-        return Err(ReviewRejection::EvidenceUnavailable);
+        return Err(Drift::Evidence);
     }
     if before.frame == after.frame {
         return Ok(());
@@ -864,11 +913,11 @@ pub(super) fn recheck(
         let roi = target
             .bounds
             .or_else(|| motion::target_roi(before.bounds, target, None))
-            .ok_or(ReviewRejection::EvidenceUnavailable)?;
+            .ok_or(Drift::Evidence)?;
         match frames.compare_roi(before, after, roi) {
             RoiComparison::Unchanged => Ok(()),
-            RoiComparison::Inconclusive => Err(ReviewRejection::EvidenceUnavailable),
-            _ => Err(ReviewRejection::TargetChanged),
+            RoiComparison::Inconclusive => Err(Drift::Evidence),
+            _ => Err(Drift::TargetArea),
         }
     };
     let allow_retina = match &pin.step {
@@ -907,14 +956,105 @@ pub(super) fn recheck(
     match frames.compare_roi(before, after, roi) {
         RoiComparison::Unchanged => Ok(()),
         RoiComparison::CursorFlickerOnly if caret_fits(before, after, roi, allow_retina) => Ok(()),
-        RoiComparison::Inconclusive => Err(ReviewRejection::EvidenceUnavailable),
-        _ => Err(ReviewRejection::TargetChanged),
+        RoiComparison::Inconclusive => Err(Drift::Evidence),
+        _ if roi == before.bounds => Err(Drift::WholeScreen),
+        _ => Err(Drift::WholeWindow),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn recheck(
+        before: &Observation,
+        after: &Observation,
+        pin: &ResolvedAction,
+        evidence: impl Fn(&Observation) -> Option<(WindowIdentity, WindowGeometry)>,
+    ) -> Result<(), ReviewRejection> {
+        super::recheck(before, after, pin, evidence).map_err(Drift::reason)
+    }
+
+    /// Enter was approved in the address bar of a page that keeps changing.
+    #[test]
+    fn an_approved_enter_names_the_check_that_a_live_page_fails() {
+        let window = Rect {
+            x: 20,
+            y: 10,
+            width: 320,
+            height: 240,
+        };
+        let mut page = obs_with(image::RgbaImage::from_pixel(
+            400,
+            300,
+            image::Rgba([250, 250, 250, 255]),
+        ));
+        page.active_window = Some(crate::desktop::WindowInfo {
+            id: "7".into(),
+            title: "New tab".into(),
+            app: Some("browser.exe".into()),
+            editable: Some(true),
+            bounds: Some(window),
+        });
+        page.monitors.push(crate::desktop::MonitorInfo {
+            id: "1".into(),
+            bounds: page.bounds,
+            scale_factor: 1.0,
+            primary: true,
+            work_area: None,
+        });
+        let painted = |x, y, width, height, shade: u8| {
+            let mut after = page.clone();
+            after.observation_id = 2;
+            let frame = Arc::make_mut(&mut after.frame);
+            for (x, y) in (x..x + width).flat_map(|x| (y..y + height).map(move |y| (x, y))) {
+                frame.put_pixel(x, y, image::Rgba([shade, shade, shade, 255]));
+            }
+            after
+        };
+        let enter = ResolvedStep::Key {
+            chord: vec!["Enter".into()],
+        };
+        let click = ResolvedStep::Click {
+            target: ResolvedTarget {
+                point: (200, 150),
+                bounds: None,
+            },
+            button: MouseButton::Left,
+            count: 1,
+        };
+        let check = |step: &ResolvedStep, after: &Observation| {
+            let pin = ResolvedAction {
+                observation_id: page.observation_id,
+                bounds: page.bounds,
+                step: step.clone(),
+            };
+            super::recheck(&page, after, &pin, |_| None).map_err(Drift::code)
+        };
+        let mut loaded = page.clone();
+        loaded.active_window.as_mut().unwrap().title = "Example".into();
+        let mut other = loaded.clone();
+        other.active_window.as_mut().unwrap().id = "8".into();
+        for (after, expected) in [
+            (painted(60, 20, 1, 14, 0), Ok(())),                   // caret
+            (painted(370, 20, 20, 200, 0), Ok(())),                // another window
+            (painted(40, 40, 280, 90, 235), Err("whole_window")),  // suggestions
+            (painted(300, 200, 12, 12, 120), Err("whole_window")), // animation
+            (painted(40, 180, 60, 18, 240), Err("whole_window")),  // hover
+            (loaded, Err("window_title")),
+            (other, Err("window")),
+        ] {
+            assert_eq!(check(&enter, &after), expected);
+        }
+        assert_eq!(
+            check(&click, &painted(195, 145, 12, 12, 0)),
+            Err("target_area")
+        );
+        assert_eq!(
+            check(&click, &painted(40, 220, 12, 12, 0)),
+            Err("whole_window")
+        );
+    }
 
     #[test]
     fn authority_and_target_requirements_are_distinct() {

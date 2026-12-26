@@ -642,7 +642,33 @@ pub enum ReviewRejection {
     EntryBlocked,
 }
 
+impl ReviewRejection {
+    pub(crate) fn code(self) -> &'static str {
+        match self {
+            Self::FocusChanged => "focus_changed",
+            Self::DisplayChanged => "display_changed",
+            Self::TargetChanged => "target_changed",
+            Self::EvidenceUnavailable => "evidence_unavailable",
+            Self::Expired => "expired",
+            Self::Withdrawn => "withdrawn",
+            Self::AuthorityLost => "authority_lost",
+            Self::EntryBlocked => "entry_blocked",
+        }
+    }
+}
+
 impl PauseCause {
+    pub(crate) fn code(self) -> &'static str {
+        match self {
+            Self::Operator => "operator",
+            Self::PhysicalTakeover => "physical_takeover",
+            Self::ExternalInput => "external_input",
+            Self::MonitorLost => "monitor_lost",
+            Self::NoProgress => "no_progress",
+            Self::Review(reason) => reason.code(),
+        }
+    }
+
     pub fn message_key(self) -> crate::i18n::MsgKey {
         use crate::i18n::MsgKey::*;
         use ReviewRejection::*;

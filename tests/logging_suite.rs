@@ -1672,3 +1672,71 @@ fn failed_actions_are_explained_without_their_content() {
     });
     guard.shutdown();
 }
+
+#[test]
+fn pauses_and_rejected_approvals_are_logged_as_codes() {
+    use flydive::desktop::InputKind;
+    const NAME: &str = "pauses_and_rejected_approvals_are_logged_as_codes";
+    if std::env::var_os(CHILD).is_none() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("pauses.log");
+        checked(
+            probe(NAME, dir.path())
+                .env("LOG_PATH", &path)
+                .output()
+                .unwrap(),
+        );
+        let log = fs::read_to_string(path).unwrap();
+        assert!(!log.contains(PRIVATE), "{log}");
+        let seen: Vec<_> = records(&log)
+            .into_iter()
+            .map(|r| r["fields"].clone())
+            .filter(|f| f["message"] == "request_paused" || f["message"] == "approval_rejected")
+            .map(|f| {
+                let code = |name: &str| f[name].as_str().unwrap_or_default().to_owned();
+                if f["message"] == "request_paused" {
+                    [code("cause"), code("input"), code("card")]
+                } else {
+                    [code("action"), code("reason"), code("check")]
+                }
+            })
+            .collect();
+        let expected = [
+            ["physical_takeover", "keyboard", "open"],
+            ["key", "target_changed", "whole_screen"],
+        ]
+        .map(|codes| codes.map(str::to_owned));
+        assert_eq!(seen[..2], expected, "{log}");
+        return;
+    }
+    let path = PathBuf::from(std::env::var_os("LOG_PATH").unwrap());
+    let guard = install("warn", LogFormat::Jsonl, Some(path), 65536);
+    current().block_on(async {
+        for approve in [false, true] {
+            let io = Arc::new(support::Harness::default());
+            let owner = io.start().await;
+            let status = owner.status().await.unwrap();
+            let delete = Update::Ready(Action::Key {
+                chord: vec!["Delete".into()],
+            });
+            owner
+                .submit(support::envelope(&status), delete)
+                .await
+                .unwrap();
+            if approve {
+                let mut outcomes = owner.review_outcomes();
+                io.pixel.store(255, std::sync::atomic::Ordering::Relaxed);
+                io.confirm(io.last_review().review_id);
+                let _ = outcomes.recv().await.unwrap();
+            } else {
+                io.physical(InputKind::Key {
+                    key: PRIVATE.into(),
+                    pressed: true,
+                });
+            }
+            owner.status().await.unwrap();
+            owner.stop().await.unwrap();
+        }
+    });
+    guard.shutdown();
+}
