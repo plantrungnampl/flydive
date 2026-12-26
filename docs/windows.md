@@ -25,6 +25,23 @@ To isolate COM/MTA stalls and protect sensitive fields, Windows semantic snapsho
 - **`DWMWA_EXTENDED_FRAME_BOUNDS` separation**: Visible window bounds read via `DwmGetWindowAttribute(DWMWA_EXTENDED_FRAME_BOUNDS)` (alongside `DWMWA_CLOAKED`) are exposed as separate visible metadata and never silently shift screenshot capture coordinates.
 - **Exact-HWND foreground verification**: Foreground focus checks reconcile the exact window handle before admitting text entry or re-evaluating pending confirmation cards, preventing title-collision ambiguity across windows or multi-monitor setups.
 
+## Pointer of its own
+
+With `[control] pointer = "virtual"` (the default), FlyDive clicks without moving your mouse pointer (`src/desktop/win32/pointer.rs`). The HUD draws its pointer as a dark arrow while a command runs. The arrow never appears in screenshots.
+
+How a click reaches a program depends on the class of the window under it:
+
+- **Most programs** (Chrome, Edge, Firefox, Electron, Win32 and Windows Forms programs, File Explorer's file list, menus) get mouse messages in their queue.
+- **WPF, WinUI, UWP, the taskbar and Start** ignore such messages. A single left click on a button, link, menu item, check box, radio button, tab, combo box or list item goes through UI Automation in the supervised helper instead.
+- **Everything else borrows your pointer** for one press and puts it back about `80 ms` later: other clicks and scrolling in the programs of the second group, drags outside browsers, Electron and plain text fields, title bar drags, scroll bars, disabled windows, and Unity, Unreal and SDL games. If you move the mouse meanwhile, it stays where you moved it.
+
+Limits:
+
+- A program that ignores mouse messages and is not in the lists above does not react to a click. Set `pointer = "system"` for it.
+- Hovering does not last. A page or menu that opens on hover can close again at once.
+- Dragging an element that a page marks as `draggable`, or out of a browser window into another program, does nothing. Drawing, selecting text and sliders work.
+- The keyboard and the active window are still shared with you.
+
 ## Administrator prompts and windows
 
 Windows shows an administrator prompt (UAC) on a separate secure desktop. No normal program can see it or type in it, so you always answer it yourself. FlyDive never reads, asks for or stores the password.

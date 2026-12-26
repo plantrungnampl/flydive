@@ -535,6 +535,8 @@ trait Surfaces {
     ) -> ResultOf<()>;
     fn set_visible(&mut self, visible: bool) -> ResultOf<()>;
     fn set_editing(&mut self, editing: bool) -> ResultOf<()>;
+    /// Our own pointer stays on screen while a request runs or waits on a card.
+    fn keep_pointer(&mut self, _keep: bool) {}
     fn poll(&mut self) -> ResultOf<Vec<UiInput>>;
 }
 

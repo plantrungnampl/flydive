@@ -1424,6 +1424,10 @@ impl<S: Surfaces> Hud<S> {
         let mut layout = self.layout(&scene, workspace)?;
         self.windows.review_scroll_hit(None);
         self.windows.review_card(None);
+        self.windows.keep_pointer(matches!(
+            scene.pill,
+            PillState::Running | PillState::Reviewing(_)
+        ));
         self.chrome.invalidate();
         let mut options = self.options.clone();
         if layout.notice.is_some()
