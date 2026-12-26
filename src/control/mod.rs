@@ -548,7 +548,15 @@ impl ResultMsg {
                 "status":"failed","code":"confirmation_unavailable","review_required":true,"executed":false,
                 "retryable":false,"completed_steps":completed_steps,"outcome":outcome
             }),
-            Self::Block(outcome) => json!({"status":"block", "outcome":outcome}),
+            Self::Block(outcome) => {
+                let mut payload = json!({"status":"block", "outcome":outcome});
+                if let BlockOutcome::Aborted { reason, .. } = outcome
+                    && let Some(advice) = RefusalCode::advice_for(reason)
+                {
+                    payload["advice"] = advice.into();
+                }
+                payload
+            }
             Self::Planned { observation_id, .. } => json!({
                 "status":"planned", "observation_id":observation_id
             }),
@@ -569,7 +577,13 @@ impl ResultMsg {
                 "status":"failed", "reason":reason, "code":"confirmation_unavailable",
                 "review_required":true, "executed":false, "retryable":false
             }),
-            Self::Failed(reason) => json!({"status":"failed", "reason":reason}),
+            Self::Failed(reason) => {
+                let mut payload = json!({"status":"failed", "reason":reason});
+                if let Some(advice) = RefusalCode::advice_for(reason) {
+                    payload["advice"] = advice.into();
+                }
+                payload
+            }
             Self::Nack {
                 reason,
                 current_generation,

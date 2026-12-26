@@ -54,20 +54,20 @@ pub(in crate::models) fn declarations(motor: super::MotorMode) -> Vec<Value> {
     let target = if motor == super::MotorMode::Direct {
         json!({
             "type":"object",
-            "description":format!("{guidance} If the requested control is absent, obscured or ambiguous, explain that without acting. Never guess its position."),
+            "description":format!("{guidance} If the requested control is absent, obscured or ambiguous, do not act on it. If you cannot reach it another way, explain what is missing. Never guess its position."),
             "properties":{"point":point},
             "required":["point"]
         })
     } else if motor == super::MotorMode::Grounded {
         json!({
             "type":"object",
-            "description":format!("{guidance} If the requested control is absent, obscured or ambiguous, explain that without acting. Never guess its position."),
+            "description":format!("{guidance} If the requested control is absent, obscured or ambiguous, do not act on it. If you cannot reach it another way, explain what is missing. Never guess its position."),
             "properties":{"query":string}, "required":["query"], "additionalProperties":false
         })
     } else {
         json!({
             "type":"object",
-            "description":format!("{guidance} If the requested control is absent, obscured or ambiguous, explain that without acting. Never guess its position."),
+            "description":format!("{guidance} If the requested control is absent, obscured or ambiguous, do not act on it. If you cannot reach it another way, explain what is missing. Never guess its position."),
             "properties":{"query":string,"point":point}
         })
     };
@@ -205,7 +205,7 @@ pub(in crate::models) fn declarations(motor: super::MotorMode) -> Vec<Value> {
         function("clear", &drawing("Clear the annotations."), json!({}), &[]),
         function(
             "semantic_action",
-            "Request a native action such as focus_window, launch_app, open_url or clipboard_paste. Always open a web address with open_url and the full http(s) URL as target. To open an app, use launch_app with its name, not its icon. Use click or key to minimize or close a window.",
+            "Request a native action such as focus_window, launch_app, open_url or clipboard_paste. Always open a web address with open_url and the full http(s) URL as target. launch_app opens an app by its name. focus_window brings an open window to the front by its title or app name. Use click or key to minimize or close a window.",
             json!({
                 "intent":string,
                 "target":{"type":"string","description":"Plain text such as a window title, application name, URL or paste content."},

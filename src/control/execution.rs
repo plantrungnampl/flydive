@@ -198,6 +198,70 @@ impl RefusalCode {
             _ => "stale_context",
         }
     }
+
+    /// For the model, sent beside the code. A bare code reads as if the mouse
+    /// and keyboard were broken, and the model gives up. A refusal that
+    /// protects the user must never suggest another way in.
+    pub(crate) fn advice(self) -> Option<&'static str> {
+        Some(match self {
+            Self::PreflightUnavailable => {
+                "FlyDive stopped this step because it could not check where it would land. If a password, permission or administrator prompt is open, leave it alone and ask the user to answer it. Otherwise only this step was stopped. Other targets, the keyboard and the other tools may still work. Do not repeat it unchanged. Look at the latest screenshot, then choose another way to the same goal."
+            }
+            Self::OutsideWindow => {
+                "This point is on the empty desktop, outside every window, so nothing was clicked. Do not click near it again. Look at the latest screenshot, then choose another way to the same goal."
+            }
+            Self::StaleTarget => {
+                "FlyDive stopped this step because the screen changed after the screenshot it was based on. If a password, permission or administrator prompt has opened, leave it alone and ask the user to answer it. Otherwise look at the latest screenshot, then choose the target again or reach the same goal another way."
+            }
+            // These two do not come with a new screenshot.
+            Self::StaleContext | Self::ObservationExpired => {
+                "FlyDive stopped this step because the screenshot it was based on is out of date. If a password, permission or administrator prompt is open, leave it alone and ask the user to answer it. Otherwise inspect the screen, then choose the target again or reach the same goal another way."
+            }
+            Self::StreamStalled => {
+                "FlyDive stopped this step because it has no recent picture of the screen. Wait a moment, inspect the screen, then go on."
+            }
+            Self::InputUnavailable => {
+                "FlyDive cannot send this input now, for example because an earlier key or button is still held. Wait a moment, inspect the screen, then try once more. If it is refused again, do not repeat it. Tell the user what is left to do."
+            }
+            Self::EntryEvidenceRequired => {
+                "FlyDive stopped this step because it could not confirm that the focused field is safe to type in. Click the field you mean, then try once more. If it is refused again, do not enter the text any other way. Ask the user to type it."
+            }
+            Self::ProtectedEntry => {
+                "This field holds private input. Do not try to fill it in any way. Leave it open and ask the user to type in it."
+            }
+            Self::PolicyDenied => {
+                "The user's settings do not allow this step. Do not look for a way around them. Tell the user what was blocked."
+            }
+            Self::PolicyUnavailable => {
+                "FlyDive could not check this step against the user's settings, so it did not carry it out. Do not look for a way around the check. Tell the user what was not done."
+            }
+            _ => return None,
+        })
+    }
+
+    /// The advice for a reason that is exactly one of these codes.
+    pub(super) fn advice_for(reason: &str) -> Option<&'static str> {
+        Self::from_label(reason)?.advice()
+    }
+
+    fn from_label(reason: &str) -> Option<Self> {
+        serde_json::from_value(serde_json::Value::String(reason.into())).ok()
+    }
+}
+
+impl ControlError {
+    /// What a failed step tells the model. A refusal keeps its plain code, so
+    /// that it always comes with the same advice.
+    pub(super) fn step_reason(&self) -> String {
+        let code = match self {
+            Self::Desktop(DesktopError::Preflight(code)) => Some(*code),
+            Self::InvalidRequest(reason) | Self::Desktop(DesktopError::Unavailable(reason)) => {
+                RefusalCode::from_label(reason)
+            }
+            _ => None,
+        };
+        code.map_or_else(|| self.to_string(), |code| code.label().into())
+    }
 }
 
 pub(super) fn window_geometry(
@@ -502,5 +566,96 @@ impl ResolvedAction {
             ResolvedStep::Text(t) => SurfaceGesture::Text(t.clone()),
             _ => return None,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_refusal_reaches_the_model_as_its_plain_code_with_advice() {
+        for error in [
+            ControlError::InvalidRequest("preflight_unavailable".into()),
+            DesktopError::Preflight(RefusalCode::PreflightUnavailable).into(),
+            DesktopError::Unavailable("preflight_unavailable".into()).into(),
+        ] {
+            let reason = error.step_reason();
+            assert_eq!(reason, "preflight_unavailable");
+            let advice = ResultMsg::Failed(reason.clone()).wire_payload()["advice"].clone();
+            assert!(advice.as_str().unwrap().contains("another way"));
+            let block = ResultMsg::Block(BlockOutcome::Aborted {
+                completed_steps: 1,
+                planned_steps: 1,
+                state: SessionState::Running,
+                reason,
+            });
+            assert_eq!(block.wire_payload()["advice"], advice);
+        }
+    }
+
+    #[test]
+    fn a_point_outside_every_window_says_nothing_was_clicked() {
+        let advice = RefusalCode::advice_for("outside_window").unwrap();
+        assert!(advice.contains("nothing was clicked"), "{advice}");
+        assert!(advice.contains("another way"), "{advice}");
+    }
+
+    #[test]
+    fn other_errors_keep_their_text_and_get_no_advice() {
+        let error = ControlError::from(DesktopError::Backend("launch_app failed".into()));
+        let reason = error.step_reason();
+        assert_eq!(reason, error.to_string());
+        let payload = ResultMsg::Failed(reason).wire_payload();
+        assert!(payload.get("advice").is_none());
+        // Our own full sentence already says what to do.
+        let review = ResultMsg::Failed(crate::ui_copy::ERR_REVIEW_UNAVAILABLE.into());
+        assert!(review.wire_payload().get("advice").is_none());
+    }
+
+    #[test]
+    fn a_refusal_that_protects_the_user_suggests_no_other_way() {
+        for (code, rule) in [
+            (
+                RefusalCode::ProtectedEntry,
+                "Do not try to fill it in any way",
+            ),
+            (
+                RefusalCode::EntryEvidenceRequired,
+                "do not enter the text any other way",
+            ),
+            (RefusalCode::PolicyDenied, "Do not look for a way around"),
+            (
+                RefusalCode::PolicyUnavailable,
+                "Do not look for a way around",
+            ),
+        ] {
+            let advice = RefusalCode::advice_for(code.label()).unwrap();
+            assert!(advice.contains(rule), "{advice}");
+            for route in [
+                "another way",
+                "shortcut",
+                "menu",
+                "launch_app",
+                "focus_window",
+            ] {
+                assert!(!advice.contains(route), "{advice}");
+            }
+        }
+    }
+
+    #[test]
+    fn advice_to_go_another_way_leaves_system_prompts_to_the_user() {
+        // A click on a macOS permission prompt is refused with the first code.
+        for code in [
+            RefusalCode::PreflightUnavailable,
+            RefusalCode::StaleTarget,
+            RefusalCode::StaleContext,
+        ] {
+            let advice = code.advice().unwrap();
+            let prompt = advice.find("prompt").unwrap();
+            assert!(advice[prompt..].contains("leave it alone and ask the user"));
+            assert!(prompt < advice.find("another way").unwrap(), "{advice}");
+        }
     }
 }

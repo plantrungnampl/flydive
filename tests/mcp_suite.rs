@@ -2116,6 +2116,8 @@ async fn scoped_release_and_lookup_overtake_queued_requests_during_a_hold() {
                 refused["result"]["structuredContent"]["state"],
                 json!({"refused":"stale_context"})
             );
+            let advice = refused["result"]["structuredContent"]["advice"].as_str();
+            assert!(advice.unwrap().contains("inspect the screen"), "{refused}");
             assert_eq!(desktop.held_keys(), ["a"]);
             assert_eq!(
                 control.status().await.unwrap().grant_owner,
