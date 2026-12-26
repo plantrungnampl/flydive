@@ -27,7 +27,9 @@ Changing the request while it runs and physical takeover are separate tests. Dem
 
 ## Benchmark results (pending)
 
-No independent performance results are published yet. Before recording metrics:
+No independent performance results are published yet. The **FlyDive release measurements** GitHub Actions workflow builds the Windows release binary and records its byte size and 20 separate `--version` calls using `scripts/measure-release.py`. Its JSON artifact records the exact commit, host, compiler, raw samples, median and p95. These are fresh-process timings on a runner with a warmed file cache, not physical desktop startup or GUI/inference performance.
+
+Before recording desktop metrics:
 
 - Build the pinned FlyDive commit in release mode; record the SHA, Rust version, OS, hardware, resolution, display backend, and build flags.
 - Use a separate configuration and desktop profile. For local or scripted endpoints, verify no metered provider or external upload is configured.
