@@ -753,3 +753,74 @@ async fn a_nudge_over_the_spoken_answer_does_not_repeat_the_request() {
     let state = control.status().await.unwrap().state;
     assert_eq!(state, SessionState::Paused);
 }
+
+/// Open the command box while nothing runs, then click elsewhere on the screen.
+async fn close_idle_box(desk: &Desk) {
+    desk.io.hud.push(OverlayEvent::BeginEdit);
+    until_state(&desk.control, SessionState::Editing).await;
+    let seen = desk.chat.count();
+    desk.mouse(true);
+    desk.mouse(false);
+    desk.io.hud.push(OverlayEvent::CancelEdit);
+    until_state(&desk.control, SessionState::Ready).await;
+    tokio::time::sleep(Duration::from_millis(1_300)).await;
+    let state = desk.control.status().await.unwrap().state;
+    assert_eq!(state, SessionState::Ready);
+    assert_eq!(desk.chat.count(), seen);
+    assert!(!desk.announces_restart());
+}
+
+#[tokio::test]
+async fn closing_the_idle_box_changes_nothing_about_a_later_takeover() {
+    let desk = Desk::new(1, []).await;
+    close_idle_box(&desk).await;
+    desk.begin(1).await;
+    desk.mouse(true);
+    desk.mouse(false);
+    desk.paused().await;
+    assert!(text(&desk.chat.nth(2).await).contains(FIRST));
+    until_state(&desk.control, SessionState::Running).await;
+
+    // The box now interrupts work, so closing it leaves that work paused.
+    desk.io.hud.push(OverlayEvent::BeginEdit);
+    until_state(&desk.control, SessionState::Editing).await;
+    desk.mouse(true);
+    desk.mouse(false);
+    desk.io.hud.push(OverlayEvent::CancelEdit);
+    desk.paused().await;
+    desk.assert_stays_paused().await;
+
+    let desk = Desk::new(1, []).await;
+    close_idle_box(&desk).await;
+    desk.begin(1).await;
+    desk.press("Escape");
+    desk.release("Escape");
+    desk.paused().await;
+    desk.assert_stays_paused().await;
+}
+
+#[tokio::test]
+async fn closing_the_idle_box_never_lets_a_confirmed_command_restart() {
+    for approve in [false, true] {
+        let settings = ControlConfig {
+            auto_resume_secs: 1,
+            execution_mode: ExecutionMode::StepConfirm,
+            ..config()
+        };
+        let desk = Desk::with(settings, [click()]).await;
+        close_idle_box(&desk).await;
+        desk.control.command(FIRST.into()).await.unwrap();
+        until_state(&desk.control, SessionState::Reviewing).await;
+        if approve {
+            desk.io.confirm(desk.io.last_review().review_id);
+            desk.chat.nth(2).await;
+        }
+        let applied = desk.io.applied.lock().unwrap().len();
+        assert_eq!(applied > 0, approve);
+        desk.mouse(true);
+        desk.mouse(false);
+        desk.paused().await;
+        desk.assert_stays_paused().await;
+        assert_eq!(desk.io.applied.lock().unwrap().len(), applied);
+    }
+}
