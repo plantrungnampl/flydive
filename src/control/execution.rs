@@ -207,6 +207,9 @@ impl RefusalCode {
             Self::PreflightUnavailable => {
                 "FlyDive stopped this step because it could not check where it would land. If a password, permission or administrator prompt is open, leave it alone and ask the user to answer it. Otherwise only this step was stopped. Other targets, the keyboard and the other tools may still work. Do not repeat it unchanged. Look at the latest screenshot, then choose another way to the same goal."
             }
+            Self::OutsideWindow => {
+                "This point is on the empty desktop, outside every window, so nothing was clicked. Do not click near it again. Look at the latest screenshot, then choose another way to the same goal."
+            }
             Self::StaleTarget => {
                 "FlyDive stopped this step because the screen changed after the screenshot it was based on. If a password, permission or administrator prompt has opened, leave it alone and ask the user to answer it. Otherwise look at the latest screenshot, then choose the target again or reach the same goal another way."
             }
@@ -589,6 +592,13 @@ mod tests {
             });
             assert_eq!(block.wire_payload()["advice"], advice);
         }
+    }
+
+    #[test]
+    fn a_point_outside_every_window_says_nothing_was_clicked() {
+        let advice = RefusalCode::advice_for("outside_window").unwrap();
+        assert!(advice.contains("nothing was clicked"), "{advice}");
+        assert!(advice.contains("another way"), "{advice}");
     }
 
     #[test]
