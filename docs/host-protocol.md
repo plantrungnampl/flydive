@@ -45,7 +45,7 @@ Mutations (`BeginTurn`, `TakeCommand`, `Annotate`, `Act`, `Release`, `Finish`) c
 
 ## 4. `RefusalCode` and `PolicyDecision`
 
-A failed or aborted `act` result carries the code as `reason`. For codes a model can respond to, `advice` adds a few sentences on what to do next. Match on `reason`; the wording of `advice` may change.
+A failed or aborted `act` result carries the code as `reason`. For codes a model can respond to, `advice` adds a few sentences on what to do next. Match on `reason`; the wording of `advice` may change. Two results carry the code elsewhere: `confirmation_unavailable` is in `code`, beside a readable `reason`, and an MCP request refused before it ran has it in `state.refused`.
 
 Exact `RefusalCode` values (`snake_case`):
 
