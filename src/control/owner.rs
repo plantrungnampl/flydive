@@ -67,12 +67,17 @@ enum Completion {
         Result<ResultMsg, ControlError>,
     ),
     Observed(Reply<Observation>, Result<Observation, ControlError>),
+    /// A settled model step, held back until its new baseline was captured.
+    Refreshed(Destination, Result<ResultMsg, ControlError>),
     Annotated(
         Destination,
         Result<Option<Arc<AnnotationLayer>>, ControlError>,
         Option<ResultMsg>,
     ),
 }
+
+/// An earlier input was not confirmed, and no screenshot was taken since.
+const AWAITING_OBSERVATION: &str = "awaiting_observation";
 
 #[derive(PartialEq)]
 enum MonitorState {
@@ -1376,6 +1381,7 @@ impl Owner {
             Completion::Observed(reply, result) => {
                 let _ = reply.send(result);
             }
+            Completion::Refreshed(reply, result) => self.respond(reply, result),
             Completion::Annotated(reply, result, receipt) => {
                 let result = result.map(|annotations| {
                     if let Some(layer) = &annotations {
@@ -1560,6 +1566,32 @@ impl Owner {
         None
     }
 
+    /// Why input cannot go out now, as a fixed code for the log.
+    fn input_block(&self, update: &Update, can_recapture: bool) -> Option<&'static str> {
+        if self.desktop.binding() != self.binding {
+            Some("binding_changed")
+        } else if self.holding.is_some() || !self.held.clear() {
+            Some("input_held")
+        } else if self.reconcile_after.is_some() && !can_recapture {
+            Some(AWAITING_OBSERVATION)
+        } else if self.binding.kind == SurfaceKind::ExternalCapture
+            || (self.binding.kind != SurfaceKind::Native
+                && matches!(update, Update::Ready(Action::Text(_)))
+                && !self
+                    .config
+                    .surface
+                    .external
+                    .as_ref()
+                    .is_some_and(|s| s.allow_text))
+            || (self.binding.kind != SurfaceKind::Native
+                && matches!(update, Update::SemanticAction { .. }))
+        {
+            Some("surface_unsupported")
+        } else {
+            None
+        }
+    }
+
     fn input_error(&self, update: &Update, can_recapture: bool) -> Option<ControlError> {
         if self
             .config
@@ -1572,22 +1604,11 @@ impl Owner {
             return None;
         }
         let caps = self.desktop.capabilities();
-        if self.desktop.binding() != self.binding
-            || self.holding.is_some()
-            || !self.held.clear()
-            || (self.reconcile_after.is_some() && !can_recapture)
-            || self.binding.kind == SurfaceKind::ExternalCapture
-            || (self.binding.kind != SurfaceKind::Native
-                && matches!(update, Update::Ready(Action::Text(_)))
-                && !self
-                    .config
-                    .surface
-                    .external
-                    .as_ref()
-                    .is_some_and(|s| s.allow_text))
-            || (self.binding.kind != SurfaceKind::Native
-                && matches!(update, Update::SemanticAction { .. }))
-        {
+        if let Some(cause) = self.input_block(update, can_recapture) {
+            if !self.protected_input {
+                tracing::warn!(target: "flydive::control", cause,
+                    session_tag = self.session_tag.as_str(), turn = self.turn_id, "input_blocked");
+            }
             return Some(DesktopError::Unavailable("input_unavailable".into()).into());
         }
         if !caps.input_injection {
@@ -1707,7 +1728,18 @@ impl Owner {
         // so no route to the desktop is left open, semantic actions included.
         let can_recapture = !reply.local() && !admission::uses_frame_coordinates(&update);
         if let Some(error) = self.input_error(&update, can_recapture) {
-            self.refuse(&update, reply, Err(error));
+            // Only a newer screenshot is missing. `respond` captures one, so tell
+            // the model to aim again instead of reporting that input is broken.
+            let expired = self.model_step(&reply)
+                && self.input_block(&update, can_recapture) == Some(AWAITING_OBSERVATION);
+            let result = if expired {
+                Ok(ResultMsg::Failed(
+                    RefusalCode::ObservationExpired.label().into(),
+                ))
+            } else {
+                Err(error)
+            };
+            self.refuse(&update, reply, result);
             return;
         }
         if reply.local()
