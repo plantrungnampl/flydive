@@ -25,6 +25,15 @@ To isolate COM/MTA stalls and protect sensitive fields, Windows semantic snapsho
 - **`DWMWA_EXTENDED_FRAME_BOUNDS` separation**: Visible window bounds read via `DwmGetWindowAttribute(DWMWA_EXTENDED_FRAME_BOUNDS)` (alongside `DWMWA_CLOAKED`) are exposed as separate visible metadata and never silently shift screenshot capture coordinates.
 - **Exact-HWND foreground verification**: Foreground focus checks reconcile the exact window handle before admitting text entry or re-evaluating pending confirmation cards, preventing title-collision ambiguity across windows or multi-monitor setups.
 
+## Administrator prompts and windows
+
+Windows shows an administrator prompt (UAC) on a separate secure desktop. No normal program can see it or type in it, so you always answer it yourself. FlyDive never reads, asks for or stores the password.
+
+- While a local command runs, FlyDive checks every `250 ms` whether the input desktop is still its own, and whether the foreground program is a Windows prompt (`consent.exe`, `CredentialUIBroker.exe` or `LogonUI.exe`). The lock screen and a password-protected screen saver count as well.
+- When a prompt opens, the command waits with the pause cause `system_prompt`. It continues once the prompt has been closed, and the mouse and keyboard quiet, for two seconds, or for `auto_resume_secs` if that is longer. This works even when `auto_resume_secs` is `0`, and it also applies after a step you approved on a card. The new turn starts from a fresh screenshot. A step that needs confirmation gets a new card.
+- FlyDive tells the model that a prompt you declined must not be opened again. A command continues by itself after at most three prompts in a row with no action between them. After a fourth, or a prompt that stays open for more than five minutes, only **Resume** continues the command. `Esc` drops it. A command from the CLI or an external client is not repeated.
+- A program that runs as administrator accepts no input from a program with fewer rights, and `SendInput` does not report that. Before a click, scroll, drag, key, text or hold, FlyDive posts a message to the target window, and to the window where a drag ends, that no program reacts to. If Windows refuses it, the step ends with `elevated_window`, nothing is sent, and the model is told to leave that step to you.
+
 ## Capture exclusion and Hide fallback
 
 - When Windows display affinity (`SetWindowDisplayAffinity` / `GetWindowDisplayAffinity`) is effective, optional `[ui] share_annotations = true` allows sharing only the separate non-interactive passive annotation layer. Pill, Panel, Canvas, Confirm, review previews, and `REC` remain strictly excluded.

@@ -134,6 +134,13 @@ pub(super) async fn shell_worker(
     }
 }
 
+/// Programs that ask for a password or for administrator rights, and the lock screen.
+pub fn prompt_process(name: &str) -> bool {
+    ["consent.exe", "CredentialUIBroker.exe", "LogonUI.exe"]
+        .iter()
+        .any(|prompt| prompt.eq_ignore_ascii_case(name))
+}
+
 pub fn pill_hit(region: Option<Rect>, x: i32, y: i32) -> bool {
     region.is_some_and(|r| r.contains(x, y))
 }

@@ -84,6 +84,12 @@ pub struct Harness {
     pub label: Mutex<Option<String>>,
     pub labelled: Mutex<Vec<(i32, i32)>>,
     pub fail_capture: AtomicBool,
+    /// A prompt that only the user can answer is on screen.
+    pub prompt: AtomicBool,
+    /// The target runs as administrator.
+    pub elevated: AtomicBool,
+    /// The same, for the window that covers everything right of this x.
+    pub elevated_right_of: Mutex<Option<i32>>,
     /// Returned once by the next action instead of applying it.
     pub fail_apply: Mutex<Option<DesktopError>>,
     /// Capture works, but nothing can be injected, as on native Wayland today.
@@ -238,6 +244,7 @@ impl DesktopBackend for Harness {
                 return Ok(observation);
             }
             if self.fail_capture.load(Ordering::Relaxed)
+                || self.prompt.load(Ordering::Relaxed)
                 || request.monitor_id.as_deref() == Some("missing")
             {
                 return Err(DesktopError::Unavailable("missing monitor".into()));
@@ -304,6 +311,16 @@ impl DesktopBackend for Harness {
                 completed_at: Instant::now(),
             })
         })
+    }
+
+    fn system_prompt(&self) -> Option<bool> {
+        Some(self.prompt.load(Ordering::Relaxed))
+    }
+
+    fn refuses_input(&self, point: Option<(i32, i32)>) -> bool {
+        let edge = *self.elevated_right_of.lock().unwrap();
+        self.elevated.load(Ordering::Relaxed)
+            || matches!((point, edge), (Some((x, _)), Some(edge)) if x > edge)
     }
 
     fn review_scroll_owner(&self, _: &InputEvent) -> Option<u64> {

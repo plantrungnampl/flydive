@@ -89,6 +89,7 @@ fn old_control_status_and_typed_pause_codes_round_trip() {
         (PauseCause::ExternalInput, json!("external_input")),
         (PauseCause::MonitorLost, json!("monitor_lost")),
         (PauseCause::NoProgress, json!("no_progress")),
+        (PauseCause::SystemPrompt, json!("system_prompt")),
         (
             PauseCause::Review(ReviewRejection::EvidenceUnavailable),
             json!({"review":"evidence_unavailable"}),
