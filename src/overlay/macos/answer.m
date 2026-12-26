@@ -110,6 +110,8 @@ void flydive_answer_install(NSWindow *window, const void *context, DDAnswer send
     text.editable = NO;
     text.selectable = YES;
     text.drawsBackground = NO;
+    // The ink is always light, so selections need the dark highlight colors.
+    text.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
     text.textContainerInset = NSZeroSize;
     text.verticallyResizable = NO;
     text.horizontallyResizable = NO;
