@@ -54,6 +54,9 @@ pub enum CheckResult {
     Matched,
     Changed,
     Unavailable,
+    /// No window takes a press here, only the desktop behind them all. Never
+    /// used for a point on a window that must not be clicked, such as a prompt.
+    Desktop,
 }
 
 impl WindowGeometry {

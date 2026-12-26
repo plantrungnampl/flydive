@@ -129,13 +129,13 @@ pub(super) async fn reconcile_foreground(
 pub(super) async fn settle_foreground(
     work: &work::Work,
     before: &Observation,
+    limit: Duration,
 ) -> Result<(), ControlError> {
-    const LIMIT: Duration = Duration::from_millis(1500);
     const POLL: Duration = Duration::from_millis(100);
     let target = work.target(before, None).await?;
     let started = Instant::now();
     let mut changed = false;
-    while !changed && started.elapsed() < LIMIT {
+    while !changed && started.elapsed() < limit {
         work.wait(async {
             tokio::time::sleep(POLL).await;
             Ok::<_, DesktopError>(())

@@ -118,6 +118,8 @@ pub enum RefusalCode {
     ObservationExpired,
     StreamStalled,
     PreflightUnavailable,
+    /// The point is on the desktop behind all windows, so nothing was sent.
+    OutsideWindow,
     PolicyDenied,
     PolicyUnavailable,
     SurfaceRevoked,

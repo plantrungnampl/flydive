@@ -48,7 +48,7 @@ Mutations (`BeginTurn`, `TakeCommand`, `Annotate`, `Act`, `Release`, `Finish`) c
 Exact `RefusalCode` values (`snake_case`):
 
 - Admission & review: `confirmation_unavailable`, `input_unavailable`, `intervention_unavailable`, `protected_entry`, `entry_evidence_required`
-- Freshness & preflight: `stale_target`, `stale_context`, `observation_expired`, `stream_stalled`, `preflight_unavailable`
+- Freshness & preflight: `stale_target`, `stale_context`, `observation_expired`, `stream_stalled`, `preflight_unavailable`, `outside_window`
 - Policy & adapters: `policy_denied`, `policy_unavailable`, `surface_revoked`, `adapter_unavailable`, `helper_containment_unavailable`
 - Protocol & delivery: `idempotency_conflict`, `result_unavailable`, `frame_delivery_unavailable`, `frame_delivery_timeout`
 
