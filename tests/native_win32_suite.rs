@@ -3795,7 +3795,7 @@ mod own_pointer {
         unsafe { PostMessageW(window as HWND, WM_CLOSE, 0, 0) };
         let seen = std::mem::take(&mut *SEEN.lock().unwrap());
         let presses: Vec<_> = seen.iter().filter(|m| m.0 != WM_MOUSEMOVE).collect();
-        let turn = (-120i32 as u32 as usize) << 16 & 0xffff_ffff;
+        let turn = 120usize.wrapping_neg() << 16;
         let screen = (LEFT + 90, TOP + 60);
         assert_eq!(
             presses,
