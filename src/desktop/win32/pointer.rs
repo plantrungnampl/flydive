@@ -60,6 +60,8 @@ struct Borrowed {
 #[derive(Default)]
 struct State {
     at: Option<(i32, i32)>,
+    /// Where the picture is. It is ahead of `at` on the way to a target.
+    drawn: Option<(i32, i32)>,
     /// Every button that is down, the first press first.
     presses: Vec<Press>,
     click: u8,
@@ -242,6 +244,13 @@ fn route(target: &Under, point: (i32, i32), button: MouseButton, click: bool) ->
 }
 
 impl State {
+    fn draw(&mut self, point: (i32, i32)) {
+        self.drawn = Some(point);
+        if let Some(draw) = DRAW_POINTER.lock().unwrap().clone() {
+            draw(point);
+        }
+    }
+
     fn borrow(&mut self, (x, y): (i32, i32)) -> Result<(), DesktopError> {
         self.loans += 1;
         if self.borrowed.is_none() {
@@ -378,6 +387,17 @@ impl Pointer {
         Some((x, y, held(MouseButton::Left), held(MouseButton::Right)))
     }
 
+    /// Where the picture is. None before it is first shown.
+    pub(super) fn drawn(&self) -> Option<(i32, i32)> {
+        self.0.lock().unwrap().drawn
+    }
+
+    /// Move the picture alone. No window gets a message, so nothing on the way
+    /// opens, closes or lights up.
+    pub(super) fn draw(&self, point: (i32, i32)) {
+        self.0.lock().unwrap().draw(point);
+    }
+
     /// Whether moving the mouse now would disturb what we do.
     pub(super) fn shares_mouse(&self) -> bool {
         let state = self.0.lock().unwrap();
@@ -392,9 +412,7 @@ impl Pointer {
         let _pixels = PhysicalPixels::enter().map_err(backend)?;
         let mut state = self.0.lock().unwrap();
         state.at = Some(point);
-        if let Some(draw) = DRAW_POINTER.lock().unwrap().clone() {
-            draw(point);
-        }
+        state.draw(point);
         // The window that got the first press has the mouse until the last release.
         match state.presses.first().map(|press| press.route) {
             Some(Route::Messages(window)) => {

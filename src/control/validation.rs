@@ -7,6 +7,9 @@ use crate::{
     overlay::OverlayShape,
 };
 
+/// Points on the way of one drag.
+const MAX_VIA: usize = 64;
+
 pub struct ControlValidation;
 
 impl ControlValidation {
@@ -112,9 +115,14 @@ impl ControlValidation {
                 check_target("target", target)?;
                 require(*count > 0, "Click count must be in [1,255]")
             }
-            Action::Drag { from, to } => {
+            Action::Drag { from, to, via } => {
                 check_target("from", from)?;
-                check_target("to", to)
+                check_target("to", to)?;
+                require(via.len() <= MAX_VIA, "via must have at most 64 points")?;
+                require(
+                    via.iter().all(|point| super::canvas::point(*point)),
+                    "via points must be in [0,1]",
+                )
             }
             Action::Scroll { target, delta } => {
                 check_target("target", target)?;

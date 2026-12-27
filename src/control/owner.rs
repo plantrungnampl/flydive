@@ -1908,20 +1908,50 @@ impl Owner {
         let mut work = self.work_for(&reply);
         let outstanding = self.progress.awaiting_capture();
         let reconcile = self.reconcile_after.is_some() && effect(&update).is_actuation();
+        // The checks take a moment. Our own pointer uses it to get on its way.
+        let ahead = work
+            .destination(&update)
+            .map(|target| (work.desktop.clone(), target, work.pacing));
+        let trail = self.config.motion_trail.then(|| self.feedback());
         self.job = Some(Box::pin(async move {
             // Internal, non-spatial commands can acquire their own baseline.
             // Never silently rebind client evidence or frame coordinates.
-            let mut result = async {
+            let decision = async {
                 if reconcile {
                     work.capture(work.capture_request.clone()).await?;
                 }
                 TextEntryEvidence::with_probe(admission.decide(&update, &mut work)).await
-            }
-            .await;
+            };
+            let approach = async || {
+                let Some((desktop, target, pacing)) = &ahead else {
+                    return;
+                };
+                let glide = desktop.approach(*target, *pacing);
+                match trail.clone() {
+                    Some(trail) => {
+                        let send = move |at| trail.send(HudCueKind::Pointer { at });
+                        <dyn DesktopBackend>::with_motion_feedback(send, glide).await;
+                    }
+                    None => glide.await,
+                }
+            };
+            let mut result = tokio::select! {
+                biased;
+                result = decision => result,
+                () = async { approach().await; std::future::pending().await } => unreachable!(),
+            };
             if must_ask && matches!(result, Ok(AdmissionDecision::Allow)) {
                 result = Ok(AdmissionDecision::Review {
                     review_id: admission.review_id,
                 });
+            }
+            // Under a card, the pointer shows what the question is about.
+            if matches!(result, Ok(AdmissionDecision::Review { .. })) {
+                let landing = async {
+                    approach().await;
+                    Ok::<_, ControlError>(())
+                };
+                let _ = work.wait(landing).await;
             }
             if reply.tool.is_some() && !matches!(result, Ok(AdmissionDecision::Allow)) {
                 work.refresh_after_refusal().await;

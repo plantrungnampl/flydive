@@ -102,6 +102,8 @@ pub struct Harness {
     pub capture_only: AtomicBool,
     /// Actions use a pointer of their own, not the user's.
     pub own_pointer: AtomicBool,
+    /// Where that pointer was sent while a step was still being checked.
+    pub approached: Mutex<Vec<(i32, i32)>>,
     pub stall_capture: AtomicBool,
     pub resume_capture: tokio::sync::Notify,
     pub restore_gate: tokio::sync::Mutex<()>,
@@ -222,6 +224,8 @@ impl DesktopBackend for Harness {
         self.labelled.lock().unwrap().push(point);
         let label = self.label.lock().unwrap().clone();
         Box::pin(async move {
+            // The lookup leaves the process, so it never answers at once.
+            tokio::task::yield_now().await;
             match label {
                 Some(label) if label.is_empty() => Err(DesktopError::Backend("label".into())),
                 label => Ok(label),
@@ -241,6 +245,11 @@ impl DesktopBackend for Harness {
 
     fn shares_mouse(&self) -> bool {
         !self.own_pointer.load(Ordering::Relaxed)
+    }
+
+    fn approach(&self, target: (i32, i32), _: flydive::control::ActionPacing) -> BoxFuture<'_, ()> {
+        self.approached.lock().unwrap().push(target);
+        Box::pin(async {})
     }
 
     fn text_entry_evidence(&self) -> BoxFuture<'_, Result<TextEntryEvidence, DesktopError>> {

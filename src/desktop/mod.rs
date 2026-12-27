@@ -18,6 +18,7 @@ pub mod index;
 pub mod kwin;
 #[cfg(target_os = "macos")]
 pub(crate) mod macos;
+mod path;
 pub mod preflight;
 pub mod semantic;
 pub mod viewport;
@@ -354,6 +355,17 @@ pub trait DesktopBackend: Send + Sync {
     fn shares_mouse(&self) -> bool {
         true
     }
+    /// Start showing our own pointer on its way to a target that is still being
+    /// checked. The pointer in this picture touches nothing: no program learns
+    /// of it. Dropping the future leaves the picture where it is, and the step
+    /// itself goes on from there. Does nothing where we have no pointer.
+    fn approach(
+        &self,
+        _target: (i32, i32),
+        _pacing: crate::control::ActionPacing,
+    ) -> BoxFuture<'_, ()> {
+        Box::pin(async {})
+    }
     /// The user's own pointer, when `Observation::pointer` may be ours.
     fn user_pointer(&self) -> Option<(i32, i32)> {
         None
@@ -567,6 +579,9 @@ pub enum Primitive {
         from: NormPoint,
         to: NormPoint,
         button: MouseButton,
+        /// Points on the way, in order. A straight line without them.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        via: Vec<NormPoint>,
     },
     Scroll {
         target: NormPoint,

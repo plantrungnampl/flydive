@@ -280,6 +280,14 @@ impl DesktopBackend for ActionFeedback {
         self.desktop.focus_kind()
     }
 
+    fn approach(
+        &self,
+        target: (i32, i32),
+        pacing: crate::control::ActionPacing,
+    ) -> BoxFuture<'_, ()> {
+        self.desktop.approach(target, pacing)
+    }
+
     fn shares_mouse(&self) -> bool {
         self.desktop.shares_mouse()
     }

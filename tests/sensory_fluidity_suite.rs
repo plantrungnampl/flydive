@@ -185,6 +185,7 @@ async fn drag_presses_synchronously_and_keeps_exact_axis_totals() {
                 from: ZERO,
                 to,
                 button: MouseButton::Left,
+                via: vec![],
             },
             CancellationToken::new(),
         );
@@ -664,6 +665,7 @@ async fn forbidden_rows_reject_the_entire_batch_before_input() {
             Action::Drag {
                 from: query(),
                 to: query(),
+                via: vec![],
             },
             right,
         ),
@@ -832,11 +834,13 @@ async fn explicit_targets_bypass_motor_and_query_fallbacks_only_locate() {
             Action::Drag {
                 from: Target::Point(ZERO),
                 to: Target::Point(END),
+                via: vec![],
             },
             Primitive::Drag {
                 from: ZERO,
                 to: END,
                 button: MouseButton::Left,
+                via: vec![],
             },
             false,
         ),
@@ -855,11 +859,13 @@ async fn explicit_targets_bypass_motor_and_query_fallbacks_only_locate() {
             Action::Drag {
                 from: Target::Point(ZERO),
                 to: query(),
+                via: vec![],
             },
             Primitive::Drag {
                 from: ZERO,
                 to: END,
                 button: MouseButton::Left,
+                via: vec![],
             },
             true,
         ),
@@ -1152,6 +1158,7 @@ async fn aggregate_target_and_incomplete_drag_and_last_observation_are_preserved
             Action::Drag {
                 from: query(),
                 to: query(),
+                via: vec![],
             },
         )
         .await
@@ -1428,6 +1435,7 @@ async fn expired_held_drag_burst_aborts_before_moving_pointer() {
             Action::Drag {
                 from: query(),
                 to: query(),
+                via: vec![],
             },
         )
         .await
@@ -1470,6 +1478,7 @@ async fn escape_cancels_a_held_click_or_drag_without_completing_it() {
         Action::Drag {
             from: query(),
             to: query(),
+            via: vec![],
         },
     ] {
         let io = harness(vec![samples(vec![row(0, 0.2, true), row(200, 0.7, false)])]);
@@ -1534,6 +1543,7 @@ async fn takeover_during_a_dexter_drag_releases_without_finishing() {
     let drag = Action::Drag {
         from: query(),
         to: query(),
+        via: vec![],
     };
     let (result, ()) = timeout(Duration::from_secs(3), async {
         tokio::join!(submit(&owner, drag), server)
@@ -1563,6 +1573,7 @@ async fn drag_completes_on_release_without_trailing_click() {
         Action::Drag {
             from: query(),
             to: query(),
+            via: vec![],
         },
     )
     .await
@@ -1641,6 +1652,7 @@ async fn expired_held_drag_across_pre_move_yield_aborts_before_moving_pointer() 
             Action::Drag {
                 from: query(),
                 to: query(),
+                via: vec![],
             },
         )
         .await
@@ -1791,6 +1803,7 @@ async fn move_and_drag_approach_share_the_paced_glide() {
                 from: END,
                 to: ZERO,
                 button: MouseButton::Left,
+                via: vec![],
             },
         ] {
             let (desktop, id) = screen(vec![monitor(-300, 538)]).await;
@@ -1815,6 +1828,216 @@ async fn move_and_drag_approach_share_the_paced_glide() {
         let duration = paths[0].last().unwrap().1;
         assert!(duration > previous);
         previous = duration;
+    }
+}
+
+fn gap(a: (i32, i32), b: (i32, i32)) -> f64 {
+    f64::from(a.0 - b.0).hypot(f64::from(a.1 - b.1))
+}
+
+/// A desktop whose pointer starts in the top left corner.
+async fn own_pointer() -> (FakeDesktop, u64) {
+    let d = FakeDesktop::new();
+    d.use_own_pointer((0, 0));
+    let id = d.observe(Default::default()).await.unwrap().observation_id;
+    (d, id)
+}
+
+const FAR: (i32, i32) = (1279, 719);
+const CORNER: NormPoint = NormPoint { x: 1., y: 1. };
+
+#[tokio::test(start_paused = true)]
+async fn a_pointer_of_its_own_glides_without_a_word_to_the_programs_on_its_way() {
+    let mut previous = Duration::ZERO;
+    for (pacing, limit) in [
+        (ActionPacing::Fast, 121),
+        (ActionPacing::Standard, 362),
+        (ActionPacing::Calm, 542),
+    ] {
+        let (d, id) = own_pointer().await;
+        let mut events = d.events();
+        let receipt = d
+            .apply_paced(id, click(CORNER, 1), pacing, CancellationToken::new())
+            .await
+            .unwrap();
+        let drawn = d.drawn();
+        assert_eq!((drawn[0], *drawn.last().unwrap()), ((0, 0), FAR));
+        let steps: Vec<f64> = drawn.windows(2).map(|w| gap(w[0], w[1])).collect();
+        let fastest = steps.iter().copied().fold(0., f64::max);
+        // It starts and lands gently, and bends a little on the way.
+        assert!(steps[0] < fastest / 3. && steps[steps.len() - 2] < fastest / 3.);
+        let off = |p: &(i32, i32)| (f64::from(p.0) * 719. - f64::from(p.1) * 1279.).abs() / 1467.;
+        let bend = drawn.iter().map(off).fold(0., f64::max);
+        assert!((20. ..=46.).contains(&bend), "{bend}");
+        // The programs hear of the arrival only, and then of the click.
+        let first = events.next().await.unwrap().unwrap();
+        assert_eq!(
+            first.kind,
+            InputKind::Motion {
+                dx: 1279.,
+                dy: 719.
+            }
+        );
+        let flight = first.at - receipt.started_at;
+        assert!(
+            flight > previous && flight.as_millis() <= limit,
+            "{flight:?}"
+        );
+        assert!(steps.len() >= flight.as_millis() as usize / 18);
+        previous = flight;
+        let mut buttons = 0;
+        while let Some(Some(event)) = events.next().now_or_never() {
+            assert!(matches!(event.unwrap().kind, InputKind::Button { .. }));
+            buttons += 1;
+        }
+        assert_eq!(buttons, 2);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_step_goes_on_with_the_glide_that_began_during_its_checks() {
+    let time = async |checks: u64| {
+        let (d, id) = own_pointer().await;
+        let mut events = d.events();
+        let started = Instant::now();
+        let _ = timeout(
+            Duration::from_millis(checks),
+            d.approach(FAR, ActionPacing::Standard),
+        )
+        .await;
+        let ahead = d.drawn();
+        // Until the checks are over, no program has heard anything.
+        assert!(events.next().now_or_never().is_none());
+        tokio::time::sleep_until(started + Duration::from_millis(checks)).await;
+        let step = Instant::now();
+        d.apply(id, click(CORNER, 1), CancellationToken::new())
+            .await
+            .unwrap();
+        let drawn = d.drawn();
+        assert_eq!(drawn[..ahead.len()], ahead);
+        assert_eq!(*drawn.last().unwrap(), FAR);
+        // One motion: no stop, no jump, no turning back where the step took over.
+        let steps: Vec<f64> = drawn.windows(2).map(|w| gap(w[0], w[1])).collect();
+        let peak = steps.iter().copied().fold(0., f64::max);
+        assert!(peak < 160., "{peak}");
+        assert!(drawn.windows(2).all(|w| w[1].0 >= w[0].0));
+        step.elapsed().as_millis()
+    };
+    let alone = time(0).await;
+    let halfway = time(200).await;
+    let landed = time(500).await;
+    assert!(
+        alone > 380 && (180..=230).contains(&(alone - halfway)),
+        "{alone} {halfway}"
+    );
+    // Nothing is left but the pause before the press and the press itself.
+    assert!(landed <= 45, "{landed}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_unfinished_glide_is_not_resumed_towards_another_target() {
+    let (d, id) = own_pointer().await;
+    let halfway = Duration::from_millis(180);
+    let _ = timeout(halfway, d.approach(FAR, ActionPacing::Standard)).await;
+    let left = *d.drawn().last().unwrap();
+    let before = d.drawn().len();
+    d.apply(id, click(ZERO, 1), CancellationToken::new())
+        .await
+        .unwrap();
+    let drawn = d.drawn();
+    assert!(gap(drawn[before], left) < 30.);
+    assert_eq!(*drawn.last().unwrap(), (0, 0));
+
+    // Cancelling in mid-air leaves no click behind.
+    let mut events = d.events();
+    let token = CancellationToken::new();
+    let mut action = d.apply(id, click(CORNER, 1), token.clone());
+    assert!(poll!(&mut action).is_pending());
+    advance(Duration::from_millis(100)).await;
+    assert!(poll!(&mut action).is_pending());
+    token.cancel();
+    assert!(matches!(action.await, Err(DesktopError::Cancelled)));
+    assert!(events.next().now_or_never().is_none());
+}
+
+fn wave() -> Primitive {
+    let at = |x: f64, y: f64| NormPoint { x, y };
+    Primitive::Drag {
+        from: at(0.1, 0.5),
+        to: at(0.9, 0.5),
+        button: MouseButton::Left,
+        via: vec![at(0.3, 0.2), at(0.5, 0.5), at(0.7, 0.8)],
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_drag_through_points_is_one_press_along_a_smooth_curve() {
+    for own in [false, true] {
+        let d = FakeDesktop::new();
+        if own {
+            d.use_own_pointer((640, 360));
+        }
+        let id = d.observe(Default::default()).await.unwrap().observation_id;
+        let mut events = d.events();
+        d.apply(id, wave(), CancellationToken::new()).await.unwrap();
+        let (mut at, mut held) = ((0., 0.), false);
+        let (mut path, mut buttons) = (vec![], vec![]);
+        while let Some(Some(event)) = events.next().now_or_never() {
+            match event.unwrap().kind {
+                InputKind::Motion { dx, dy } => {
+                    at = (at.0 + dx, at.1 + dy);
+                    if held {
+                        path.push((at.0 as i32, at.1 as i32));
+                    }
+                }
+                InputKind::Button { pressed, .. } => {
+                    held = pressed;
+                    buttons.push((pressed, (at.0 as i32, at.1 as i32)));
+                }
+                other => panic!("{other:?}"),
+            }
+        }
+        // The two ends and every point between them, on a 1280 x 720 screen.
+        assert_eq!(buttons, [(true, (128, 360)), (false, (1151, 360))]);
+        for point in [(384, 144), (640, 360), (895, 575)] {
+            let near = path.iter().map(|p| gap(*p, point)).fold(f64::MAX, f64::min);
+            assert!(near < 2., "{point:?} missed by {near}");
+        }
+        assert!(path.len() > 40, "{}", path.len());
+        // No jump that would show as a straight edge, and no sharp turn.
+        assert!(path.windows(2).all(|w| gap(w[0], w[1]) < 45.));
+        let turn = |w: &[(i32, i32)]| {
+            let way =
+                |a: (i32, i32), b: (i32, i32)| f64::from(b.1 - a.1).atan2(f64::from(b.0 - a.0));
+            (way(w[4], w[8]) - way(w[0], w[4])).abs()
+        };
+        assert!(path.windows(9).all(|w| turn(w) < 1.2));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_curved_drag_lets_go_when_it_is_cancelled_or_the_display_changes() {
+    for stale in [false, true] {
+        let d = FakeDesktop::new();
+        let id = d.observe(Default::default()).await.unwrap().observation_id;
+        let token = CancellationToken::new();
+        let mut action = d.apply(id, wave(), token.clone());
+        assert!(poll!(&mut action).is_pending());
+        while d.held_buttons().is_empty() {
+            advance(Duration::from_millis(20)).await;
+            assert!(poll!(&mut action).is_pending());
+        }
+        if stale {
+            d.set_monitors(vec![monitor(-300, 539)]).unwrap();
+            assert!(matches!(
+                action.await,
+                Err(DesktopError::StaleObservation(_))
+            ));
+        } else {
+            token.cancel();
+            assert!(matches!(action.await, Err(DesktopError::Cancelled)));
+        }
+        assert!(d.held_buttons().is_empty());
     }
 }
 
@@ -2069,6 +2292,7 @@ async fn physical_takeover_releases_a_drag_within_bound_while_the_motor_is_stall
         Action::Drag {
             from: query(),
             to: query(),
+            via: vec![],
         },
     ));
     loop {

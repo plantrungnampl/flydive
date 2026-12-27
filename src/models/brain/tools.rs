@@ -92,6 +92,14 @@ pub(in crate::models) fn declarations(motor: super::MotorMode) -> Vec<Value> {
             "{description} {OVERLAY} Use at most one drawing tool call per turn. Use annotate for up to 16 shapes in one update."
         )
     };
+    let mut drag = json!({"from":target,"to":target});
+    // A grounding model finds controls, and a point on the way is not one.
+    if motor != super::MotorMode::Grounded {
+        drag["via"] = json!({
+            "type":"array", "maxItems":64, "items":point,
+            "description":"Optional points on the way, in order. The button stays down and the pointer follows one smooth curve through them, so one drag can draw a curve, a closed shape or handwriting. A point given twice in a row is a sharp corner. Without it the drag is a straight line."
+        });
+    }
     vec![
         json!({"name":"save_screenshot","description":"Save one local screenshot on the operator's request.",
             "parameters":{"type":"object","properties":{},"required":[],"additionalProperties":false}}),
@@ -111,7 +119,7 @@ pub(in crate::models) fn declarations(motor: super::MotorMode) -> Vec<Value> {
         function(
             "drag",
             "Press the left mouse button at one place, move to another and release it. Use it to move or resize things, select a range, or draw in an app that supports it. After acting, look at the updated screenshot before repeating.",
-            json!({"from":target,"to":target}),
+            drag,
             &["from", "to"],
         ),
         function(
@@ -442,7 +450,7 @@ fn check_mode(motor: super::MotorMode, name: &str, args: &Value) -> Result<(), T
             "drag" => {
                 query_only(&args["from"])
                     && query_only(&args["to"])
-                    && ["point", "bounds", "target", "x", "y"]
+                    && ["point", "bounds", "target", "x", "y", "via"]
                         .iter()
                         .all(|key| args.get(key).is_none())
             }
@@ -839,6 +847,15 @@ fn parse(name: &str, args: &Value) -> Result<Update, ModelError> {
         "drag" => Action::Drag {
             from: target(&args["from"], "from")?,
             to: target(&args["to"], "to")?,
+            via: match args.get("via") {
+                None | Some(Value::Null) => vec![],
+                Some(Value::Array(points)) => points
+                    .iter()
+                    .enumerate()
+                    .map(|(i, value)| point(value, &format!("via[{i}]")))
+                    .collect::<Result<_, _>>()?,
+                Some(_) => return Err(invalid("via must be an array of points")),
+            },
         },
         "scroll" => Action::Scroll {
             target: target(&args["target"], "target")?,
@@ -967,6 +984,50 @@ mod tests {
                     .is_target_mismatch()
             );
             assert!(gateway_update(MotorMode::Direct, raw).is_ok());
+        }
+    }
+
+    #[test]
+    fn a_drag_takes_points_on_its_way_unless_a_grounding_model_finds_the_target() {
+        use super::super::MotorMode::{Direct, Grounded, Unspecified};
+        let point = json!({"x":0.5,"y":0.25});
+        let args = json!({"from":{"point":point},"to":{"point":point},"via":[point, point]});
+        let has_via = |motor| {
+            let tools = declarations(motor);
+            let drag = tools.iter().find(|t| t["name"] == "drag").unwrap();
+            assert_eq!(drag["parameters"]["required"], json!(["from", "to"]));
+            drag["parameters"]["properties"].get("via").is_some()
+        };
+        assert!(has_via(Direct) && has_via(Unspecified) && !has_via(Grounded));
+        let via = |update| match update {
+            Update::Ready(Action::Drag { via, .. }) => via,
+            other => panic!("{other:?}"),
+        };
+        let two = vec![NormPoint { x: 0.5, y: 0.25 }; 2];
+        assert_eq!(via(update("drag", args.clone()).unwrap()), two);
+        let gateway = gateway_update(Direct, json!({"ready":{"drag":args}}));
+        assert_eq!(via(gateway.ok().unwrap()), two);
+        let named = json!({"from":"File","to":"Bin","via":[point]});
+        assert!(
+            checked(Grounded, "drag", named, true)
+                .unwrap_err()
+                .is_target_mismatch()
+        );
+        for plain in [Value::Null, json!([])] {
+            let mut args = args.clone();
+            args["via"] = plain;
+            assert!(via(update("drag", args).unwrap()).is_empty());
+        }
+        for (wrong, expected) in [
+            (json!([point, {"x":0.5}]), "via[1].y"),
+            (json!([{"x":1.5,"y":0.5}]), "[0,1]"),
+            (json!("0.5,0.5"), "array of points"),
+            (json!(vec![point; 65]), "64"),
+        ] {
+            let mut args = args.clone();
+            args["via"] = wrong;
+            let error = update("drag", args).unwrap_err().to_string();
+            assert!(error.contains(expected), "{error}");
         }
     }
 

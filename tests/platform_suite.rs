@@ -170,6 +170,7 @@ fn drag() -> Primitive {
         from: START,
         to: END,
         button: MouseButton::Left,
+        via: vec![],
     }
 }
 
@@ -265,7 +266,8 @@ async fn cancellation_drop_and_failure_release_all_inputs() {
             Primitive::Drag {
                 from: START,
                 to: NormPoint { x: 1.2, y: 0.5 },
-                button: MouseButton::Left
+                button: MouseButton::Left,
+                via: vec![]
             }
         )
         .await
