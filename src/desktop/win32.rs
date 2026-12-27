@@ -480,6 +480,14 @@ impl Driver for Win32Desktop {
         }
     }
 
+    async fn focus_kind(&self) -> Result<FocusKind, DesktopError> {
+        use semantic::SemanticProvider;
+        match &self.semantics {
+            Some(provider) => provider.focus_kind().await,
+            None => Ok(FocusKind::Unknown),
+        }
+    }
+
     async fn focused_input(&self) -> Option<FocusedInput> {
         use semantic::SemanticProvider;
         // The person can be selecting text in our own answer label.

@@ -1,6 +1,6 @@
 use super::{Action, ControlError, Duration, Reason, Target, Update, Work, gate};
 use crate::control::ExecutionMode;
-use crate::desktop::{DesktopError, TextEntryEvidence};
+use crate::desktop::{DesktopError, FocusKind, TextEntryEvidence};
 use crate::models::{
     ModelError, RiskEscalation, RiskInput,
     motor::{is_explicit, is_explicit_query, resolve_explicit},
@@ -188,6 +188,26 @@ impl SafetyAdmission {
         Ok(false)
     }
 
+    /// Enter sends, submits or runs something from a text field, a control or a
+    /// dialog. On a web page with none of them in focus, such as a drawing
+    /// board, it has nothing to send. Anything unknown still asks.
+    async fn enter_reaches_only_the_page(&self, work: &mut Work) -> Result<bool, ControlError> {
+        if work.binding.kind != crate::surface::SurfaceKind::Native {
+            return Ok(false);
+        }
+        let code = match work.wait(work.desktop.focus_kind()).await {
+            Ok(FocusKind::Page) => return Ok(true),
+            Ok(kind) => kind.code(),
+            Err(ControlError::Desktop(DesktopError::Cancelled)) => {
+                return Err(DesktopError::Cancelled.into());
+            }
+            Err(ControlError::Desktop(_)) => "lookup_failed",
+            Err(error) => return Err(error),
+        };
+        tracing::info!(target: "flydive::control", code, "enter_asks");
+        Ok(false)
+    }
+
     async fn safety(
         &self,
         update: &Update,
@@ -255,6 +275,9 @@ impl SafetyAdmission {
             true
         } else if gate::single_backspace(update) {
             !gate::editable(&work.capture(work.capture_request.clone()).await?)
+        } else if matches!(update, Update::Ready(Action::Key { chord }) if gate::plain_enter(chord))
+        {
+            !self.enter_reaches_only_the_page(work).await?
         } else {
             gate::requires_review(update) || self.risky_label(update, work).await?
         };

@@ -94,3 +94,5 @@ jobs:
       - run: cargo test --locked
       - name: Test administrator prompts and windows
         run: cargo test --locked --lib desktop::win32::prompt -- --ignored --test-threads 1
+      - name: Test what Enter reaches in a browser
+        run: cargo test --locked --test native_win32_suite enter_is_harmless_only -- --ignored

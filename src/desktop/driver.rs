@@ -175,6 +175,9 @@ pub(super) trait Driver: Clone + Send + Sync + 'static {
     ) -> impl Future<Output = Result<Option<String>, DesktopError>> + Send {
         async { Ok(None) }
     }
+    fn focus_kind(&self) -> impl Future<Output = Result<FocusKind, DesktopError>> + Send {
+        async { Ok(FocusKind::Unknown) }
+    }
     fn focused_input(&self) -> impl Future<Output = Option<FocusedInput>> + Send {
         async { None }
     }
@@ -1011,6 +1014,9 @@ impl<D: Driver> DesktopBackend for D {
     }
     fn label_at(&self, point: (i32, i32)) -> BoxFuture<'_, Result<Option<String>, DesktopError>> {
         Box::pin(Driver::label_at(self, point))
+    }
+    fn focus_kind(&self) -> BoxFuture<'_, Result<FocusKind, DesktopError>> {
+        Box::pin(Driver::focus_kind(self))
     }
     fn focused_input(&self) -> BoxFuture<'_, Option<FocusedInput>> {
         Box::pin(Driver::focused_input(self))

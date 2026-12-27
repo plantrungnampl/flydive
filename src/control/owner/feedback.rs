@@ -270,6 +270,10 @@ impl DesktopBackend for ActionFeedback {
         self.desktop.label_at(point)
     }
 
+    fn focus_kind(&self) -> BoxFuture<'_, Result<crate::desktop::FocusKind, DesktopError>> {
+        self.desktop.focus_kind()
+    }
+
     fn shares_mouse(&self) -> bool {
         self.desktop.shares_mouse()
     }

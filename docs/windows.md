@@ -42,6 +42,17 @@ Limits:
 - Dragging an element that a page marks as `draggable`, or out of a browser window into another program, does nothing. Drawing, selecting text and sliders work.
 - The keyboard and the active window are still shared with you.
 
+## When Enter asks
+
+In a chat, a form or a terminal, Enter sends or runs something, so FlyDive shows a Confirm card first. On a drawing board it only finishes a line. In standard mode, FlyDive asks UI Automation what has the keyboard focus and presses Enter without a card only when all of this is true:
+
+- The focus is on a web page itself or on a plain area of it, in Chrome, Edge or an app built on the same engine.
+- It is not a text field, an editable page, a button, a link or anything else that reacts to a click.
+- No dialog is open on the page. A side panel that calls itself a dialog, as Excalidraw's color picker does, does not count when it is part of the focused area and leaves its middle free.
+- A second look 0.2 seconds later gives the same answer.
+
+Anything else asks as before: other browsers and programs, Enter with Ctrl, Shift or Alt, and a page that gives no clear answer. That includes a page with a text field on it while nothing in particular has the focus. With `--log warn,control=info`, the log says why Enter asked: `field`, `control`, `dialog`, `unknown` or `lookup_failed`. FlyDive knows only what the page tells accessibility tools. A page that sends something on Enter with nothing in focus and an unmarked dialog looks harmless to it. `execution_mode = "step_confirm"` asks before every step.
+
 ## Administrator prompts and windows
 
 Windows shows an administrator prompt (UAC) on a separate secure desktop. No normal program can see it or type in it, so you always answer it yourself. FlyDive never reads, asks for or stores the password.

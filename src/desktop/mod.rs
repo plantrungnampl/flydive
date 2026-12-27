@@ -147,6 +147,32 @@ pub enum TextEntryEvidence {
     Unavailable,
 }
 
+/// What holds the keyboard focus. Everything that is not positively known to be
+/// one of the others is `Unknown`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FocusKind {
+    /// A web page itself: no text field, control or dialog.
+    Page,
+    Field,
+    Control,
+    Dialog,
+    #[default]
+    Unknown,
+}
+
+impl FocusKind {
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::Page => "page",
+            Self::Field => "field",
+            Self::Control => "control",
+            Self::Dialog => "dialog",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
 /// Proof for the entire native capture source, before cropping. Missing window
 /// identity or incomplete enumeration cannot establish coverage.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -309,6 +335,10 @@ pub trait DesktopBackend: Send + Sync {
     /// has none, or when the platform cannot tell. Never log it.
     fn label_at(&self, _point: (i32, i32)) -> BoxFuture<'_, Result<Option<String>, DesktopError>> {
         Box::pin(async { Ok(None) })
+    }
+    /// What a key press would reach now, never its name or content.
+    fn focus_kind(&self) -> BoxFuture<'_, Result<FocusKind, DesktopError>> {
+        Box::pin(async { Ok(FocusKind::Unknown) })
     }
     /// Where the focused text field is, never what it holds. None when unknown.
     fn focused_input(&self) -> BoxFuture<'_, Option<FocusedInput>> {
