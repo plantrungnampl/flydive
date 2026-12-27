@@ -1583,10 +1583,26 @@ fn failed_actions_are_explained_without_their_content() {
         ]
         .map(|(a, r)| (a.to_owned(), r.to_owned()));
         assert_eq!(seen, expected, "{log}");
+        // What was compared, and how long it took. The verdict's reason quotes
+        // the screen, so only its kind is there.
+        let checked: Vec<Value> = records(&log)
+            .into_iter()
+            .map(|r| r["fields"].clone())
+            .filter(|f| f["message"] == "action_checked")
+            .collect();
+        let [check] = checked.as_slice() else {
+            panic!("{log}")
+        };
+        assert_eq!(check["action"], "click");
+        assert_eq!(check["step"], 1);
+        assert_eq!(check["verdict"], "contradicted");
+        assert_eq!(check["front_app_changed"], false);
+        assert!(check["after"].as_u64() > check["before"].as_u64());
+        assert!(check["capture_ms"].is_u64() && check["verify_ms"].is_u64());
         return;
     }
     let path = PathBuf::from(std::env::var_os("LOG_PATH").unwrap());
-    let guard = install("warn", LogFormat::Jsonl, Some(path), 65536);
+    let guard = install("warn,control=info", LogFormat::Jsonl, Some(path), 65536);
     current().block_on(async {
         let history = Arc::new(History::default());
         for update in [

@@ -1483,6 +1483,7 @@ impl Owner {
             capture_request: self.capture_request.clone(),
             client_frame: false,
             last: self.last.clone(),
+            trace: self.action.filter(|_| !self.protected_input),
         }
     }
 

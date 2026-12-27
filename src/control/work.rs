@@ -72,6 +72,8 @@ pub(super) struct Work {
     /// Client captures return to their own slot and never become Brain feedback.
     pub client_frame: bool,
     pub last: Option<Observation>,
+    /// Name and number of the action for the log. None on a protected field.
+    pub trace: Option<(&'static str, u32)>,
 }
 
 // A sequence of inconclusive tool results must not drive an unbounded
@@ -1173,12 +1175,21 @@ impl Work {
         {
             tracing::debug!(target: "flydive::control", "settle_foreground_stopped");
         }
+        let completed_at = receipt.completed_at;
         let after = match self.after(receipt).await {
             Ok(frame) => frame,
             Err(failure) => return Ok(failure),
         };
         let observation_id = after.observation_id;
         let arrived = arrived_app(&before, &after);
+        let captured = Instant::now();
+        let evidence = VerifyTrace {
+            action: self.trace,
+            before: before.observation_id,
+            after: observation_id,
+            capture_ms: captured.duration_since(completed_at).as_millis() as u64,
+            front_app_changed: arrived.is_some(),
+        };
         let check = Check {
             target_roi,
             before,
@@ -1199,6 +1210,7 @@ impl Work {
             match self.wait(self.verify.assess(self.ctx.clone(), check)).await {
                 Ok(verdict) => verdict,
                 Err(error) => {
+                    evidence.log("failed", captured);
                     return Ok(ResultMsg::AppliedUnverified {
                         receipt,
                         reason: format!("Action executed. Verification failed: {error}"),
@@ -1206,6 +1218,14 @@ impl Work {
                 }
             }
         };
+        evidence.log(
+            match verdict {
+                Verdict::Confirmed { .. } => "confirmed",
+                Verdict::Contradicted { .. } => "contradicted",
+                Verdict::Uncertain { .. } => "uncertain",
+            },
+            captured,
+        );
         // "The region changed" is also true when the wrong app opened.
         let verdict = match arrived {
             Some(app) => verdict.with_note(&format!("The app in front is now {app:?}.")),
@@ -1217,6 +1237,28 @@ impl Work {
             elapsed: started_at.elapsed(),
             completed_at: Some(receipt.completed_at),
         }))
+    }
+}
+
+/// What one check compared and how long each part took. The reason of a verdict
+/// can quote the screen, so only the kind of verdict is logged.
+struct VerifyTrace {
+    action: Option<(&'static str, u32)>,
+    before: u64,
+    after: u64,
+    capture_ms: u64,
+    front_app_changed: bool,
+}
+
+impl VerifyTrace {
+    fn log(&self, verdict: &'static str, captured: Instant) {
+        let Some((action, step)) = self.action else {
+            return;
+        };
+        tracing::info!(target: "flydive::control", action, step, verdict,
+            before = self.before, after = self.after, capture_ms = self.capture_ms,
+            verify_ms = captured.elapsed().as_millis() as u64,
+            front_app_changed = self.front_app_changed, "action_checked");
     }
 }
 
