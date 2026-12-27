@@ -8,7 +8,17 @@ use crate::{
     telemetry::history::HistoryAction,
 };
 
-/// A local request the user cut short, with the kinds of action that landed.
+/// What cut a request short most recently.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Interruption {
+    #[default]
+    User,
+    /// Its last actions changed nothing on screen.
+    NoProgress,
+    TimeLimit,
+}
+
+/// A local request that was cut short, with the kinds of action that landed.
 /// It carries no coordinates, typed text or approval.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UnfinishedRequest {
@@ -20,6 +30,7 @@ pub struct UnfinishedRequest {
     pub unknown: Vec<HistoryAction>,
     /// A system prompt interrupted it at least once. The user may have declined.
     pub prompted: bool,
+    pub interruption: Interruption,
 }
 
 pub struct Objective {
@@ -133,6 +144,7 @@ impl SessionContext {
                 omitted: 0,
                 unknown: Vec::new(),
                 prompted: false,
+                interruption: Interruption::User,
             },
         };
         request.actions.extend(actions);
@@ -165,6 +177,13 @@ impl SessionContext {
                 request.unknown.remove(0);
             }
             request.unknown.push(action);
+            self.context_revision += 1;
+        }
+    }
+
+    pub fn mark_interruption(&mut self, interruption: Interruption) {
+        if let Some(request) = self.unfinished.last_mut() {
+            request.interruption = interruption;
             self.context_revision += 1;
         }
     }

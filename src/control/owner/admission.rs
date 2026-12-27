@@ -176,7 +176,10 @@ impl SafetyAdmission {
             return Ok(false);
         };
         let code = match work.wait(work.desktop.label_at(pixel)).await {
-            Ok(Some(label)) => return Ok(gate::destructive(&label)),
+            Ok(Some(label)) => {
+                return Ok(gate::destructive(&label)
+                    || (gate::accepts(&label) && work.loss_dialog().await?.is_some()));
+            }
             Ok(None) => "no_name",
             Err(ControlError::Desktop(DesktopError::Cancelled)) => {
                 return Err(DesktopError::Cancelled.into());
@@ -259,11 +262,22 @@ impl SafetyAdmission {
         if self.repeated {
             return Ok(AdmissionDecision::RepeatBlocked);
         }
+        let mut accepts_loss = false;
         if gate::protected_entry(update) {
+            // One after the other: the program must answer the password check
+            // within its short limit, and a second lookup would slow it down.
             work.entry = Some(work.wait(work.desktop.text_entry_evidence()).await?);
+            accepts_loss = gate::typed(update).is_some()
+                && work
+                    .loss_dialog()
+                    .await?
+                    .is_some_and(|dialog| gate::typing_accepts(update, &dialog));
+        } else if gate::accepting_query(update) {
+            accepts_loss = work.loss_dialog().await?.is_some();
         }
         let entry = &work.entry;
         let floor = if node_review
+            || accepts_loss
             || mode == ExecutionMode::StepConfirm
             || matches!(
                 entry,

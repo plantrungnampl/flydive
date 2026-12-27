@@ -885,7 +885,6 @@ impl Owner {
                 let result = if self.status.state == Terminated {
                     Err(ControlError::Blocked(Terminated))
                 } else if self.status.state == Paused {
-                    self.context.clear_unfinished();
                     self.cancel_auto_resume().await;
                     Ok(())
                 } else {

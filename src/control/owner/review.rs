@@ -325,6 +325,8 @@ impl Owner {
             return Err(ControlError::InvalidRequest("No matching review".into()));
         }
         let result = self.pause_for(PauseCause::Operator).await;
+        // Cancel abandons the request. The Pause button only suspends it.
+        self.context.clear_unfinished();
         self.forget_suspended().await;
         result
     }

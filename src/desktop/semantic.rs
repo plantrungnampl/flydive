@@ -5,7 +5,7 @@ use futures::future::BoxFuture;
 use serde::{Deserialize, Serialize};
 use tokio::{sync::Mutex, time::Instant};
 
-use super::{DesktopError, FocusKind, FocusedInput, Rect, WindowIdentity};
+use super::{DesktopError, FocusKind, FocusedDialog, FocusedInput, Rect, WindowIdentity};
 use crate::{
     decimal,
     subprocess::STATELESS_TIMEOUT,
@@ -145,6 +145,10 @@ pub trait SemanticProvider: Send + Sync {
     }
     /// The name of the control at a physical pixel, never of a text field.
     fn label_at(&self, _: (i32, i32)) -> BoxFuture<'_, Result<Option<String>, DesktopError>> {
+        Box::pin(async { Ok(None) })
+    }
+    /// The dialog that holds the keyboard focus and what it says.
+    fn focused_dialog(&self) -> BoxFuture<'_, Result<Option<FocusedDialog>, DesktopError>> {
         Box::pin(async { Ok(None) })
     }
     /// What the keyboard focus is on. It may take `FOCUS_TIMEOUT`.
@@ -455,6 +459,13 @@ impl SemanticProvider for SemanticCoordinator {
         Box::pin(
             self.label
                 .run(2 * STATELESS_TIMEOUT, move || self.provider.label_at(point)),
+        )
+    }
+
+    fn focused_dialog(&self) -> BoxFuture<'_, Result<Option<FocusedDialog>, DesktopError>> {
+        Box::pin(
+            self.label
+                .run(2 * STATELESS_TIMEOUT, || self.provider.focused_dialog()),
         )
     }
 

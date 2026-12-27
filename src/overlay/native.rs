@@ -1626,7 +1626,7 @@ impl<S: Surfaces> Hud<S> {
         let editor = layout
             .editor
             .filter(|_| state == PillState::Editing && self.desired_editing);
-        let placeholder = I18nCatalog::new(self.options.locale).text(MsgKey::PlaceholderInput);
+        let catalog = I18nCatalog::new(self.options.locale);
         let mut result = self.windows.show_editor(editor.map(|field| EditorField {
             bounds: Rect {
                 x: layout.bounds.x + field.x,
@@ -1634,7 +1634,8 @@ impl<S: Surfaces> Hud<S> {
                 ..field
             },
             scale: layout.scale,
-            placeholder,
+            placeholder: catalog.text(MsgKey::PlaceholderInput),
+            click_hint: catalog.text(MsgKey::PlaceholderClick),
         }));
         let visible = self.answer_visible(&state) && self.renderer.answer.is_none();
         if let Some(answer) = &self.answer

@@ -18,8 +18,8 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     control::EntryEvidenceRef,
     desktop::{
-        DesktopError, EntryEvidence, EntryReason, EntrySource, EntryState, FocusKind, FocusedInput,
-        Rect, SemanticSnapshot, WindowIdentity,
+        DesktopError, EntryEvidence, EntryReason, EntrySource, EntryState, FocusKind,
+        FocusedDialog, FocusedInput, Rect, SemanticSnapshot, WindowIdentity,
         semantic::{
             FOCUS_TIMEOUT, SemanticNode, SemanticProvider, SnapshotBuilder, SnapshotLimits,
         },
@@ -54,6 +54,7 @@ enum Query {
     FocusedEntry,
     FocusedInput,
     FocusKind,
+    FocusedDialog,
     LabelAt(i32, i32),
     PressAt {
         point: (i32, i32),
@@ -76,6 +77,7 @@ enum Reply {
     },
     Input(Option<FocusedInput>),
     Focus(FocusKind),
+    Dialog(Option<FocusedDialog>),
     Label(Option<String>),
     /// None when the control may or may not have acted.
     Pressed(Option<bool>),
@@ -142,7 +144,7 @@ impl Client {
         let (kind, timeout) = match &query {
             Query::FocusedEntry => (HelperKind::SemanticEntry, STATELESS_TIMEOUT),
             // A slow helper start may take longer. Neither holds back a password check.
-            Query::FocusedInput | Query::LabelAt(..) => {
+            Query::FocusedInput | Query::FocusedDialog | Query::LabelAt(..) => {
                 (HelperKind::SemanticEntry, 2 * STATELESS_TIMEOUT)
             }
             Query::FocusKind => (HelperKind::SemanticEntry, FOCUS_TIMEOUT),
@@ -224,6 +226,18 @@ impl SemanticProvider for Client {
                 // The reason is a fixed code. It names no window or control.
                 (_, Reply::Unavailable(reason)) => {
                     Err(DesktopError::Unavailable(format!("UIA label: {reason:?}")))
+                }
+                _ => Err(transport_error(HelperError::Io)),
+            }
+        })
+    }
+
+    fn focused_dialog(&self) -> BoxFuture<'_, Result<Option<FocusedDialog>, DesktopError>> {
+        Box::pin(async move {
+            match self.query(Query::FocusedDialog).await? {
+                (_, Reply::Dialog(dialog)) => Ok(dialog),
+                (_, Reply::Unavailable(reason)) => {
+                    Err(DesktopError::Unavailable(format!("UIA dialog: {reason:?}")))
                 }
                 _ => Err(transport_error(HelperError::Io)),
             }
@@ -341,15 +355,16 @@ mod native {
             IUIAutomationSelectionItemPattern, IUIAutomationTextPattern,
             IUIAutomationTogglePattern, IUIAutomationTreeWalker, TreeScope_Subtree,
             UIA_ButtonControlTypeId, UIA_CONTROLTYPE_ID, UIA_CheckBoxControlTypeId,
-            UIA_ComboBoxControlTypeId, UIA_DocumentControlTypeId, UIA_E_ELEMENTNOTENABLED,
-            UIA_E_INVALIDOPERATION, UIA_E_NOTSUPPORTED, UIA_EditControlTypeId,
-            UIA_ExpandCollapsePatternId, UIA_GroupControlTypeId, UIA_HasKeyboardFocusPropertyId,
-            UIA_HyperlinkControlTypeId, UIA_InvokePatternId, UIA_IsDialogPropertyId,
-            UIA_IsPasswordPropertyId, UIA_IsReadOnlyAttributeId, UIA_ListControlTypeId,
-            UIA_ListItemControlTypeId, UIA_MenuItemControlTypeId, UIA_PATTERN_ID, UIA_PROPERTY_ID,
-            UIA_PaneControlTypeId, UIA_RadioButtonControlTypeId, UIA_SelectionItemPatternId,
-            UIA_SliderControlTypeId, UIA_SplitButtonControlTypeId, UIA_TabItemControlTypeId,
-            UIA_TextEditPatternId, UIA_TextPatternId, UIA_TogglePatternId, UIA_WindowControlTypeId,
+            UIA_ComboBoxControlTypeId, UIA_ControlTypePropertyId, UIA_DocumentControlTypeId,
+            UIA_E_ELEMENTNOTENABLED, UIA_E_INVALIDOPERATION, UIA_E_NOTSUPPORTED,
+            UIA_EditControlTypeId, UIA_ExpandCollapsePatternId, UIA_GroupControlTypeId,
+            UIA_HasKeyboardFocusPropertyId, UIA_HyperlinkControlTypeId, UIA_InvokePatternId,
+            UIA_IsDialogPropertyId, UIA_IsPasswordPropertyId, UIA_IsReadOnlyAttributeId,
+            UIA_ListControlTypeId, UIA_ListItemControlTypeId, UIA_MenuItemControlTypeId,
+            UIA_PATTERN_ID, UIA_PROPERTY_ID, UIA_PaneControlTypeId, UIA_RadioButtonControlTypeId,
+            UIA_SelectionItemPatternId, UIA_SliderControlTypeId, UIA_SplitButtonControlTypeId,
+            UIA_TabItemControlTypeId, UIA_TextControlTypeId, UIA_TextEditPatternId,
+            UIA_TextPatternId, UIA_TogglePatternId, UIA_WindowControlTypeId,
         },
     };
 
@@ -385,6 +400,7 @@ mod native {
             Query::FocusedEntry => focused_entry(&uia),
             Query::FocusedInput => focused_input(&uia),
             Query::FocusKind => focus_kind(&uia),
+            Query::FocusedDialog => focused_dialog(&uia),
             Query::LabelAt(x, y) => label_at(&uia, POINT { x, y }),
             Query::PressAt {
                 point: (x, y),
@@ -694,6 +710,74 @@ mod native {
             }
         }
         Ok(false)
+    }
+
+    /// What the dialog around the keyboard focus says. A main window is none,
+    /// so a list of mails that mentions deleting something does not count.
+    fn focused_dialog(uia: &IUIAutomation) -> Result<Reply, EntryReason> {
+        const PARENTS: usize = 64;
+        const TEXTS: i32 = 32;
+        const TEXT_UNITS: usize = 400;
+        let (_, window) = win32::foreground_identity().ok_or(EntryReason::NoValue)?;
+        let focus = unsafe { uia.GetFocusedElement() }.map_err(reason)?;
+        if Some(unsafe { focus.CurrentProcessId() }.map_err(reason)? as u32) != window.process_id {
+            return Err(EntryReason::FocusChanged);
+        }
+        let name = |element: &IUIAutomationElement| {
+            let name = unsafe { element.CurrentName() }.map_err(reason)?;
+            Ok(String::from_utf16_lossy(
+                &name[..name.len().min(TEXT_UNITS)],
+            ))
+        };
+        let walker = unsafe { uia.RawViewWalker() }.map_err(reason)?;
+        let mut dialog = focus.clone();
+        let mut level = 0;
+        while !is_dialog(uia, &dialog)? {
+            level += 1;
+            match unsafe { walker.GetParentElement(&dialog) } {
+                Ok(parent) if level <= PARENTS => dialog = parent,
+                _ => return Ok(Reply::Dialog(None)),
+            }
+        }
+        let kind = unsafe { focus.CurrentControlType() }.map_err(reason)?;
+        let field = [
+            UIA_EditControlTypeId,
+            UIA_DocumentControlTypeId,
+            UIA_ComboBoxControlTypeId,
+        ]
+        .contains(&kind)
+            || unsafe { focus.GetCurrentPattern(UIA_TextEditPatternId) }.is_ok()
+            || boolean(uia, &focus, UIA_IsPasswordPropertyId, || true).unwrap_or_default();
+        let condition = unsafe {
+            uia.CreatePropertyCondition(
+                UIA_ControlTypePropertyId,
+                &VARIANT::from(UIA_TextControlTypeId.0),
+            )
+        }
+        .map_err(reason)?;
+        let found = unsafe { dialog.FindAll(TreeScope_Subtree, &condition) }.map_err(reason)?;
+        let mut texts = vec![name(&dialog)?];
+        for index in 0..unsafe { found.Length() }.map_err(reason)?.min(TEXTS) {
+            texts.push(name(&unsafe { found.GetElement(index) }.map_err(reason)?)?);
+        }
+        Ok(Reply::Dialog(Some(FocusedDialog {
+            text: texts.join("\n"),
+            focus: if field { None } else { Some(name(&focus)?) },
+            field,
+        })))
+    }
+
+    fn is_dialog(uia: &IUIAutomation, element: &IUIAutomationElement) -> Result<bool, EntryReason> {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GW_OWNER, GetWindow};
+        if boolean(uia, element, UIA_IsDialogPropertyId, || true).unwrap_or_default() {
+            return Ok(true);
+        }
+        if unsafe { element.CurrentControlType() }.map_err(reason)? != UIA_WindowControlTypeId {
+            return Ok(false);
+        }
+        // Office draws its own dialogs. Like any message box, they have an owner.
+        let window = unsafe { element.CurrentNativeWindowHandle() }.map_err(reason)?;
+        Ok(!window.is_invalid() && !unsafe { GetWindow(window.0, GW_OWNER) }.is_null())
     }
 
     /// The name of the element at the point and of the button that contains it:

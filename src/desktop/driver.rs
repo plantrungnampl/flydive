@@ -178,6 +178,11 @@ pub(super) trait Driver: Clone + Send + Sync + 'static {
     fn focus_kind(&self) -> impl Future<Output = Result<FocusKind, DesktopError>> + Send {
         async { Ok(FocusKind::Unknown) }
     }
+    fn focused_dialog(
+        &self,
+    ) -> impl Future<Output = Result<Option<FocusedDialog>, DesktopError>> + Send {
+        async { Ok(None) }
+    }
     fn focused_input(&self) -> impl Future<Output = Option<FocusedInput>> + Send {
         async { None }
     }
@@ -1017,6 +1022,9 @@ impl<D: Driver> DesktopBackend for D {
     }
     fn focus_kind(&self) -> BoxFuture<'_, Result<FocusKind, DesktopError>> {
         Box::pin(Driver::focus_kind(self))
+    }
+    fn focused_dialog(&self) -> BoxFuture<'_, Result<Option<FocusedDialog>, DesktopError>> {
+        Box::pin(Driver::focused_dialog(self))
     }
     fn focused_input(&self) -> BoxFuture<'_, Option<FocusedInput>> {
         Box::pin(Driver::focused_input(self))

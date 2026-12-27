@@ -1,6 +1,6 @@
 //! Destructive proposals are held before any desktop input or native launch.
 use super::*;
-use crate::desktop::{WindowGeometry, WindowIdentity};
+use crate::desktop::{FocusedDialog, WindowGeometry, WindowIdentity};
 
 impl ControlConfig {
     /// Apply a more restrictive override before handing the configuration to
@@ -325,6 +325,143 @@ pub(crate) fn vietnamese_risk(text: &str, extra: &[&str]) -> bool {
         .any(|risk| risk.len() > 1 || !harmless.iter().any(|span| span.contains(&risk.start)))
 }
 
+/// Discarding a draft or changes. "Hủy", "Hủy bỏ" and "取消" alone mean Cancel.
+const DISCARDS: &[&str] = &[
+    "discard",
+    "discarded",
+    "hủy thư nháp",
+    "huỷ thư nháp",
+    "hủy bản nháp",
+    "huỷ bản nháp",
+    "bỏ thư nháp",
+    "bỏ bản nháp",
+];
+const CHINESE_DISCARDS: &[&str] = &["放弃", "放棄", "丢弃", "丟棄", "舍弃", "捨棄"];
+
+/// Lowercase words, each with a space on both sides.
+fn spaced(text: &str) -> String {
+    let text = text.to_lowercase();
+    let words = text
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>();
+    format!(" {} ", words.join(" "))
+}
+
+fn has_phrase(spaced: &str, phrases: &[&str]) -> bool {
+    phrases
+        .iter()
+        .any(|phrase| spaced.contains(&format!(" {phrase} ")))
+}
+
+fn discards(text: &str) -> bool {
+    CHINESE_DISCARDS.iter().any(|word| text.contains(word)) || has_phrase(&spaced(text), DISCARDS)
+}
+
+/// A dialog that says this asks whether to delete or discard something.
+pub(super) fn loses(text: &str) -> bool {
+    discards(text)
+        || ["删除", "刪除", "移除", "清空"]
+            .iter()
+            .any(|word| text.contains(word))
+        || has_phrase(
+            &spaced(text),
+            &[
+                "delete",
+                "deleted",
+                "erase",
+                "erased",
+                "remove",
+                "removed",
+                "xóa",
+                "xoá",
+                "loại bỏ",
+            ],
+        )
+}
+
+/// A button that says yes to whatever its dialog asks, such as "Yes", "&Có" or
+/// "是(Y)". On its own it says nothing about the risk.
+pub(super) fn accepts(label: &str) -> bool {
+    label.lines().any(|line| {
+        let line = line.replace('&', "");
+        let name = spaced(line.split(['(', '（']).next().unwrap_or_default());
+        matches!(
+            name.trim(),
+            "yes"
+                | "ok"
+                | "okay"
+                | "continue"
+                | "proceed"
+                | "confirm"
+                | "có"
+                | "đồng ý"
+                | "tiếp tục"
+                | "xác nhận"
+                | "是"
+                | "好"
+                | "确定"
+                | "確定"
+                | "继续"
+                | "繼續"
+        )
+    })
+}
+
+/// A click on a described control, whose place is not known yet.
+pub(super) fn accepting_query(update: &Update) -> bool {
+    match update {
+        Update::Ready(Action::Click {
+            target: Target::Query(label),
+            ..
+        }) => accepts(label),
+        Update::SemanticAction { intent, target, .. } => {
+            intent.eq_ignore_ascii_case("click") && accepts(target)
+        }
+        _ => false,
+    }
+}
+
+/// The characters this would type, and whether Alt is held with them.
+pub(super) fn typed(update: &Update) -> Option<(&str, bool)> {
+    match update {
+        Update::Ready(Action::Text(text)) => Some((text, false)),
+        Update::Ready(Action::Key { chord }) => {
+            let (key, modifiers) = chord.split_last()?;
+            let alt = modifiers.iter().any(|key| key.eq_ignore_ascii_case("alt"));
+            let plain = modifiers
+                .iter()
+                .all(|key| key.eq_ignore_ascii_case("alt") || key.eq_ignore_ascii_case("shift"));
+            let key = if key.eq_ignore_ascii_case("space") {
+                " "
+            } else {
+                key
+            };
+            (plain && printable(key)).then_some((key, alt))
+        }
+        _ => None,
+    }
+}
+
+/// In a dialog, Space presses the focused button and a letter the button that
+/// it is underlined in. Only "n" is known to say no.
+pub(super) fn typing_accepts(update: &Update, dialog: &FocusedDialog) -> bool {
+    let Some((text, alt)) = typed(update) else {
+        return false;
+    };
+    if dialog.field && !alt {
+        return false;
+    }
+    text.chars().any(|c| match c {
+        ' ' => dialog
+            .focus
+            .as_deref()
+            .is_none_or(|focus| focus.is_empty() || accepts(focus) || destructive(focus)),
+        'n' | 'N' => false,
+        c => c.is_alphanumeric(),
+    })
+}
+
 pub(super) fn destructive(label: &str) -> bool {
     // These labels are often embedded in unsegmented button text.
     if [
@@ -335,6 +472,7 @@ pub(super) fn destructive(label: &str) -> bool {
     .iter()
     .any(|word| label.contains(word))
         || vietnamese_risk(label, &[])
+        || discards(label)
     {
         return true;
     }

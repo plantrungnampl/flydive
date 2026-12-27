@@ -7,7 +7,8 @@ use tokio_util::sync::CancellationToken;
 use crate::desktop::xdg::resolve_launch_target;
 use crate::{
     desktop::{
-        FocusMatch, InterventionSource, Primitive, TextEntryEvidence, focus::pick_focus_window,
+        FocusMatch, FocusedDialog, InterventionSource, Primitive, TextEntryEvidence,
+        focus::pick_focus_window,
     },
     models::{Check, Ctx, Decider, Motor, MotorGoal, OsPredicate, Verify, motor::telemetry},
     overlay::{
@@ -181,9 +182,35 @@ impl Work {
             if !sample.nodes.contains(node) {
                 return Err(StaleTarget);
             }
-            review |= node.name.as_deref().is_some_and(gate::destructive);
+            let name = node.name.as_deref();
+            review |= name.is_some_and(gate::destructive)
+                || (name.is_some_and(gate::accepts)
+                    && self
+                        .loss_dialog()
+                        .await
+                        .map_err(|_| StaleContext)?
+                        .is_some());
         }
         Ok(review)
+    }
+
+    /// The dialog in front, if it asks whether to delete or discard something.
+    /// A failed lookup changes nothing. Never log what it says.
+    pub(super) async fn loss_dialog(&self) -> Result<Option<FocusedDialog>, ControlError> {
+        if self.binding.kind != crate::surface::SurfaceKind::Native {
+            return Ok(None);
+        }
+        match self.wait(self.desktop.focused_dialog()).await {
+            Ok(dialog) => Ok(dialog.filter(|dialog| gate::loses(&dialog.text))),
+            Err(ControlError::Desktop(DesktopError::Cancelled)) => {
+                Err(DesktopError::Cancelled.into())
+            }
+            Err(ControlError::Desktop(_)) => {
+                tracing::info!(target: "flydive::control", "dialog_unknown");
+                Ok(None)
+            }
+            Err(error) => Err(error),
+        }
     }
 
     // A short advisory call may expire independently of the enclosing action.
