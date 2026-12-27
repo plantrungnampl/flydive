@@ -18,9 +18,11 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     control::EntryEvidenceRef,
     desktop::{
-        DesktopError, EntryEvidence, EntryReason, EntrySource, EntryState, FocusedInput, Rect,
-        SemanticSnapshot, WindowIdentity,
-        semantic::{SemanticNode, SemanticProvider, SnapshotBuilder, SnapshotLimits},
+        DesktopError, EntryEvidence, EntryReason, EntrySource, EntryState, FocusKind, FocusedInput,
+        Rect, SemanticSnapshot, WindowIdentity,
+        semantic::{
+            FOCUS_TIMEOUT, SemanticNode, SemanticProvider, SnapshotBuilder, SnapshotLimits,
+        },
     },
     subprocess::{
         HelperConfig, HelperError, HelperKind, OsSupervisor, STATELESS_TIMEOUT, Supervisor,
@@ -51,6 +53,7 @@ struct Limits {
 enum Query {
     FocusedEntry,
     FocusedInput,
+    FocusKind,
     LabelAt(i32, i32),
     PressAt {
         point: (i32, i32),
@@ -72,6 +75,7 @@ enum Reply {
         protected: bool,
     },
     Input(Option<FocusedInput>),
+    Focus(FocusKind),
     Label(Option<String>),
     /// None when the control may or may not have acted.
     Pressed(Option<bool>),
@@ -141,6 +145,7 @@ impl Client {
             Query::FocusedInput | Query::LabelAt(..) => {
                 (HelperKind::SemanticEntry, 2 * STATELESS_TIMEOUT)
             }
+            Query::FocusKind => (HelperKind::SemanticEntry, FOCUS_TIMEOUT),
             Query::PressAt { .. } => (HelperKind::SemanticEntry, PRESS_TIMEOUT),
             Query::Snapshot { limits, .. } => (HelperKind::SemanticSnapshot, limits.timeout),
         };
@@ -219,6 +224,18 @@ impl SemanticProvider for Client {
                 // The reason is a fixed code. It names no window or control.
                 (_, Reply::Unavailable(reason)) => {
                     Err(DesktopError::Unavailable(format!("UIA label: {reason:?}")))
+                }
+                _ => Err(transport_error(HelperError::Io)),
+            }
+        })
+    }
+
+    fn focus_kind(&self) -> BoxFuture<'_, Result<FocusKind, DesktopError>> {
+        Box::pin(async move {
+            match self.query(Query::FocusKind).await? {
+                (_, Reply::Focus(kind)) => Ok(kind),
+                (_, Reply::Unavailable(reason)) => {
+                    Err(DesktopError::Unavailable(format!("UIA focus: {reason:?}")))
                 }
                 _ => Err(transport_error(HelperError::Io)),
             }
@@ -321,16 +338,18 @@ mod native {
         UI::Accessibility::{
             CUIAutomation, ExpandCollapseState_Collapsed, IUIAutomation, IUIAutomationElement,
             IUIAutomationExpandCollapsePattern, IUIAutomationInvokePattern,
-            IUIAutomationSelectionItemPattern, IUIAutomationTogglePattern, IUIAutomationTreeWalker,
+            IUIAutomationSelectionItemPattern, IUIAutomationTextPattern,
+            IUIAutomationTogglePattern, IUIAutomationTreeWalker, TreeScope_Subtree,
             UIA_ButtonControlTypeId, UIA_CONTROLTYPE_ID, UIA_CheckBoxControlTypeId,
             UIA_ComboBoxControlTypeId, UIA_DocumentControlTypeId, UIA_E_ELEMENTNOTENABLED,
             UIA_E_INVALIDOPERATION, UIA_E_NOTSUPPORTED, UIA_EditControlTypeId,
-            UIA_ExpandCollapsePatternId, UIA_HasKeyboardFocusPropertyId,
-            UIA_HyperlinkControlTypeId, UIA_InvokePatternId, UIA_IsPasswordPropertyId,
-            UIA_ListControlTypeId, UIA_ListItemControlTypeId, UIA_MenuItemControlTypeId,
-            UIA_PATTERN_ID, UIA_PROPERTY_ID, UIA_PaneControlTypeId, UIA_RadioButtonControlTypeId,
-            UIA_SelectionItemPatternId, UIA_SliderControlTypeId, UIA_SplitButtonControlTypeId,
-            UIA_TabItemControlTypeId, UIA_TogglePatternId, UIA_WindowControlTypeId,
+            UIA_ExpandCollapsePatternId, UIA_GroupControlTypeId, UIA_HasKeyboardFocusPropertyId,
+            UIA_HyperlinkControlTypeId, UIA_InvokePatternId, UIA_IsDialogPropertyId,
+            UIA_IsPasswordPropertyId, UIA_IsReadOnlyAttributeId, UIA_ListControlTypeId,
+            UIA_ListItemControlTypeId, UIA_MenuItemControlTypeId, UIA_PATTERN_ID, UIA_PROPERTY_ID,
+            UIA_PaneControlTypeId, UIA_RadioButtonControlTypeId, UIA_SelectionItemPatternId,
+            UIA_SliderControlTypeId, UIA_SplitButtonControlTypeId, UIA_TabItemControlTypeId,
+            UIA_TextEditPatternId, UIA_TextPatternId, UIA_TogglePatternId, UIA_WindowControlTypeId,
         },
     };
 
@@ -365,6 +384,7 @@ mod native {
         let reply = match request {
             Query::FocusedEntry => focused_entry(&uia),
             Query::FocusedInput => focused_input(&uia),
+            Query::FocusKind => focus_kind(&uia),
             Query::LabelAt(x, y) => label_at(&uia, POINT { x, y }),
             Query::PressAt {
                 point: (x, y),
@@ -488,6 +508,192 @@ mod native {
                 protected,
             },
         )))
+    }
+
+    /// Reads the focus twice: a click just before can still be moving it.
+    fn focus_kind(uia: &IUIAutomation) -> Result<Reply, EntryReason> {
+        const AGAIN: Duration = Duration::from_millis(200);
+        /// A browser builds its accessibility tree on the first question, and
+        /// until then nothing in it has the focus.
+        const COLD: Duration = Duration::from_millis(800);
+        let started = Instant::now();
+        let (_, window) = win32::foreground_identity().ok_or(EntryReason::NoValue)?;
+        let look = || {
+            let focus = unsafe { uia.GetFocusedElement() }.map_err(reason)?;
+            kind_of_focus(uia, &focus, &window).map(|kind| (focus, kind))
+        };
+        let (focus, kind) = loop {
+            match look() {
+                Err(EntryReason::FocusChanged) if started.elapsed() < COLD => {
+                    std::thread::sleep(AGAIN / 4);
+                }
+                result => break result?,
+            }
+        };
+        if kind != FocusKind::Page {
+            return Ok(Reply::Focus(kind));
+        }
+        std::thread::sleep(AGAIN);
+        let (current, kind) = look()?;
+        if !unsafe { uia.CompareElements(&focus, &current) }
+            .map_err(reason)?
+            .as_bool()
+            || !same_foreground(&window)
+        {
+            return Err(EntryReason::FocusChanged);
+        }
+        Ok(Reply::Focus(kind))
+    }
+
+    fn kind_of_focus(
+        uia: &IUIAutomation,
+        focus: &IUIAutomationElement,
+        window: &WindowIdentity,
+    ) -> Result<FocusKind, EntryReason> {
+        /// Deeper pages are left to the user.
+        const PARENTS: usize = 64;
+        // The engine of Chrome, Edge and Electron. Elsewhere Enter can press a
+        // default button that does not have the focus.
+        let web = |element: &IUIAutomationElement| {
+            unsafe { element.CurrentFrameworkId() }
+                .map(|id| id == "Chrome")
+                .map_err(reason)
+        };
+        let offers = |id| unsafe { focus.GetCurrentPattern(id) }.is_ok();
+        if boolean(uia, focus, UIA_IsPasswordPropertyId, || true)? {
+            return Ok(FocusKind::Field);
+        }
+        if !boolean(uia, focus, UIA_HasKeyboardFocusPropertyId, || true)?
+            || Some(unsafe { focus.CurrentProcessId() }.map_err(reason)? as u32)
+                != window.process_id
+        {
+            return Err(EntryReason::FocusChanged);
+        }
+        if !web(focus)? {
+            return Ok(FocusKind::Unknown);
+        }
+        let kind = unsafe { focus.CurrentControlType() }.map_err(reason)?;
+        if kind == UIA_EditControlTypeId || kind == UIA_ComboBoxControlTypeId {
+            return Ok(FocusKind::Field);
+        }
+        if kind == UIA_GroupControlTypeId {
+            // An editable element without a role is a group as well. Chrome
+            // then leaves out "readonly=true".
+            let properties = unsafe { focus.CurrentAriaProperties() }
+                .map_err(reason)?
+                .to_string();
+            if offers(UIA_TextEditPatternId) || !properties.split(';').any(|p| p == "readonly=true")
+            {
+                return Ok(FocusKind::Field);
+            }
+            // A plain element that reacts to a click can react to Enter too.
+            if [
+                UIA_InvokePatternId,
+                UIA_TogglePatternId,
+                UIA_SelectionItemPatternId,
+                UIA_ExpandCollapsePatternId,
+            ]
+            .into_iter()
+            .any(offers)
+            {
+                return Ok(FocusKind::Control);
+            }
+        } else if kind == UIA_DocumentControlTypeId {
+            // A page or a frame can be one large editor, and only its text
+            // says so. Text that is partly editable leaves that open.
+            let text: IUIAutomationTextPattern =
+                unsafe { focus.GetCurrentPatternAs(UIA_TextPatternId) }.map_err(reason)?;
+            let read_only = unsafe {
+                text.DocumentRange()
+                    .and_then(|range| range.GetAttributeValue(UIA_IsReadOnlyAttributeId))
+            }
+            .map_err(reason)?;
+            if read_only.vt() != VT_BOOL {
+                return Ok(FocusKind::Unknown);
+            }
+            if !bool::try_from(&read_only).map_err(reason)? {
+                return Ok(FocusKind::Field);
+            }
+        } else {
+            return Ok(FocusKind::Control);
+        }
+
+        let walker = unsafe { uia.RawViewWalker() }.map_err(reason)?;
+        let mut element = focus.clone();
+        let mut page = None;
+        for level in 0.. {
+            if level > PARENTS {
+                return Ok(FocusKind::Unknown);
+            }
+            if !web(&element)? {
+                break;
+            }
+            if boolean(uia, &element, UIA_IsDialogPropertyId, || true).unwrap_or_default() {
+                return Ok(FocusKind::Dialog);
+            }
+            let role = unsafe { element.CurrentAriaRole() }.map_err(reason)?;
+            if role == "textbox" || role == "form" {
+                return Ok(FocusKind::Field);
+            }
+            if unsafe { element.CurrentControlType() }.map_err(reason)? == UIA_DocumentControlTypeId
+            {
+                page = Some(element.clone());
+            }
+            match unsafe { walker.GetParentElement(&element) } {
+                Ok(parent) => element = parent,
+                Err(error) if error.code().is_err() => return Err(reason(error)),
+                Err(_) => break,
+            }
+        }
+        let Some(page) = page else {
+            return Ok(FocusKind::Unknown);
+        };
+        Ok(if dialog_open(uia, &page, focus)? {
+            FocusKind::Dialog
+        } else {
+            FocusKind::Page
+        })
+    }
+
+    /// A dialog can listen for Enter without holding the focus. Some pages call
+    /// their side panels dialogs too. Those are inside the area that has the
+    /// focus and leave its middle free.
+    fn dialog_open(
+        uia: &IUIAutomation,
+        page: &IUIAutomationElement,
+        focus: &IUIAutomationElement,
+    ) -> Result<bool, EntryReason> {
+        let dialog = unsafe { uia.CreatePropertyCondition(UIA_IsDialogPropertyId, &true.into()) }
+            .map_err(reason)?;
+        let all = |root: &IUIAutomationElement| {
+            let found = unsafe { root.FindAll(TreeScope_Subtree, &dialog) }.map_err(reason)?;
+            let count = unsafe { found.Length() }.map_err(reason)?;
+            Ok((found, count))
+        };
+        let (_, on_page) = all(page)?;
+        if on_page == 0 {
+            return Ok(false);
+        }
+        let (inside, count) = all(focus)?;
+        if count != on_page
+            || unsafe { focus.CurrentControlType() }.map_err(reason)? == UIA_DocumentControlTypeId
+        {
+            return Ok(true);
+        }
+        let area = unsafe { focus.CurrentBoundingRectangle() }.map_err(reason)?;
+        let (x, y) = ((area.left + area.right) / 2, (area.top + area.bottom) / 2);
+        for index in 0..count {
+            let panel = unsafe {
+                inside
+                    .GetElement(index)
+                    .and_then(|panel| panel.CurrentBoundingRectangle())
+            }
+            .map_err(reason)?;
+            if (panel.left..panel.right).contains(&x) && (panel.top..panel.bottom).contains(&y) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// The name of the element at the point and of the button that contains it:

@@ -11,9 +11,9 @@ use flydive::{
     control::*,
     desktop::{
         Capabilities, CaptureRequest, DesktopBackend, DesktopError, FakeDesktop, FocusCandidate,
-        InputEvent, InputKind, InputSource, InterventionSource, MonitorInfo, MouseButton,
-        NormPoint, Observation, PointerState, Primitive, Receipt, Rect, TextEntryEvidence,
-        WindowInfo,
+        FocusKind, InputEvent, InputKind, InputSource, InterventionSource, MonitorInfo,
+        MouseButton, NormPoint, Observation, PointerState, Primitive, Receipt, Rect,
+        TextEntryEvidence, WindowInfo,
     },
     models::{
         BrainEvent, BrainInput, Ctx, Input, ModelBundle, ModelCapabilities, ModelError, MotorEvent,
@@ -10441,4 +10441,70 @@ async fn a_click_by_point_runs_on_a_harmless_or_unknown_control() {
             assert_eq!(io.labelled.lock().unwrap().len(), 1);
         }
     }
+}
+
+fn press(chord: &[&str]) -> Update {
+    Update::Ready(Action::Key {
+        chord: chord.iter().map(|key| key.to_string()).collect(),
+    })
+}
+
+#[tokio::test]
+async fn enter_runs_without_a_card_when_a_web_page_itself_has_the_focus() {
+    for key in ["Enter", "return", "kp_enter"] {
+        let io = Arc::new(Harness::default());
+        *io.focus.lock().unwrap() = Some(FocusKind::Page);
+        let control = io.start().await;
+        control.observe(CaptureRequest::default()).await.unwrap();
+        let result = submit(&control, press(&[key])).await;
+        assert!(!matches!(result, Ok(ResultMsg::Nack { .. })), "{result:?}");
+        assert_eq!(control.status().await.unwrap().review_id, None);
+        assert!(!io.applied.lock().unwrap().is_empty(), "{result:?}");
+    }
+}
+
+#[tokio::test]
+async fn enter_asks_wherever_it_could_send_something() {
+    // None stands for a lookup that failed.
+    for focus in [
+        Some(FocusKind::Field),
+        Some(FocusKind::Control),
+        Some(FocusKind::Dialog),
+        Some(FocusKind::Unknown),
+        None,
+    ] {
+        let io = Arc::new(Harness::default());
+        *io.focus.lock().unwrap() = focus;
+        let control = io.start().await;
+        control.observe(CaptureRequest::default()).await.unwrap();
+        let id = review(&control, press(&["Enter"])).await;
+        assert!(io.applied.lock().unwrap().is_empty(), "{focus:?}");
+        io.confirm(id);
+        until_logged(&io, "apply").await;
+    }
+}
+
+#[tokio::test]
+async fn a_focused_page_waives_no_other_question() {
+    for chord in [
+        &["ctrl", "enter"][..],
+        &["shift", "enter"],
+        &["delete"],
+        &["ctrl", "w"],
+    ] {
+        let io = Arc::new(Harness::default());
+        *io.focus.lock().unwrap() = Some(FocusKind::Page);
+        let control = io.start().await;
+        control.observe(CaptureRequest::default()).await.unwrap();
+        review(&control, press(chord)).await;
+        assert!(io.applied.lock().unwrap().is_empty(), "{chord:?}");
+    }
+    let io = Arc::new(Harness::default());
+    *io.focus.lock().unwrap() = Some(FocusKind::Page);
+    let mut config = config();
+    config.execution_mode = ExecutionMode::StepConfirm;
+    let control = io.start_with_config(config).await;
+    control.observe(CaptureRequest::default()).await.unwrap();
+    review(&control, press(&["Enter"])).await;
+    assert!(io.applied.lock().unwrap().is_empty());
 }

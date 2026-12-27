@@ -83,6 +83,8 @@ pub struct Harness {
     /// The accessible name under every point. Empty makes the lookup fail.
     pub label: Mutex<Option<String>>,
     pub labelled: Mutex<Vec<(i32, i32)>>,
+    /// What has the keyboard focus. None makes the lookup fail.
+    pub focus: Mutex<Option<FocusKind>>,
     pub fail_capture: AtomicBool,
     /// The app that the next click brings to the front, and the one there now.
     pub opens: Mutex<Option<String>>,
@@ -224,6 +226,11 @@ impl DesktopBackend for Harness {
                 label => Ok(label),
             }
         })
+    }
+
+    fn focus_kind(&self) -> BoxFuture<'_, Result<FocusKind, DesktopError>> {
+        let kind = *self.focus.lock().unwrap();
+        Box::pin(async move { kind.ok_or_else(|| DesktopError::Backend("focus".into())) })
     }
 
     fn shares_mouse(&self) -> bool {

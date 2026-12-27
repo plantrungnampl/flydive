@@ -451,6 +451,12 @@ pub(super) fn single_backspace(update: &Update) -> bool {
     matches!(update, Update::Ready(Action::Key { chord }) if matches!(chord.as_slice(), [key] if key.eq_ignore_ascii_case("backspace")))
 }
 
+/// Enter alone. With a modifier it can mean "send" outside a text field too.
+pub(super) fn plain_enter(chord: &[String]) -> bool {
+    matches!(chord, [key]
+        if matches!(key.to_ascii_lowercase().as_str(), "enter" | "return" | "kp_enter"))
+}
+
 fn printable(key: &str) -> bool {
     key.eq_ignore_ascii_case("space")
         || (key.chars().count() == 1 && !key.starts_with(char::is_control))
@@ -968,8 +974,7 @@ pub(super) fn recheck(
         }
         // Without a spatial pin, the wider caret exception is specific to
         // plain Enter. It must not extend to destructive key combinations.
-        ResolvedStep::Key { chord } => matches!(chord.as_slice(), [key]
-            if matches!(key.to_ascii_lowercase().as_str(), "enter" | "return" | "kp_enter")),
+        ResolvedStep::Key { chord } => plain_enter(chord),
         _ => false,
     };
     // Quartz projects a spanning window using one display's scale, which

@@ -5,7 +5,7 @@ use futures::future::BoxFuture;
 use serde::{Deserialize, Serialize};
 use tokio::{sync::Mutex, time::Instant};
 
-use super::{DesktopError, FocusedInput, Rect, WindowIdentity};
+use super::{DesktopError, FocusKind, FocusedInput, Rect, WindowIdentity};
 use crate::{
     decimal,
     subprocess::STATELESS_TIMEOUT,
@@ -122,6 +122,10 @@ pub struct SnapshotLimits {
     pub timeout: Duration,
 }
 
+/// A browser answers slowly while it builds its accessibility tree, and the
+/// focus is read twice. When the time is up, the user is asked.
+pub const FOCUS_TIMEOUT: Duration = Duration::from_millis(1500);
+
 /// Adapters must yield during native calls, use independent workers for the
 /// two methods and apply protection before returning flat snapshot nodes.
 /// Check application identity before traversal. Determine protection before
@@ -142,6 +146,10 @@ pub trait SemanticProvider: Send + Sync {
     /// The name of the control at a physical pixel, never of a text field.
     fn label_at(&self, _: (i32, i32)) -> BoxFuture<'_, Result<Option<String>, DesktopError>> {
         Box::pin(async { Ok(None) })
+    }
+    /// What the keyboard focus is on. It may take `FOCUS_TIMEOUT`.
+    fn focus_kind(&self) -> BoxFuture<'_, Result<FocusKind, DesktopError>> {
+        Box::pin(async { Ok(FocusKind::Unknown) })
     }
     /// Press the button or other simple control at a physical pixel of this
     /// top-level window. False when there is none and nothing was pressed.
@@ -354,6 +362,7 @@ pub struct SemanticCoordinator {
     /// A slow position query must never hold back the password check.
     position: Capacity,
     label: Capacity,
+    focus: Capacity,
 }
 
 impl SemanticCoordinator {
@@ -364,6 +373,7 @@ impl SemanticCoordinator {
             entry: Capacity::default(),
             position: Capacity::default(),
             label: Capacity::default(),
+            focus: Capacity::default(),
         }
     }
 
@@ -446,6 +456,10 @@ impl SemanticProvider for SemanticCoordinator {
             self.label
                 .run(2 * STATELESS_TIMEOUT, move || self.provider.label_at(point)),
         )
+    }
+
+    fn focus_kind(&self) -> BoxFuture<'_, Result<FocusKind, DesktopError>> {
+        Box::pin(self.focus.run(FOCUS_TIMEOUT, || self.provider.focus_kind()))
     }
 
     fn press_at(

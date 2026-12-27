@@ -1727,7 +1727,7 @@ mod native_contract {
             System::LibraryLoader::GetModuleHandleW,
             UI::{
                 HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext},
-                Input::KeyboardAndMouse::{GetAsyncKeyState, SetFocus, VK_LBUTTON, VK_SHIFT},
+                Input::KeyboardAndMouse::*,
                 WindowsAndMessaging::*,
             },
         },
@@ -2670,6 +2670,228 @@ mod native_contract {
             thread.join().unwrap();
             assert_eq!(reply, expected, "{text}");
         }
+    }
+
+    struct Browser {
+        process: std::process::Child,
+        title: String,
+        _profile: tempfile::TempDir,
+    }
+
+    impl Browser {
+        /// A new process and profile, so that its accessibility tree is cold.
+        async fn open(address: &str, title: &str) -> Self {
+            let program = std::env::var("FLYDIVE_TEST_BROWSER")
+                .unwrap_or(r"C:\Program Files\Google\Chrome\Application\chrome.exe".into());
+            let profile = tempfile::tempdir().unwrap();
+            let process = std::process::Command::new(program)
+                .arg(format!("--user-data-dir={}", profile.path().display()))
+                .args(["--no-first-run", "--no-default-browser-check"])
+                .args(["--start-maximized", address])
+                .spawn()
+                .unwrap();
+            let mut browser = Self {
+                process,
+                title: String::new(),
+                _profile: profile,
+            };
+            for _ in 0..300 {
+                sleep(Duration::from_millis(100)).await;
+                browser.title = foreground_title();
+                if browser.title.contains(title) {
+                    return browser;
+                }
+            }
+            panic!("no page in front, but {:?}", browser.title);
+        }
+    }
+
+    impl Drop for Browser {
+        fn drop(&mut self) {
+            let _ = self.process.kill();
+            let _ = self.process.wait();
+        }
+    }
+
+    fn foreground_title() -> String {
+        let mut title = [0u16; 256];
+        let length = unsafe {
+            GetWindowTextW(
+                GetForegroundWindow(),
+                title.as_mut_ptr(),
+                title.len() as i32,
+            )
+        };
+        String::from_utf16_lossy(&title[..length.max(0) as usize])
+    }
+
+    /// The first answer comes from a cold browser. A later one can only be
+    /// better known, so wait for it to settle.
+    async fn focus_kinds() -> (Value, Value) {
+        let ask = || uia_query(HelperKind::SemanticEntry, json!("FocusKind"));
+        let started = std::time::Instant::now();
+        let first = ask().await;
+        eprintln!("first {first} after {:?}", started.elapsed());
+        let mut last = first.clone();
+        for _ in 0..3 {
+            sleep(Duration::from_millis(500)).await;
+            let started = std::time::Instant::now();
+            last = ask().await;
+            eprintln!("then {last} after {:?}", started.elapsed());
+        }
+        (first, last)
+    }
+
+    #[tokio::test]
+    #[ignore = "opens a browser on an interactive Windows desktop"]
+    async fn enter_is_harmless_only_when_a_web_page_itself_has_the_focus() {
+        let folder = tempfile::tempdir().unwrap();
+        let focus = "<script>document.querySelector('#it').focus()</script>";
+        let mut wrong = Vec::new();
+        let modal = "position:fixed;left:30%;top:30%;width:40%;height:40%";
+        for (name, body, harmless) in [
+            ("nothing", "<p>Only text</p>", true),
+            (
+                "board",
+                "<div id=it tabindex=0><canvas width=300 height=200></canvas><input></div>",
+                true,
+            ),
+            (
+                "board with a panel",
+                "<div id=it tabindex=0 style='height:90vh'><div role=dialog style='width:40px'>Red</div></div>",
+                true,
+            ),
+            (
+                "board with a dialog",
+                &format!(
+                    "<div id=it tabindex=0 style='height:90vh'><div role=dialog style='{modal}'>Send?</div></div>"
+                ),
+                false,
+            ),
+            ("search", "<input id=it type=search>", false),
+            ("password", "<input id=it type=password>", false),
+            (
+                "form",
+                "<form><textarea id=it></textarea><button>OK</button></form>",
+                false,
+            ),
+            ("chat", "<div id=it contenteditable>Hello</div>", false),
+            ("empty chat", "<div id=it contenteditable></div>", false),
+            (
+                "plain chat",
+                "<div id=it contenteditable=plaintext-only><p>Hello</p></div>",
+                false,
+            ),
+            (
+                "chat with a role",
+                "<div id=it role=textbox tabindex=0>Hello</div>",
+                false,
+            ),
+            (
+                "page editor",
+                "<script>document.designMode='on'</script><p>Hello</p>",
+                false,
+            ),
+            (
+                "editor in a frame",
+                "<iframe id=it srcdoc='<body contenteditable>Hello</body>'></iframe>",
+                false,
+            ),
+            (
+                "field in a frame",
+                "<iframe srcdoc='<input id=f><script>f.focus()</script>'></iframe>",
+                false,
+            ),
+            ("button", "<button id=it>Send</button>", false),
+            ("link", "<a id=it href=x>Send</a>", false),
+            (
+                "plain button",
+                "<div id=it tabindex=0 onclick='send()'>Send</div>",
+                false,
+            ),
+            ("remote screen", "<canvas id=it tabindex=0></canvas>", false),
+            (
+                "dialog",
+                "<div role=dialog id=it tabindex=-1>Send it?<button>Yes</button></div>",
+                false,
+            ),
+            (
+                "area in a dialog",
+                "<div role=dialog><div id=it tabindex=0>Send it?</div></div>",
+                false,
+            ),
+            (
+                "dialog without focus",
+                "<div id=it tabindex=0>Page</div><div role=alertdialog>Send?</div>",
+                false,
+            ),
+            (
+                "modal without focus",
+                "<dialog id=d>Send?</dialog><script>d.showModal();document.activeElement.blur()</script>",
+                false,
+            ),
+        ] {
+            eprintln!("== {name}");
+            let title = format!("flydive {name}");
+            let file = folder
+                .path()
+                .join(format!("{}.html", name.replace(' ', "-")));
+            let script = if body.contains("id=it") { focus } else { "" };
+            std::fs::write(
+                &file,
+                format!("<!doctype html><title>{title}</title><body>{body}{script}"),
+            )
+            .unwrap();
+            let address = format!("file:///{}", file.display().to_string().replace('\\', "/"));
+            let _browser = Browser::open(&address, &title).await;
+            let (first, last) = focus_kinds().await;
+            let page = json!({"Focus": "page"});
+            if (last == page) != harmless || (first == page && !harmless) {
+                wrong.push((name, first, last));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    #[tokio::test]
+    #[ignore = "opens excalidraw.com in a browser on an interactive Windows desktop"]
+    async fn enter_is_harmless_while_drawing_in_excalidraw() {
+        let _browser = Browser::open("https://excalidraw.com", "Excalidraw").await;
+        sleep(Duration::from_secs(5)).await;
+        let page = json!({"Focus": "page"});
+        assert_eq!(focus_kinds().await.1, page, "after loading");
+        let press = |key: u16, up| unsafe {
+            keybd_event(key as u8, 0, if up { KEYEVENTF_KEYUP } else { 0 }, 0)
+        };
+        let point = |x, y| async move {
+            unsafe { SetCursorPos(x, y) };
+            sleep(Duration::from_millis(100)).await;
+            unsafe { mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0) };
+            sleep(Duration::from_millis(50)).await;
+            unsafe { mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0) };
+            sleep(Duration::from_millis(400)).await;
+        };
+        let tap = |key: u16| async move {
+            press(key, false);
+            press(key, true);
+            sleep(Duration::from_millis(300)).await;
+        };
+        // A line with several points stays open until Enter, as in a roof.
+        tap(u16::from(b'L')).await;
+        for (x, y) in [(500, 500), (600, 400), (700, 500)] {
+            point(x, y).await;
+        }
+        assert_eq!(focus_kinds().await.1, page, "in the middle of a line");
+        tap(VK_RETURN).await;
+        assert_eq!(focus_kinds().await.1, page, "after the line");
+        // Text on the board is a field, where Enter starts a new line.
+        tap(u16::from(b'T')).await;
+        point(500, 600).await;
+        assert_eq!(
+            focus_kinds().await.1,
+            json!({"Focus": "field"}),
+            "in a text"
+        );
     }
 
     #[tokio::test]
