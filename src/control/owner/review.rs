@@ -230,7 +230,12 @@ impl Owner {
         work.capture_request = self.target_capture(&reply);
         let timeout = self.config.review_timeout;
         let mut details = gate::details(&update, application);
-        Arc::make_mut(&mut details).again = self.reconfirmed > 0;
+        let shown = Arc::make_mut(&mut details);
+        shown.again = self.reconfirmed > 0;
+        // "Click 52%, 34%" does not say what the user is asked to approve.
+        if let Some(name) = self.attempt.as_ref().and_then(|a| a.control.get()) {
+            shown.target = Some(name.clone());
+        }
         let prompt = ReviewPrompt {
             presentation_id,
             review_id,

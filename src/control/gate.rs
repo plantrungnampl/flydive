@@ -325,7 +325,8 @@ pub(crate) fn vietnamese_risk(text: &str, extra: &[&str]) -> bool {
         .any(|risk| risk.len() > 1 || !harmless.iter().any(|span| span.contains(&risk.start)))
 }
 
-/// Discarding a draft or changes. "Hủy", "Hủy bỏ" and "取消" alone mean Cancel.
+/// Discarding a draft or changes, also by closing without saving them. "Hủy",
+/// "Hủy bỏ" and "取消" alone mean Cancel.
 const DISCARDS: &[&str] = &[
     "discard",
     "discarded",
@@ -335,8 +336,22 @@ const DISCARDS: &[&str] = &[
     "huỷ bản nháp",
     "bỏ thư nháp",
     "bỏ bản nháp",
+    "don t save",
+    "dont save",
+    "do not save",
+    "without saving",
+    "không lưu",
 ];
-const CHINESE_DISCARDS: &[&str] = &["放弃", "放棄", "丢弃", "丟棄", "舍弃", "捨棄"];
+const CHINESE_DISCARDS: &[&str] = &[
+    "放弃",
+    "放棄",
+    "丢弃",
+    "丟棄",
+    "舍弃",
+    "捨棄",
+    "不保存",
+    "不儲存",
+];
 
 /// Lowercase words, each with a space on both sides.
 fn spaced(text: &str) -> String {
@@ -355,11 +370,141 @@ fn has_phrase(spaced: &str, phrases: &[&str]) -> bool {
 }
 
 fn discards(text: &str) -> bool {
+    // "&" underlines a letter, also inside a word.
+    let text = &text.replace('&', "");
     CHINESE_DISCARDS.iter().any(|word| text.contains(word)) || has_phrase(&spaced(text), DISCARDS)
 }
 
+/// A dialog that asks whether to save before something closes.
+fn asks_to_save(text: &str) -> bool {
+    [
+        "保存更改",
+        "是否保存",
+        "要保存",
+        "儲存變更",
+        "是否儲存",
+        "要儲存",
+    ]
+    .iter()
+    .any(|word| text.contains(word))
+        || has_phrase(
+            &spaced(text),
+            &[
+                "save changes",
+                "save your changes",
+                "save the changes",
+                "save your work",
+                "want to save",
+                "lưu thay đổi",
+                "lưu các thay đổi",
+                "lưu những thay đổi",
+                "muốn lưu",
+            ],
+        )
+}
+
+/// A button that says no. In a dialog that asks whether to save, it throws the
+/// work away.
+fn declines(label: &str) -> bool {
+    label.lines().any(|line| {
+        let line = line.replace('&', "");
+        let name = spaced(line.split(['(', '（']).next().unwrap_or_default());
+        matches!(name.trim(), "no" | "không" | "否")
+    })
+}
+
+/// Whether this button can lose something, depending on the dialog it is in.
+pub(super) fn needs_dialog(label: &str) -> bool {
+    accepts(label) || declines(label)
+}
+
+/// Whether this button loses something in this dialog.
+pub(super) fn answer_loses(label: &str, dialog: &FocusedDialog) -> bool {
+    (accepts(label) && loses(&dialog.text)) || (declines(label) && asks_to_save(&dialog.text))
+}
+
+/// A control that closes a tab or a window, by its own name or because the
+/// platform says so. Anything longer that only mentions it, such as a search
+/// result, starts with another word.
+pub(super) fn closes(label: &str) -> bool {
+    const CLOSE: &[&str] = &[
+        "close",
+        "đóng",
+        "cerrar",
+        "fechar",
+        "закрыть",
+        "schließen",
+        "fermer",
+    ];
+    const WHAT: &[&str] = &[
+        "tab",
+        "tabs",
+        "window",
+        "windows",
+        "all",
+        "others",
+        "group",
+        "thẻ",
+        "cửa sổ",
+        "tất cả",
+        "nhóm",
+        "pestaña",
+        "pestañas",
+        "ventana",
+        "ventanas",
+        "guia",
+        "guias",
+        "janela",
+        "janelas",
+        "вкладку",
+        "вкладки",
+        "окно",
+        "окна",
+        "fenster",
+        "onglet",
+        "onglets",
+        "fenêtre",
+    ];
+    label.lines().any(|line| {
+        let name = spaced(&line.replace('&', ""));
+        let words = name.split_whitespace().collect::<Vec<_>>();
+        // German puts the verb last.
+        let verb = [words.first(), words.last()]
+            .into_iter()
+            .flatten()
+            .any(|word| CLOSE.contains(word));
+        (verb && has_phrase(&name, WHAT))
+            || matches!(name.trim(), "exit" | "quit" | "thoát")
+            || (["关闭", "關閉", "閉じる", "닫기"]
+                .iter()
+                .any(|word| line.contains(word))
+                && [
+                    "标签",
+                    "標籤",
+                    "分頁",
+                    "分页",
+                    "窗口",
+                    "視窗",
+                    "全部",
+                    "所有",
+                    "其他",
+                    "タブ",
+                    "ウィンドウ",
+                    "탭",
+                    "창",
+                ]
+                .iter()
+                .any(|word| line.contains(word)))
+    })
+}
+
+/// The point is on a tab, which the platform says in a line of its own.
+pub(super) fn on_tab(label: &str) -> bool {
+    label.lines().any(|line| line == crate::desktop::LABEL_TAB)
+}
+
 /// A dialog that says this asks whether to delete or discard something.
-pub(super) fn loses(text: &str) -> bool {
+fn loses(text: &str) -> bool {
     discards(text)
         || ["删除", "刪除", "移除", "清空"]
             .iter()
@@ -408,17 +553,17 @@ pub(super) fn accepts(label: &str) -> bool {
     })
 }
 
-/// A click on a described control, whose place is not known yet.
-pub(super) fn accepting_query(update: &Update) -> bool {
+/// The name in a click on a described control, whose place is not known yet.
+pub(super) fn clicked_name(update: &Update) -> Option<&str> {
     match update {
         Update::Ready(Action::Click {
             target: Target::Query(label),
             ..
-        }) => accepts(label),
-        Update::SemanticAction { intent, target, .. } => {
-            intent.eq_ignore_ascii_case("click") && accepts(target)
+        }) => Some(label),
+        Update::SemanticAction { intent, target, .. } if intent.eq_ignore_ascii_case("click") => {
+            Some(target)
         }
-        _ => false,
+        _ => None,
     }
 }
 
@@ -444,7 +589,8 @@ pub(super) fn typed(update: &Update) -> Option<(&str, bool)> {
 }
 
 /// In a dialog, Space presses the focused button and a letter the button that
-/// it is underlined in. Only "n" is known to say no.
+/// it is underlined in. "n" says no, which loses something only where the
+/// question is whether to save.
 pub(super) fn typing_accepts(update: &Update, dialog: &FocusedDialog) -> bool {
     let Some((text, alt)) = typed(update) else {
         return false;
@@ -452,13 +598,15 @@ pub(super) fn typing_accepts(update: &Update, dialog: &FocusedDialog) -> bool {
     if dialog.field && !alt {
         return false;
     }
+    let (loss, save) = (loses(&dialog.text), asks_to_save(&dialog.text));
     text.chars().any(|c| match c {
-        ' ' => dialog
-            .focus
-            .as_deref()
-            .is_none_or(|focus| focus.is_empty() || accepts(focus) || destructive(focus)),
-        'n' | 'N' => false,
-        c => c.is_alphanumeric(),
+        ' ' => dialog.focus.as_deref().map_or(loss, |focus| {
+            (loss && focus.is_empty())
+                || answer_loses(focus, dialog)
+                || ((loss || save) && destructive(focus))
+        }),
+        'n' | 'N' => save,
+        c => loss && c.is_alphanumeric(),
     })
 }
 
@@ -657,7 +805,7 @@ pub(super) fn requires_review(update: &Update) -> bool {
                 matches!(
                     *key,
                     "delete" | "del" | "backspace" | "enter" | "return" | "kp_enter"
-                ) || (command && matches!(*key, "w" | "q"))
+                ) || (command && matches!(*key, "w" | "q" | "f4"))
                     || (keys.contains(&"alt") && *key == "f4")
             })
         }
@@ -671,7 +819,7 @@ pub(super) fn requires_review(update: &Update) -> bool {
                 to: Target::Query(label),
                 ..
             },
-        ) => destructive(label),
+        ) => destructive(label) || closes(label),
         Update::SemanticAction {
             intent,
             target,
@@ -682,6 +830,7 @@ pub(super) fn requires_review(update: &Update) -> bool {
                 || shell(target)
                 || destructive(target)
                 || destructive(expected_effect)
+                || (intent.eq_ignore_ascii_case("click") && closes(target))
                 || (intent.eq_ignore_ascii_case("clipboard_paste") && has_control_key(target))
         }
         Update::Block(block) => block

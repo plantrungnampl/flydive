@@ -19,7 +19,8 @@ use crate::{
     control::EntryEvidenceRef,
     desktop::{
         DesktopError, EntryEvidence, EntryReason, EntrySource, EntryState, FocusKind,
-        FocusedDialog, FocusedInput, Rect, SemanticSnapshot, WindowIdentity,
+        FocusedDialog, FocusedInput, LABEL_CLOSES, LABEL_TAB, Rect, SemanticSnapshot,
+        WindowIdentity,
         semantic::{
             FOCUS_TIMEOUT, SemanticNode, SemanticProvider, SnapshotBuilder, SnapshotLimits,
         },
@@ -821,7 +822,16 @@ mod native {
                     ));
                 }
             }
+            if kind == UIA_TabItemControlTypeId {
+                names.push(LABEL_TAB.into());
+                break;
+            }
             if button {
+                if in_tab(&walker, &element)?
+                    || (kind == UIA_ButtonControlTypeId && win32::close_corner((point.x, point.y)))
+                {
+                    names.push(LABEL_CLOSES.into());
+                }
                 break;
             }
             match unsafe { walker.GetParentElement(&element) } {
@@ -830,6 +840,26 @@ mod native {
             }
         }
         Ok(Reply::Label((!names.is_empty()).then(|| names.join("\n"))))
+    }
+
+    /// Whether this button is part of a tab.
+    fn in_tab(
+        walker: &IUIAutomationTreeWalker,
+        button: &IUIAutomationElement,
+    ) -> Result<bool, EntryReason> {
+        const PARENTS: usize = 3;
+        let mut element = button.clone();
+        for _ in 0..PARENTS {
+            match unsafe { walker.GetParentElement(&element) } {
+                Ok(parent) => element = parent,
+                Err(_) => return Ok(false),
+            }
+            if unsafe { element.CurrentControlType() }.map_err(reason)? == UIA_TabItemControlTypeId
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Do what a left click on a simple control does. Anything where the exact

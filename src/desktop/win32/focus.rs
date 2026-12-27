@@ -15,9 +15,10 @@ use windows_sys::Win32::{
         GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
     },
     UI::WindowsAndMessaging::{
-        EnumWindows, GA_ROOT, GetAncestor, GetForegroundWindow, GetPropW, GetWindowRect,
-        GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow,
-        IsWindowVisible, SW_RESTORE, SetForegroundWindow, ShowWindowAsync, WindowFromPoint,
+        EnumWindows, GA_ROOT, GW_OWNER, GetAncestor, GetForegroundWindow, GetPropW, GetWindow,
+        GetWindowRect, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic,
+        IsWindow, IsWindowVisible, SW_RESTORE, SetForegroundWindow, ShowWindowAsync,
+        WindowFromPoint,
     },
 };
 
@@ -100,6 +101,25 @@ fn process_start(pid: u32) -> Option<String> {
 pub(super) fn hit((x, y): (i32, i32)) -> Option<WindowIdentity> {
     let child = unsafe { WindowFromPoint(POINT { x, y }) };
     identity(unsafe { GetAncestor(child, GA_ROOT) })
+}
+
+/// Whether a button at this pixel is the X of a main window: the last button in
+/// the top right corner, whoever draws it. A dialog has an owner and only
+/// disappears.
+pub(crate) fn close_corner((x, y): (i32, i32)) -> bool {
+    const WIDTH: f32 = 48.;
+    const HEIGHT: f32 = 40.;
+    let root = unsafe { GetAncestor(WindowFromPoint(POINT { x, y }), GA_ROOT) };
+    if root.is_null() || !unsafe { GetWindow(root, GW_OWNER) }.is_null() {
+        return false;
+    }
+    let Some(frame) = visible_frame(root) else {
+        return false;
+    };
+    let scale = super::scale_at((x, y));
+    let (right, top) = (frame.x.saturating_add_unsigned(frame.width), frame.y);
+    (0..=(WIDTH * scale) as i32).contains(&(right - x))
+        && (0..=(HEIGHT * scale) as i32).contains(&(y - top))
 }
 
 pub(crate) fn excluded_class(hwnd: HWND, apps: &[String]) -> bool {

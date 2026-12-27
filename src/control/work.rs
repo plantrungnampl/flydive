@@ -183,25 +183,32 @@ impl Work {
                 return Err(StaleTarget);
             }
             let name = node.name.as_deref();
-            review |= name.is_some_and(gate::destructive)
-                || (name.is_some_and(gate::accepts)
-                    && self
-                        .loss_dialog()
-                        .await
-                        .map_err(|_| StaleContext)?
-                        .is_some());
+            if let Some(name) = name {
+                review |= gate::destructive(name)
+                    || gate::closes(name)
+                    || self.answer_loses(name).await.map_err(|_| StaleContext)?;
+            }
         }
         Ok(review)
     }
 
-    /// The dialog in front, if it asks whether to delete or discard something.
-    /// A failed lookup changes nothing. Never log what it says.
-    pub(super) async fn loss_dialog(&self) -> Result<Option<FocusedDialog>, ControlError> {
+    /// Whether pressing this button deletes or discards something.
+    pub(super) async fn answer_loses(&self, label: &str) -> Result<bool, ControlError> {
+        Ok(gate::needs_dialog(label)
+            && self
+                .dialog()
+                .await?
+                .is_some_and(|dialog| gate::answer_loses(label, &dialog)))
+    }
+
+    /// The dialog in front. A failed lookup changes nothing. Never log what it
+    /// says.
+    pub(super) async fn dialog(&self) -> Result<Option<FocusedDialog>, ControlError> {
         if self.binding.kind != crate::surface::SurfaceKind::Native {
             return Ok(None);
         }
         match self.wait(self.desktop.focused_dialog()).await {
-            Ok(dialog) => Ok(dialog.filter(|dialog| gate::loses(&dialog.text))),
+            Ok(dialog) => Ok(dialog),
             Err(ControlError::Desktop(DesktopError::Cancelled)) => {
                 Err(DesktopError::Cancelled.into())
             }

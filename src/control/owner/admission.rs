@@ -1,6 +1,6 @@
 use super::{Action, ControlError, Duration, Reason, Target, Update, Work, gate};
 use crate::control::ExecutionMode;
-use crate::desktop::{DesktopError, FocusKind, TextEntryEvidence};
+use crate::desktop::{DesktopError, FocusKind, MouseButton, TextEntryEvidence};
 use crate::models::{
     ModelError, RiskEscalation, RiskInput,
     motor::{is_explicit, is_explicit_query, resolve_explicit},
@@ -165,6 +165,14 @@ impl SafetyAdmission {
         if work.binding.kind != crate::surface::SurfaceKind::Native {
             return Ok(false);
         }
+        // This closes a tab in a browser and in most editors.
+        let middle = matches!(
+            update,
+            Update::Ready(Action::Click {
+                button: MouseButton::Middle,
+                ..
+            })
+        );
         let screen = match &work.last {
             Some(frame) => frame.bounds,
             None => work.capture(work.capture_request.clone()).await?.bounds,
@@ -177,8 +185,14 @@ impl SafetyAdmission {
         };
         let code = match work.wait(work.desktop.label_at(pixel)).await {
             Ok(Some(label)) => {
-                return Ok(gate::destructive(&label)
-                    || (gate::accepts(&label) && work.loss_dialog().await?.is_some()));
+                let closes = gate::closes(&label) || (middle && gate::on_tab(&label));
+                if !closes && !gate::destructive(&label) && !work.answer_loses(&label).await? {
+                    return Ok(false);
+                }
+                if let (Some(attempt), Some(name)) = (&work.attempt, label.lines().next()) {
+                    let _ = attempt.control.set(name.to_owned());
+                }
+                return Ok(true);
             }
             Ok(None) => "no_name",
             Err(ControlError::Desktop(DesktopError::Cancelled)) => {
@@ -269,11 +283,11 @@ impl SafetyAdmission {
             work.entry = Some(work.wait(work.desktop.text_entry_evidence()).await?);
             accepts_loss = gate::typed(update).is_some()
                 && work
-                    .loss_dialog()
+                    .dialog()
                     .await?
                     .is_some_and(|dialog| gate::typing_accepts(update, &dialog));
-        } else if gate::accepting_query(update) {
-            accepts_loss = work.loss_dialog().await?.is_some();
+        } else if let Some(name) = gate::clicked_name(update) {
+            accepts_loss = work.answer_loses(name).await?;
         }
         let entry = &work.entry;
         let floor = if node_review

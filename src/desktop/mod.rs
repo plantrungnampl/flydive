@@ -136,6 +136,12 @@ pub(crate) const BROWSER_SHORTCUTS: (&str, [&str; 2], [&str; 2]) = if cfg!(targe
     ("Ctrl", ["Alt", "Left"], ["Alt", "Right"])
 };
 
+/// The control is the X of a tab or of a main window. Its own name often only
+/// says "Close", like the X of any pop-up in a web page.
+pub const LABEL_CLOSES: &str = "close window";
+/// The point is on a tab, but not on a button in it.
+pub const LABEL_TAB: &str = "tab item";
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TextEntryEvidence {
     Clear,
@@ -332,7 +338,8 @@ pub trait DesktopBackend: Send + Sync {
         Box::pin(async { Ok(TextEntryEvidence::Unavailable) })
     }
     /// The accessible name of the control at a physical pixel. None when it
-    /// has none, or when the platform cannot tell. Never log it.
+    /// has none, or when the platform cannot tell. Never log it. A line of its
+    /// own, `LABEL_CLOSES` or `LABEL_TAB`, says what the name does not.
     fn label_at(&self, _point: (i32, i32)) -> BoxFuture<'_, Result<Option<String>, DesktopError>> {
         Box::pin(async { Ok(None) })
     }

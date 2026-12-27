@@ -10564,6 +10564,100 @@ async fn declining_or_another_dialog_does_not_ask() {
     }
 }
 
+/// The user decides whether unsaved work may be lost.
+#[tokio::test]
+async fn closing_without_saving_asks() {
+    let update = || by_point().into_iter().next().unwrap();
+    for text in [
+        "Save your changes?",
+        "Do you want to save changes to Untitled?",
+        "Bạn có muốn lưu thay đổi không?",
+        "是否保存对文档的更改？",
+    ] {
+        for (label, expected) in [
+            ("No", true),
+            ("&No", true),
+            ("Không", true),
+            ("否(N)", true),
+            ("Don't save", true),
+            ("Don’t Save", true),
+            ("Do&n't Save", true),
+            ("Không lưu", true),
+            ("不保存", true),
+            ("Save", false),
+            ("Yes", false),
+            ("Cancel", false),
+        ] {
+            let found = asks(label, dialog(text, "", false), update()).await;
+            assert_eq!(found, expected, "{text} {label}");
+        }
+        for (update, focus, expected) in [
+            (press(&["n"]), "Save", true),
+            (press(&["alt", "n"]), "Save", true),
+            (press(&["space"]), "Don't save", true),
+            (press(&["space"]), "No", true),
+            (press(&["space"]), "Save", false),
+            (press(&["s"]), "Save", false),
+            (press(&["escape"]), "Save", false),
+        ] {
+            let found = asks("", dialog(text, focus, false), update.clone()).await;
+            assert_eq!(found, expected, "{text} {update:?} {focus}");
+        }
+    }
+}
+
+/// Edge closed every tab of the user from its tab menu, without a card.
+#[tokio::test]
+async fn closing_a_tab_or_a_window_asks_and_a_popup_does_not() {
+    let click = |button| {
+        Update::Ready(Action::Click {
+            target: Target::Point(NormPoint { x: 0.25, y: 0.75 }),
+            button,
+            count: 1,
+        })
+    };
+    for (label, expected) in [
+        ("Close tab\tCtrl+W", true),
+        ("Close other tabs", true),
+        ("Close tabs to the right", true),
+        ("Close window", true),
+        ("Close all windows", true),
+        ("Đóng thẻ", true),
+        ("Đóng các thẻ khác", true),
+        ("Đóng cửa sổ", true),
+        ("关闭其他标签页", true),
+        ("Tab schließen", true),
+        ("Close\nclose window", true),
+        ("Đóng\nclose window", true),
+        ("Close", false),
+        ("Đóng", false),
+        ("How to close all tabs in Edge", false),
+        ("New tab to the right", false),
+        ("Example\ntab item", false),
+    ] {
+        let found = asks(label, None, click(MouseButton::Left)).await;
+        assert_eq!(found, expected, "{label}");
+    }
+    assert!(asks("Example\ntab item", None, click(MouseButton::Middle)).await);
+    assert!(!asks("A link", None, click(MouseButton::Middle)).await);
+    assert!(asks("", None, query_click("Close other tabs")).await);
+    assert!(asks("", None, press(&["ctrl", "f4"])).await);
+}
+
+/// The card has to say what it is about to close.
+#[tokio::test]
+async fn the_card_for_a_risky_control_shows_its_name() {
+    let io = Arc::new(Harness::default());
+    *io.label.lock().unwrap() = Some("Close other tabs".into());
+    let control = io.start().await;
+    control.observe(CaptureRequest::default()).await.unwrap();
+    review(&control, by_point()[0].clone()).await;
+    assert_eq!(
+        io.last_review().details.target.as_deref(),
+        Some("Close other tabs")
+    );
+}
+
 #[tokio::test]
 async fn keys_that_accept_a_delete_dialog_ask() {
     let text = |text: &str| Update::Ready(Action::Text(text.into()));
@@ -10585,10 +10679,8 @@ async fn keys_that_accept_a_delete_dialog_ask() {
     ] {
         let found = asks("", dialog(LOSS, focus, field), update.clone()).await;
         assert_eq!(found, expected, "{update:?} {focus:?} {field}");
-        // The same keys are ordinary anywhere else.
-        for other in [None, dialog("Save your changes?", focus, field)] {
-            assert!(!asks("", other, update.clone()).await, "{update:?}");
-        }
+        // The same keys are ordinary where no dialog is open.
+        assert!(!asks("", None, update.clone()).await, "{update:?}");
     }
 }
 
