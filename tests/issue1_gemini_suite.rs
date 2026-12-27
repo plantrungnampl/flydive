@@ -1005,6 +1005,48 @@ async fn an_unconfirmed_step_leaves_gemini_with_the_current_screen() {
     owner.stop().await.unwrap();
 }
 
+/// Gemini once answered a refused step with "now I will start drawing" and
+/// ended its turn, which counted as a finished request.
+#[tokio::test]
+async fn a_turn_that_ends_on_an_outdated_step_is_continued_once() {
+    let (listener, inner) = adapter().await;
+    let (brain, mut observed) = observe_brain(inner);
+    let (io, owner, mut ws) = duplex_with_adapter(&listener, brain).await;
+    let click = |id: &str| json!({"id":id,"name":"click","args":{"target":{"point":{"x":0.2,"y":0.4}},"count":1}});
+    // The first click brings a new frame, so the second one is outdated.
+    send(
+        &mut ws,
+        json!({"toolCall":{"functionCalls":[click("landed"), click("outdated")]}}),
+    )
+    .await;
+    let mut answers = vec![];
+    while answers.len() < 2 {
+        let packet = receive(&mut ws).await;
+        if let Some(list) = packet["toolResponse"]["functionResponses"].as_array() {
+            answers.extend(list.clone());
+        }
+    }
+    let refused = &answers[1]["response"]["result"];
+    assert_eq!(refused["reason"], "Stale observation", "{answers:?}");
+    let clicks = io.applied.lock().unwrap().len();
+    let done = json!({"serverContent":{"turnComplete":true}});
+    send(&mut ws, done.clone()).await;
+    let reminder = loop {
+        let packet = receive(&mut ws).await;
+        if packet["realtimeInput"]["video"].is_null() {
+            break packet;
+        }
+    };
+    let text = reminder["realtimeInput"]["text"].as_str().unwrap();
+    assert!(text.contains("continue with it now"), "{text}");
+    // Only once: a second end is the end, and nothing was repeated.
+    send(&mut ws, done).await;
+    while observed_event(&mut observed).await != BrainEvent::Finished {}
+    assert!(timeout(Duration::from_millis(80), ws.next()).await.is_err());
+    assert_eq!(io.applied.lock().unwrap().len(), clicks);
+    owner.stop().await.unwrap();
+}
+
 #[tokio::test]
 async fn live_visual_timeout_reports_the_settled_click_without_a_second_dispatch() {
     let (listener, inner) = adapter().await;

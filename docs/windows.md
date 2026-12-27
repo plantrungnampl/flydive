@@ -69,7 +69,7 @@ Windows shows an administrator prompt (UAC) on a separate secure desktop. No nor
 
 ## Native `open_url` (`ShellExecuteExW`)
 
-`open_url` invokes `ShellExecuteExW` directly (`src/desktop/win32/launcher.rs`) instead of spawning a shell script, allowing clean launch and foreground activation of the registered default handler without shell quoting hazards.
+`open_url` invokes `ShellExecuteExW` directly (`src/desktop/win32/launcher.rs`) instead of spawning a shell script, allowing clean launch and foreground activation of the registered default handler without shell quoting hazards. FlyDive then waits up to 1.5 seconds for the browser to come to the front before it takes the next screenshot.
 
 ## UTF-8 BOM preservation in `flydive connect`
 

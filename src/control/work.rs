@@ -1071,7 +1071,7 @@ impl Work {
                         };
                         // Already sent, so running out of time here must not
                         // report a failure that invites a second dispatch.
-                        if cfg!(target_os = "macos")
+                        if (cfg!(target_os = "macos") || (cfg!(windows) && name == "open_url"))
                             && native::settle_foreground(self, &before, SETTLE_OPEN)
                                 .await
                                 .is_err()

@@ -241,6 +241,14 @@ impl DesktopBackend for Harness {
         Box::pin(async { Ok(self.entry.clone().unwrap_or(TextEntryEvidence::Clear)) })
     }
 
+    fn open_url<'a>(
+        &'a self,
+        _: &'a str,
+        _: CancellationToken,
+    ) -> BoxFuture<'a, Result<flydive::control::DispatchDisposition, DesktopError>> {
+        Box::pin(async { Ok(flydive::control::DispatchDisposition::Dispatched) })
+    }
+
     fn preflight<'a>(&'a self, pin: &'a TargetBinding) -> BoxFuture<'a, CheckResult> {
         self.probes.lock().unwrap().push(pin.anchor);
         Box::pin(std::future::ready(
