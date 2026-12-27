@@ -105,6 +105,7 @@ pub enum StepFault {
     InvalidRequest,
     Cancelled,
     DesktopUnavailable,
+    PressUnconfirmed,
     DesktopError,
     OverlayError,
     ModelError,
@@ -169,6 +170,9 @@ impl StepFailure {
                 F::InvalidRequest => "The request was not valid",
                 F::Cancelled => "It was cancelled while running",
                 F::DesktopUnavailable => "The desktop could not be reached",
+                F::PressUnconfirmed => {
+                    "The control did not confirm the press, which may have worked"
+                }
                 F::DesktopError => "The system reported an error",
                 F::OverlayError => "The overlay could not be drawn",
                 F::ModelError => "A model request failed",

@@ -437,7 +437,7 @@ fn only_windows_that_take_mouse_messages_are_sent_them() {
             "CabinetWClass",
             Automation,
         ),
-        ("MSTaskSwWClass", "Shell_TrayWnd", Shell),
+        ("MSTaskSwWClass", "Shell_TrayWnd", System),
         ("UnityWndClass", "UnityWndClass", System),
     ] {
         assert_eq!(mouse_input(hit, root), expected, "{hit}");

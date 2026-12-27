@@ -454,22 +454,27 @@ mod launch {
                 update: launch,
             })
             .unwrap();
-            feedback(3).await;
-            assert!(matches!(&io.brain_inputs.lock().unwrap()[2],
-                BrainInput::ToolResult { result: ResultMsg::AppliedUnverified { receipt, reason }, .. }
-                if receipt.observation_id == first && reason.contains("0x20")));
-            let mut refresh = envelope(&control.status().await.unwrap());
-            assert_eq!(refresh.observation_id, None);
-            refresh.observation_id = Some(first);
+            feedback(4).await;
+            // The launch was not confirmed, so the model gets a new frame to
+            // look at. It never keeps the one from before the launch.
+            let refresh = envelope(&control.status().await.unwrap());
+            let shown = refresh.observation_id.unwrap();
+            assert!(shown > first);
+            assert!(matches!(&io.brain_inputs.lock().unwrap()[2..],
+                [BrainInput::ToolResult { result: ResultMsg::AppliedUnverified { receipt, reason }, .. },
+                 BrainInput::Observation { observation, .. }]
+                if receipt.observation_id == first && reason.contains("0x20")
+                    && observation.observation_id == shown
+                    && observation.captured_at >= receipt.completed_at));
             tx.unbounded_send(BrainEvent::Update {
                 envelope: refresh,
                 update: Update::Ready(Action::Inspect { target: None }),
             })
             .unwrap();
-            feedback(5).await;
+            feedback(6).await;
             let current = control.status().await.unwrap().observation_id.unwrap();
-            assert!(current > first);
-            assert!(matches!(&io.brain_inputs.lock().unwrap()[3..],
+            assert!(current > shown);
+            assert!(matches!(&io.brain_inputs.lock().unwrap()[4..],
                 [BrainInput::ToolResult { result: ResultMsg::Executed { receipt, .. }, .. },
                  BrainInput::Observation { observation, .. }]
                 if receipt.observation_id == current && observation.observation_id == current));
@@ -507,6 +512,8 @@ mod launch {
             match case {
                 Case::WrongWindow => {
                     assert!(reason.contains("deadline"), "{reason}");
+                    let current = control.status().await.unwrap().observation_id;
+                    assert!(current.unwrap() > before.observation_id);
                     assert!(receipt.completed_at.elapsed() < Duration::from_secs(6));
                 }
                 Case::Takeover | Case::Interrupted => {
@@ -546,7 +553,7 @@ mod launch {
     }
 
     #[tokio::test]
-    async fn brain_inspects_with_the_opening_id_after_unverified_launch_without_replay() {
+    async fn brain_gets_a_new_frame_after_unverified_launch_without_replay() {
         exercise(Case::BrainRecovery).await;
     }
 

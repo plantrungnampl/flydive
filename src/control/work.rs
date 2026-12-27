@@ -1083,15 +1083,25 @@ impl Work {
                                 cap.source == InterventionSource::Win32LowLevelHook
                             });
                         if name == "launch_app" && win32 {
+                            // Its shorter deadline must not cancel the whole step.
+                            let ctx = self.ctx.clone();
+                            self.ctx.cancellation_token = ctx.cancellation_token.child_token();
                             let result = native::reconcile_foreground(self, &target, receipt).await;
-                            return Ok(match result {
-                                Ok(evidence) => ResultMsg::Verified(evidence),
-                                Err(error) => ResultMsg::AppliedUnverified {
-                                    receipt,
-                                    reason: format!(
-                                        "Launch dispatched. Foreground unverified: {error}"
-                                    ),
-                                },
+                            self.ctx = ctx;
+                            let error = match result {
+                                Ok(evidence) => return Ok(ResultMsg::Verified(evidence)),
+                                Err(error) => error,
+                            };
+                            // The app may be on the screen anyway. Without a new
+                            // frame the model would have to continue blind.
+                            if self.capture(self.capture_request.clone()).await.is_err() {
+                                tracing::warn!(target: "flydive::control", "capture_after_launch_failed");
+                            }
+                            return Ok(ResultMsg::AppliedUnverified {
+                                receipt,
+                                reason: format!(
+                                    "Launch dispatched. Foreground unverified: {error}"
+                                ),
                             });
                         }
                         (receipt, None)

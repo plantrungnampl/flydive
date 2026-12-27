@@ -1400,6 +1400,7 @@ fn failure_code(result: &Result<ResultMsg, ControlError>) -> StepFailure {
             DesktopError::StaleObservation(_) => F::StaleObservation,
             DesktopError::InvalidInput(_) => F::InvalidRequest,
             DesktopError::Cancelled => F::Cancelled,
+            DesktopError::Unconfirmed => F::PressUnconfirmed,
             DesktopError::Backend(_) => F::DesktopError,
         },
         Err(ControlError::Overlay(_)) => F::OverlayError,

@@ -238,9 +238,7 @@ impl SemanticProvider for Client {
                 Err(HelperError::ContainmentUnavailable) => Ok(false),
                 // Pressing again could be worse than a press that got lost, so
                 // the step fails and the Brain looks at the screen first.
-                Ok(_) | Err(_) => Err(DesktopError::Backend(
-                    "The control did not confirm the press. It may have worked".into(),
-                )),
+                Ok(_) | Err(_) => Err(DesktopError::Unconfirmed),
             }
         })
     }

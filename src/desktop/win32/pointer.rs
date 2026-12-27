@@ -458,11 +458,8 @@ impl Pointer {
     pub(super) fn pressable(&self, point: (i32, i32)) -> Option<usize> {
         let _pixels = PhysicalPixels::enter().ok()?;
         let target = under(point)?;
-        let ready = match target.input {
-            MouseInput::Shell => true,
-            MouseInput::Automation => target.root == unsafe { GetForegroundWindow() },
-            MouseInput::Messages | MouseInput::System => false,
-        };
+        let ready = target.input == MouseInput::Automation
+            && target.root == unsafe { GetForegroundWindow() };
         // A modifier changes what a click means. Automation cannot say so.
         (ready
             && ![VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN]
