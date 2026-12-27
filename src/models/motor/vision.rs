@@ -172,10 +172,17 @@ impl Http {
 
 pub fn parse_json(text: &str) -> Result<Value, ModelError> {
     let text = text.trim();
-    let text = text
-        .strip_prefix("<think>")
-        .and_then(|body| body.split_once("</think>"))
-        .map_or(text, |(_, answer)| answer.trim_start());
+    let text = match text.split_once("</think>") {
+        // Some chat templates put the opening tag in the prompt, so only the
+        // closing one comes back. JSON that quotes the tag is not reasoning.
+        Some((thought, answer))
+            if thought.starts_with("<think>")
+                || !(thought.contains("<think>") || text.starts_with(['{', '[', '`'])) =>
+        {
+            answer.trim_start()
+        }
+        _ => text,
+    };
     let text = text
         .strip_prefix("```json")
         .or_else(|| text.strip_prefix("```"))

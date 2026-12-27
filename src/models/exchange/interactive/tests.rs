@@ -207,6 +207,33 @@ fn coalescing_only_slows_the_recipient_that_dropped_a_frame() {
     );
 }
 
+/// The owner sends the screen of a step right behind its result. Encoded before
+/// that result is handled, it would not count as delivered and be dropped.
+#[test]
+fn the_screen_behind_an_unhandled_result_is_kept_for_it() {
+    let mut session = Session {
+        capabilities: InteractiveCapabilities {
+            vision: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    session.deferred_tools.push_back((
+        "c".into(),
+        ResultMsg::Nack {
+            reason: "Stale observation".into(),
+            current_generation: 1,
+            current_revision: 7,
+        },
+    ));
+    session.queue_frame(observation(2, 40), 7);
+    session.admit_latest(1280);
+    assert!(session.encoding.is_empty() && session.latest.is_some());
+    session.deferred_tools.clear();
+    session.admit_latest(1280);
+    assert!(!session.encoding.is_empty() && session.latest.is_none());
+}
+
 #[tokio::test]
 async fn retirement_notifies_owner_before_a_stalled_cancel_write() {
     let stalled = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -248,12 +275,12 @@ fn execution_receipt_is_not_post_action_evidence() {
         before: Some(1),
         completed: Some(after),
     };
-    assert!(!target.accepts(&observation(1, 0)));
+    assert!(!target.accepts(&observation(1, 0), 0));
     let mut frame = observation(2, 0);
     frame.captured_at = after - Duration::from_millis(1);
-    assert!(!target.accepts(&frame));
+    assert!(!target.accepts(&frame, 0));
     frame.captured_at = after;
-    assert!(target.accepts(&frame));
+    assert!(target.accepts(&frame, 0));
     let mut result = json!({"status":"executed"});
     Session::delivery_failure(&mut result, RefusalCode::FrameDeliveryUnavailable);
     assert_eq!(
@@ -262,16 +289,52 @@ fn execution_receipt_is_not_post_action_evidence() {
     );
 }
 
+#[test]
+fn a_read_waits_for_its_own_screen_and_a_refusal_for_none() {
+    let receipt = |observation_id| ResultMsg::Executed {
+        receipt: crate::desktop::Receipt {
+            observation_id,
+            started_at: Instant::now(),
+            completed_at: Instant::now(),
+        },
+        timings: crate::control::Timings {
+            queued: Duration::ZERO,
+            grounding: None,
+            execution: Duration::ZERO,
+        },
+    };
+    let look = PostAction::for_read("inspect", &receipt(4), 1).unwrap();
+    assert!(look.looks() && !look.met_by((3, 1)) && look.met_by((4, 1)));
+    // The receipt of a wait names the screen from before it.
+    let wait = PostAction::for_read("wait", &receipt(4), 1).unwrap();
+    assert!(wait.looks() && !wait.met_by((4, 1)) && wait.met_by((5, 1)));
+    // A drawing keeps the capture and advances the scene.
+    let draw = PostAction::for_read("circle", &receipt(4), 1).unwrap();
+    assert!(!draw.looks() && !draw.met_by((9, 1)) && draw.met_by((4, 2)));
+    for name in ["click", "stop"] {
+        assert!(PostAction::for_read(name, &receipt(4), 1).is_none());
+    }
+    let refused = ResultMsg::Nack {
+        reason: "Stale observation".into(),
+        current_generation: 1,
+        current_revision: 1,
+    };
+    assert!(PostAction::for_read("inspect", &refused, 1).is_none());
+}
+
 #[tokio::test(start_paused = true)]
 async fn tap_and_marks_cannot_resume_a_turn_and_the_turn_deadline_wins() {
     let state = snapshot();
     let mut wait = VisualWait {
         command_id: "c".into(),
         target: PostAction::Verified(2),
+        since: Instant::now(),
         deadline: Instant::now() + Duration::from_millis(90),
         step: state.tool.map(|(_, s)| s),
         pending: None,
         offered: None,
+        source: None,
+        unchanged: None,
         answer: None,
     };
     let offered = FrameSequence {

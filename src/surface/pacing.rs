@@ -57,8 +57,14 @@ impl FramePacer {
 
     /// Idle recipients need no timer. Round up to respect the negotiated cap.
     pub fn due_at(&self, now: Instant) -> Option<Instant> {
-        self.pending?;
-        let period = Duration::from_nanos(1_000_000_000u64.div_ceil(self.fps.into()));
+        // Something waits on these frames, often for a second at most. Backing
+        // off would leave that wait to expire, so only the negotiated cap holds.
+        let fps = if self.pending? <= CapturePriority::VerificationOrContinuation {
+            self.limit
+        } else {
+            self.fps
+        };
+        let period = Duration::from_nanos(1_000_000_000u64.div_ceil(fps.into()));
         Some(self.last.map_or(now, |last| last + period))
     }
 
@@ -112,6 +118,30 @@ mod tests {
         recipients[0].cancel();
         assert_eq!(recipients[0].due_at(now), None);
         assert_eq!(FramePacer::next_capture(&mut recipients, now), None);
+    }
+
+    #[test]
+    fn an_awaited_frame_keeps_the_negotiated_rate_after_a_backlog() {
+        let now = Instant::now();
+        let mut recipients = [FramePacer::new(10)];
+        recipients[0].request(Inference);
+        FramePacer::next_capture(&mut recipients, now);
+        for sequence in 0..8 {
+            recipients[0].feedback(FrameAck::Skipped(FrameSequence {
+                stream_generation: 1,
+                sequence,
+            }));
+        }
+        recipients[0].request(Inference);
+        assert_eq!(
+            recipients[0].due_at(now),
+            Some(now + Duration::from_secs(1))
+        );
+        recipients[0].request(VerificationOrContinuation);
+        assert_eq!(
+            recipients[0].due_at(now),
+            Some(now + Duration::from_millis(100))
+        );
     }
 
     #[test]

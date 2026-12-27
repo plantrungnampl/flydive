@@ -218,6 +218,8 @@ impl FailureDetail {
 pub(crate) struct CommandReport {
     pub outcome: CommandOutcome,
     pub failure: Option<FailureDetail>,
+    /// The model's reply. An interrupted command has none.
+    pub answer: Option<String>,
 }
 
 impl Default for CommandReport {
@@ -225,6 +227,7 @@ impl Default for CommandReport {
         Self {
             outcome: CommandOutcome::Completed,
             failure: None,
+            answer: None,
         }
     }
 }

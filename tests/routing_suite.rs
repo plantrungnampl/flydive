@@ -2255,6 +2255,37 @@ async fn app_routes_qwen_with_cached_profile_and_guide_policy() {
 }
 
 #[test]
+fn ollama_probe_follows_the_prefix_that_requests_use() {
+    for (endpoint, expected) in [
+        ("http://127.0.0.1:11434", "http://127.0.0.1:11434/"),
+        (
+            "https://peer.example.test/proxy",
+            "https://peer.example.test/proxy/api/tags",
+        ),
+        (
+            "https://peer.example.test/proxy/api/",
+            "https://peer.example.test/proxy/api/tags",
+        ),
+        (
+            "https://peer.example.test/proxy/api/chat",
+            "https://peer.example.test/proxy/api/tags",
+        ),
+    ] {
+        let provider = flydive::config::ProviderConfig {
+            kind: "ollama".into(),
+            model: Some("local-model".into()),
+            endpoint: Some(endpoint.into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            provider.profile().probe_url().unwrap().as_str(),
+            expected,
+            "{endpoint}"
+        );
+    }
+}
+
+#[test]
 fn qwen_probe_uses_the_selected_regional_workspace_and_model() {
     let provider = flydive::config::ProviderConfig {
         kind: "qwen-omni-realtime".into(),
