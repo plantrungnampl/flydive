@@ -76,7 +76,7 @@ Local loopback endpoints (`127.0.0.1`, `localhost`) skip API keys unless you exp
 
 Under `[control]`:
 - `execution_mode`:
-  - `"standard"` (default) runs routine actions directly and pauses risky actions at the local `Confirm` card. Opening a plain `http` or `https` address with `open_url` is routine. An address with risky words such as `delete` or `pay` still asks, and so does pressing Enter. The exception, on Windows, is Enter alone while a web page itself has the keyboard focus, such as a drawing board: see [Windows](windows.md#when-enter-asks).
+  - `"standard"` (default) runs routine actions directly and pauses risky actions at the local `Confirm` card. Opening a plain `http` or `https` address with `open_url` is routine. An address with risky words such as `delete` or `pay` still asks, and so does pressing Enter. Discarding a draft or changes asks too. On Windows, so does accepting a dialog that says it deletes or discards something, with its Yes or OK button, Space or a letter. No and Cancel do not ask. The exception, on Windows, is Enter alone while a web page itself has the keyboard focus, such as a drawing board: see [Windows](windows.md#when-enter-asks).
   - `"step_confirm"` requires local confirmation before each desktop action and each still export.
   - `"dry_run"` plans and reports actions without touching the desktop (`executed = false`).
   - `"guide"` draws annotations and guidance with zero desktop input execution.

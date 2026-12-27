@@ -2672,6 +2672,47 @@ mod native_contract {
         }
     }
 
+    #[tokio::test]
+    #[ignore = "opens a message box on an interactive Windows desktop"]
+    async fn supervised_uia_helper_reads_the_dialog_that_has_the_focus() {
+        let text = "This will be permanently deleted. Continue?";
+        let thread = std::thread::spawn(move || unsafe {
+            let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<_>>();
+            let (text, title) = (wide(text), wide("FlyDive dialog fixture"));
+            MessageBoxW(
+                null_mut(),
+                text.as_ptr(),
+                title.as_ptr(),
+                MB_YESNO | MB_ICONWARNING | MB_SETFOREGROUND | MB_TOPMOST,
+            )
+        });
+        for _ in 0..50 {
+            if foreground_title() == "FlyDive dialog fixture" {
+                break;
+            }
+            sleep(Duration::from_millis(100)).await;
+        }
+        let front = foreground_title() == "FlyDive dialog fixture";
+        let started = std::time::Instant::now();
+        let reply = uia_query(HelperKind::SemanticEntry, json!("FocusedDialog")).await;
+        eprintln!("lookup took {:?}", started.elapsed());
+        unsafe {
+            let title: Vec<u16> = "FlyDive dialog fixture\0".encode_utf16().collect();
+            PostMessageW(
+                FindWindowW(null(), title.as_ptr()),
+                WM_COMMAND,
+                IDNO as usize,
+                0,
+            );
+        }
+        assert_eq!(thread.join().unwrap(), IDNO);
+        assert!(front, "the message box never came to the front");
+        let dialog = &reply["Dialog"];
+        assert!(dialog["text"].as_str().unwrap().contains(text), "{reply}");
+        assert_eq!(dialog["focus"], "Yes", "{reply}");
+        assert_eq!(dialog["field"], false, "{reply}");
+    }
+
     struct Browser {
         process: std::process::Child,
         title: String,

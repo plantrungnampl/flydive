@@ -1970,7 +1970,7 @@ mod w34_native_settlement {
             surface::SurfaceBindingRef,
         };
 
-        struct Tree(AtomicU64);
+        struct Tree(AtomicU64, &'static str);
         impl SemanticProvider for Tree {
             fn snapshot<'a>(
                 &'a self,
@@ -1980,6 +1980,7 @@ mod w34_native_settlement {
                 _: SnapshotLimits,
             ) -> BoxFuture<'a, Result<SemanticSnapshot, DesktopError>> {
                 let change = self.0.load(Ordering::SeqCst);
+                let name = self.1;
                 Box::pin(async move {
                     Ok(SemanticSnapshot {
                         binding,
@@ -1996,7 +1997,7 @@ mod w34_native_settlement {
                             parent: None,
                             role: "button".into(),
                             protected: change == 2,
-                            name: Some("Save".into()),
+                            name: Some(name.into()),
                             bounds: Some(Rect {
                                 x: if change == 1 { 200 } else { 100 },
                                 y: 50,
@@ -2018,7 +2019,7 @@ mod w34_native_settlement {
         let mut config = support::config();
         config.execution_mode = ExecutionMode::StepConfirm;
         let control = io.start_with_config(config).await;
-        let tree = Arc::new(Tree(AtomicU64::new(0)));
+        let tree = Arc::new(Tree(AtomicU64::new(0), "Save"));
         let host = LocalHost::new(control.clone()).with_semantic_provider(tree.clone());
         let ExternalReply::Registered(caps) =
             host.request(ExternalRequest::RegisterClient).await.unwrap()
@@ -2073,6 +2074,50 @@ mod w34_native_settlement {
             }
         );
         assert!(io.probes.lock().unwrap().contains(&Some((110, 55))));
+
+        // By its name alone, a node called "Yes" is harmless.
+        for (name, says, asks) in [
+            ("Yes", "This will be permanently deleted. Continue?", true),
+            ("No", "This will be permanently deleted. Continue?", false),
+            ("Yes", "Save your changes?", false),
+            ("Discard", "", true),
+        ] {
+            let io = Arc::new(support::Harness::default());
+            *io.dialog.lock().unwrap() = Some(flydive::desktop::FocusedDialog {
+                text: says.into(),
+                focus: Some(name.into()),
+                field: false,
+            });
+            let control = io.start().await;
+            let host = LocalHost::new(control.clone())
+                .with_semantic_provider(Arc::new(Tree(AtomicU64::new(0), name)));
+            let ExternalReply::Registered(caps) =
+                host.request(ExternalRequest::RegisterClient).await.unwrap()
+            else {
+                panic!("registration")
+            };
+            control.observe(Default::default()).await.unwrap();
+            host.request(ExternalRequest::Observe {
+                client: caps.client_scope,
+                include_image: false,
+                monitor_id: None,
+                roi: None,
+                max_size: None,
+                since_observation_id: None,
+            })
+            .await
+            .unwrap();
+            let click = Update::Ready(Action::Click {
+                target: serde_json::from_value(json!({"node":7})).unwrap(),
+                button: MouseButton::Left,
+                count: 1,
+            });
+            let envelope = support::envelope(&control.status().await.unwrap());
+            let result = control.submit(envelope, click).await.unwrap();
+            let waits = control.status().await.unwrap().review_id.is_some();
+            assert_eq!(waits, asks, "{name} {says} {result:?}");
+            assert_eq!(io.applied.lock().unwrap().is_empty(), asks, "{name}");
+        }
 
         control
             .set_execution_mode(ExecutionMode::Standard)

@@ -340,6 +340,11 @@ pub trait DesktopBackend: Send + Sync {
     fn focus_kind(&self) -> BoxFuture<'_, Result<FocusKind, DesktopError>> {
         Box::pin(async { Ok(FocusKind::Unknown) })
     }
+    /// The dialog that has the keyboard focus. None when there is none, or when
+    /// the platform cannot tell. Never log it.
+    fn focused_dialog(&self) -> BoxFuture<'_, Result<Option<FocusedDialog>, DesktopError>> {
+        Box::pin(async { Ok(None) })
+    }
     /// Where the focused text field is, never what it holds. None when unknown.
     fn focused_input(&self) -> BoxFuture<'_, Option<FocusedInput>> {
         Box::pin(async { None })
@@ -407,6 +412,17 @@ pub struct CaptureRequest {
     pub monitor_id: Option<String>,
     /// Maximum output (width, height) in pixels, preserving aspect ratio.
     pub max_size: Option<(u32, u32)>,
+}
+
+/// It has no `Debug`, because it holds text from the screen.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FocusedDialog {
+    /// What the dialog says, without the content of its text fields.
+    pub text: String,
+    /// The name of the focused control, unless that is a text field.
+    pub focus: Option<String>,
+    /// A text field has the focus, so letters are only typed into it.
+    pub field: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

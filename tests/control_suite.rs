@@ -11,8 +11,8 @@ use flydive::{
     control::*,
     desktop::{
         Capabilities, CaptureRequest, DesktopBackend, DesktopError, FakeDesktop, FocusCandidate,
-        FocusKind, InputEvent, InputKind, InputSource, InterventionSource, MonitorInfo,
-        MouseButton, NormPoint, Observation, PointerState, Primitive, Receipt, Rect,
+        FocusKind, FocusedDialog, InputEvent, InputKind, InputSource, InterventionSource,
+        MonitorInfo, MouseButton, NormPoint, Observation, PointerState, Primitive, Receipt, Rect,
         TextEntryEvidence, WindowInfo,
     },
     models::{
@@ -10423,7 +10423,15 @@ fn by_point() -> [Update; 4] {
 
 #[tokio::test]
 async fn a_click_by_point_asks_when_the_control_has_a_risky_name() {
-    for label in ["Xóa", "Gửi", "Delete"] {
+    for label in [
+        "Xóa",
+        "Gửi",
+        "Delete",
+        "Discard",
+        "Hủy thư nháp",
+        "放弃",
+        "捨棄",
+    ] {
         for update in by_point() {
             let io = Arc::new(Harness::default());
             *io.label.lock().unwrap() = Some(label.into());
@@ -10445,7 +10453,8 @@ async fn a_click_by_point_asks_when_the_control_has_a_risky_name() {
 #[tokio::test]
 async fn a_click_by_point_runs_on_a_harmless_or_unknown_control() {
     // An empty name stands for a lookup that failed.
-    for label in [Some("Mở"), Some("Save"), Some(""), None] {
+    let harmless = ["Mở", "Save", "", "Yes", "Hủy", "Hủy bỏ", "取消", "Cancel"].map(Some);
+    for label in harmless.into_iter().chain([None]) {
         for update in by_point() {
             let io = Arc::new(Harness::default());
             *io.label.lock().unwrap() = label.map(Into::into);
@@ -10459,6 +10468,126 @@ async fn a_click_by_point_runs_on_a_harmless_or_unknown_control() {
             assert_eq!(control.status().await.unwrap().review_id, None);
             assert!(!io.applied.lock().unwrap().is_empty(), "{result:?}");
             assert_eq!(io.labelled.lock().unwrap().len(), 1);
+        }
+    }
+}
+
+/// What Outlook says before it drops a draft.
+const LOSS: &str = "Microsoft Outlook\nThis will be permanently deleted. Continue?";
+
+fn dialog(text: &str, focus: &str, field: bool) -> Option<FocusedDialog> {
+    Some(FocusedDialog {
+        text: text.into(),
+        focus: (!field).then(|| focus.into()),
+        field,
+    })
+}
+
+async fn asks(label: &str, dialog: Option<FocusedDialog>, update: Update) -> bool {
+    let io = Arc::new(Harness::default());
+    *io.label.lock().unwrap() = Some(label.into());
+    *io.dialog.lock().unwrap() = dialog;
+    let config = ControlConfig {
+        action_block_enabled: true,
+        ..config()
+    };
+    let control = io.start_with_config(config).await;
+    control.observe(CaptureRequest::default()).await.unwrap();
+    let envelope = envelope(&control.status().await.unwrap());
+    let handle = control.clone();
+    let running = tokio::spawn(async move { handle.submit(envelope, update).await });
+    timeout(Duration::from_secs(5), async {
+        loop {
+            // Read this first: a card can appear as the call returns.
+            let finished = running.is_finished();
+            if control.status().await.unwrap().state == SessionState::Reviewing {
+                assert!(io.applied.lock().unwrap().is_empty());
+                return true;
+            }
+            if finished {
+                return false;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn accepting_a_delete_dialog_asks_in_every_language() {
+    for text in [
+        LOSS,
+        "Discard this message?",
+        "Bạn có muốn xóa mục này không?",
+        "Hủy thư nháp này?",
+        "确定要删除吗？",
+        "要捨棄這封郵件嗎？",
+    ] {
+        for label in [
+            "Yes",
+            "&Yes",
+            "OK",
+            "Continue",
+            "Có",
+            "Đồng ý",
+            "是(Y)",
+            "確定",
+        ] {
+            for update in by_point() {
+                assert!(
+                    asks(label, dialog(text, "", false), update.clone()).await,
+                    "{text} {label} {update:?}"
+                );
+            }
+        }
+    }
+    assert!(asks("", dialog(LOSS, "", false), query_click("Yes")).await);
+    let block = ActionBlock::new(vec![ActionBlockStep::PressKey {
+        chord: vec!["y".into()],
+    }]);
+    assert!(asks("", dialog(LOSS, "", false), Update::Block(block.unwrap())).await);
+}
+
+#[tokio::test]
+async fn declining_or_another_dialog_does_not_ask() {
+    let update = || by_point().into_iter().next().unwrap();
+    for label in ["No", "Cancel", "Không", "Hủy", "否(N)", "取消"] {
+        assert!(
+            !asks(label, dialog(LOSS, "", false), update()).await,
+            "{label}"
+        );
+    }
+    for other in [None, dialog("Save your changes?", "", false)] {
+        assert!(!asks("Yes", other.clone(), update()).await);
+        assert!(!asks("OK", other, update()).await);
+    }
+}
+
+#[tokio::test]
+async fn keys_that_accept_a_delete_dialog_ask() {
+    let text = |text: &str| Update::Ready(Action::Text(text.into()));
+    for (update, focus, field, expected) in [
+        (press(&["space"]), "Yes", false, true),
+        (press(&["space"]), "", false, true),
+        (press(&["space"]), "No", false, false),
+        (press(&["y"]), "No", false, true),
+        (press(&["alt", "y"]), "No", false, true),
+        (press(&["n"]), "Yes", false, false),
+        (press(&["alt", "n"]), "Yes", false, false),
+        (press(&["escape"]), "Yes", false, false),
+        (press(&["tab"]), "Yes", false, false),
+        (text("y"), "No", false, true),
+        (text(" "), "Yes", false, true),
+        (text("my folder"), "", true, false),
+        (press(&["y"]), "", true, false),
+        (press(&["alt", "y"]), "", true, true),
+    ] {
+        let found = asks("", dialog(LOSS, focus, field), update.clone()).await;
+        assert_eq!(found, expected, "{update:?} {focus:?} {field}");
+        // The same keys are ordinary anywhere else.
+        for other in [None, dialog("Save your changes?", focus, field)] {
+            assert!(!asks("", other, update.clone()).await, "{update:?}");
         }
     }
 }
