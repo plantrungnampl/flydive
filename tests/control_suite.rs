@@ -3597,6 +3597,48 @@ async fn a_click_that_brings_up_another_app_tells_the_model_which_one() {
     }
 }
 
+/// The harness cannot list windows, so the launch is never confirmed.
+/// `rundll32.exe` without arguments exits at once and shows nothing.
+#[cfg(windows)]
+#[tokio::test]
+async fn an_unconfirmed_launch_brings_the_model_a_new_frame() {
+    let io = Arc::new(Harness::default());
+    let control = io.start().await;
+    control.command("open the app".into()).await.unwrap();
+    until_inputs(&io, 2).await;
+    let first = control.status().await.unwrap().observation_id.unwrap();
+    let app = format!(
+        r"{}\System32\rundll32.exe",
+        std::env::var("SystemRoot").unwrap()
+    );
+    queue_brain_update(&io, &control, semantic("launch_app", &app)).await;
+    // Without a frame a live model waits a second, then acts blind.
+    timeout(Duration::from_secs(10), async {
+        while io.brain_inputs.lock().unwrap().len() < 4 {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .expect("no frame after the launch");
+    {
+        let inputs = io.brain_inputs.lock().unwrap();
+        let [
+            BrainInput::ToolResult {
+                result: ResultMsg::AppliedUnverified { receipt, .. },
+                ..
+            },
+            BrainInput::Observation { observation, .. },
+        ] = &inputs[2..]
+        else {
+            panic!("{:?}", &inputs[2..]);
+        };
+        assert_eq!(receipt.observation_id, first);
+        assert!(observation.observation_id > first);
+        assert!(observation.captured_at >= receipt.completed_at);
+    }
+    control.stop().await.unwrap();
+}
+
 /// A verifier that never confirms, and can make the following captures fail.
 struct Unsure(Arc<Harness>, bool);
 
