@@ -669,10 +669,8 @@ impl<D: Driver> Action<'_, D> {
             }
 
             let t = i as f64 / steps as f64;
-            let eased = match self.pacing {
-                ActionPacing::Calm => t * t * (3.0 - 2.0 * t),
-                ActionPacing::Standard | ActionPacing::Fast => 1.0 - (1.0 - t).powi(2),
-            };
+            // Like a hand: slow to start, slow to stop.
+            let eased = t * t * (3.0 - 2.0 * t);
             let point = (
                 (f64::from(from.0) + dx * eased).round() as i32,
                 (f64::from(from.1) + dy * eased).round() as i32,

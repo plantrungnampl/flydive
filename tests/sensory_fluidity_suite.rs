@@ -56,7 +56,7 @@ fn click(point: NormPoint, count: u8) -> Primitive {
 }
 
 #[tokio::test(start_paused = true)]
-async fn horizontal_glides_ease_out_and_land_once_across_negative_coordinates_and_gaps() {
+async fn horizontal_glides_ease_in_and_out_and_land_once_across_negative_coordinates_and_gaps() {
     for (width, gap) in [
         (1, false),
         (4, false),
@@ -94,7 +94,9 @@ async fn horizontal_glides_ease_out_and_land_once_across_negative_coordinates_an
         }
         if width == 538 && !gap {
             assert_eq!(steps.len(), 12);
-            assert!(steps.windows(2).all(|w| w[0] > w[1]));
+            // Slow to start, fast in the middle, slow to stop.
+            assert!(steps[..6].windows(2).all(|w| w[0] < w[1]), "{steps:?}");
+            assert!(steps[6..].windows(2).all(|w| w[0] > w[1]), "{steps:?}");
         }
     }
 }
@@ -1717,9 +1719,7 @@ async fn paced_glide_hover_hold_and_single_dwell_for_double_click() {
         let travel = landed - receipt.started_at;
         assert!(travel > previous);
         previous = travel;
-        if pacing == ActionPacing::Calm {
-            assert!(motion[0].0 < motion[motion.len() / 2].0);
-        }
+        assert!(motion[0].0 < motion[motion.len() / 2].0);
         let [(true, first), (false, up), (true, second), (false, last)] = buttons[..] else {
             panic!("{buttons:?}")
         };
