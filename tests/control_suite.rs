@@ -3639,6 +3639,26 @@ async fn an_unconfirmed_launch_brings_the_model_a_new_frame() {
     control.stop().await.unwrap();
 }
 
+/// A browser needs a moment to show the page. A screenshot taken at once still
+/// has the old screen on it.
+#[cfg(windows)]
+#[tokio::test]
+async fn an_opened_address_gets_time_to_appear_before_the_screenshot() {
+    let io = Arc::new(Harness::default());
+    let control = io.start().await;
+    let result = submit(&control, semantic("open_url", "https://example.com/"))
+        .await
+        .unwrap();
+    let ResultMsg::Verified(evidence) = result else {
+        panic!("{result:?}");
+    };
+    let after = io.checks.lock().unwrap()[0].after.clone();
+    assert_eq!(after.observation_id, evidence.observation_id);
+    let waited = after.captured_at - evidence.completed_at.unwrap();
+    assert!(waited >= Duration::from_secs(1), "{waited:?}");
+    control.stop().await.unwrap();
+}
+
 /// A verifier that never confirms, and can make the following captures fail.
 struct Unsure(Arc<Harness>, bool);
 

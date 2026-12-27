@@ -373,7 +373,9 @@ impl PostAction {
 
     fn accepts(&self, observation: &Observation) -> bool {
         match *self {
-            Self::Verified(id) => observation.observation_id == id,
+            // After an unconfirmed step the owner captures once more, and only
+            // that newer frame arrives.
+            Self::Verified(id) => observation.observation_id >= id,
             Self::After { before, completed } => {
                 Some(observation.observation_id) != before
                     && completed.is_none_or(|at| observation.captured_at >= at)
@@ -509,6 +511,10 @@ impl Playback {
         }
     }
 }
+
+/// A live model can end its turn right after a refused step, with only a
+/// promise to continue. That would count as a finished request.
+const CONTINUE_AFTER_OUTDATED_STEP: &str = "The last step was not carried out, because it was based on an older screenshot. You have the current one now. If the request is not finished, continue with it now, using tools. If it is finished, say so in one short sentence.";
 
 const IMAGE_BUDGET: u64 = 128;
 const CONTEXT_BUDGET: u64 = 96_000;
@@ -1180,6 +1186,10 @@ struct Session {
     encoding: FuturesUnordered<BoxFuture<'static, EncodedFrame>>,
     awaiting_turn: bool,
     done_while_pending: bool,
+    // The last step was refused only because the screen had moved on.
+    outdated_step: bool,
+    // This turn was already asked once to continue.
+    reminded: bool,
     latest: Option<(Observation, u64)>,
     pointing: VecDeque<(Observation, u64, Option<NormPoint>)>,
     deferred_tools: VecDeque<(String, ResultMsg)>,

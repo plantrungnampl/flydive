@@ -605,6 +605,8 @@ impl Session {
     ) -> Result<(), ModelError> {
         self.clean_source = None;
         self.done_while_pending = false;
+        self.outdated_step = false;
+        self.reminded = false;
         self.awaiting_turn = false;
         if self.owner.is_some()
             && !self.turn_withdrawn
@@ -744,6 +746,7 @@ impl Session {
                     return Ok(());
                 }
                 let target = PostAction::for_result(name, result, self.scene.observation_id);
+                self.outdated_step = matches!(result, ResultMsg::Nack { reason, .. } if matches!(reason.as_str(), "Stale observation" | "Stale scene revision"));
                 let mut output = result.wire_payload();
                 if self.owner.is_none() {
                     self.stage_transcripts();
@@ -1254,6 +1257,18 @@ impl Session {
                         self.interrupt(events, async { Ok(()) }).await?;
                         self.interrupted = false;
                         invalidated = true;
+                    } else if self.outdated_step
+                        && !self.reminded
+                        && can_answer
+                        && self.owner.is_some()
+                        && self.eligible()
+                    {
+                        self.outdated_step = false;
+                        self.reminded = true;
+                        self.awaiting_turn = true;
+                        connection
+                            .dispatch(ctx, Outbound::Text(CONTINUE_AFTER_OUTDATED_STEP))
+                            .await?;
                     } else {
                         self.finish_turn(ctx, events).await?;
                     }
@@ -1275,6 +1290,8 @@ impl Session {
         Ok(Some(invalidated))
     }
     fn invalidate(&mut self) {
+        self.outdated_step = false;
+        self.reminded = false;
         self.visual = None;
         self.pacer.cancel();
         self.baseline = None;

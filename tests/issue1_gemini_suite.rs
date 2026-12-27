@@ -715,6 +715,14 @@ async fn duplex_with_adapter(
     listener: &TcpListener,
     brain: Arc<dyn Brain>,
 ) -> (Arc<support::Harness>, ControlHandle, Socket) {
+    duplex_with_verify(listener, brain, None).await
+}
+
+async fn duplex_with_verify(
+    listener: &TcpListener,
+    brain: Arc<dyn Brain>,
+    verify: Option<Arc<dyn flydive::models::Verify>>,
+) -> (Arc<support::Harness>, ControlHandle, Socket) {
     let io = Arc::new(support::Harness::default());
     let passthrough = ProfileConfig {
         adapter: "passthrough".into(),
@@ -738,7 +746,7 @@ async fn duplex_with_adapter(
             brain,
             speech: speech::build(&passthrough, None).unwrap(),
             motor: io.clone(),
-            verify: io.clone(),
+            verify: verify.unwrap_or_else(|| io.clone()),
             capabilities: ModelCapabilities {
                 speech_input: true,
                 brain_audio_input: true,
@@ -953,6 +961,90 @@ async fn live_tool_response_waits_for_the_clean_post_action_image() {
             .await
             .is_err()
     );
+}
+
+struct Unsure;
+impl flydive::models::Verify for Unsure {
+    fn assess(
+        &self,
+        _: Ctx,
+        _: flydive::models::Check,
+    ) -> futures::future::BoxFuture<'static, Result<flydive::models::Verdict, ModelError>> {
+        Box::pin(async {
+            Ok(flydive::models::Verdict::Uncertain {
+                reason: "no visible change".into(),
+            })
+        })
+    }
+}
+
+/// An unconfirmed step makes the owner capture once more before it answers.
+/// The model must get that screen, not wait for the frame it replaced, and its
+/// next click must not be refused as based on an older screenshot.
+#[tokio::test]
+async fn an_unconfirmed_step_leaves_gemini_with_the_current_screen() {
+    let (listener, brain) = adapter().await;
+    let (_io, owner, mut ws) = duplex_with_verify(&listener, brain, Some(Arc::new(Unsure))).await;
+    for id in ["first", "second"] {
+        send(
+            &mut ws,
+            json!({"toolCall":{"functionCalls":[{
+                "id":id,"name":"click","args":{"target":{"point":{"x":0.2,"y":0.4}},"count":1}
+            }]}}),
+        )
+        .await;
+        // The screen did not change, so no second upload is due.
+        let packet = receive(&mut ws).await;
+        let tool = &packet["toolResponse"]["functionResponses"][0];
+        assert_eq!(tool["id"], id, "{packet}");
+        let result = &tool["response"]["result"];
+        assert_eq!(result["status"], "verified", "{result}");
+        assert!(result["verdict"]["uncertain"].is_object(), "{result}");
+        assert!(result.get("frame_delivery").is_none(), "{result}");
+    }
+    owner.stop().await.unwrap();
+}
+
+/// Gemini once answered a refused step with "now I will start drawing" and
+/// ended its turn, which counted as a finished request.
+#[tokio::test]
+async fn a_turn_that_ends_on_an_outdated_step_is_continued_once() {
+    let (listener, inner) = adapter().await;
+    let (brain, mut observed) = observe_brain(inner);
+    let (io, owner, mut ws) = duplex_with_adapter(&listener, brain).await;
+    let click = |id: &str| json!({"id":id,"name":"click","args":{"target":{"point":{"x":0.2,"y":0.4}},"count":1}});
+    // The first click brings a new frame, so the second one is outdated.
+    send(
+        &mut ws,
+        json!({"toolCall":{"functionCalls":[click("landed"), click("outdated")]}}),
+    )
+    .await;
+    let mut answers = vec![];
+    while answers.len() < 2 {
+        let packet = receive(&mut ws).await;
+        if let Some(list) = packet["toolResponse"]["functionResponses"].as_array() {
+            answers.extend(list.clone());
+        }
+    }
+    let refused = &answers[1]["response"]["result"];
+    assert_eq!(refused["reason"], "Stale observation", "{answers:?}");
+    let clicks = io.applied.lock().unwrap().len();
+    let done = json!({"serverContent":{"turnComplete":true}});
+    send(&mut ws, done.clone()).await;
+    let reminder = loop {
+        let packet = receive(&mut ws).await;
+        if packet["realtimeInput"]["video"].is_null() {
+            break packet;
+        }
+    };
+    let text = reminder["realtimeInput"]["text"].as_str().unwrap();
+    assert!(text.contains("continue with it now"), "{text}");
+    // Only once: a second end is the end, and nothing was repeated.
+    send(&mut ws, done).await;
+    while observed_event(&mut observed).await != BrainEvent::Finished {}
+    assert!(timeout(Duration::from_millis(80), ws.next()).await.is_err());
+    assert_eq!(io.applied.lock().unwrap().len(), clicks);
+    owner.stop().await.unwrap();
 }
 
 #[tokio::test]
