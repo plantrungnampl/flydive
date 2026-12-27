@@ -844,7 +844,7 @@ async fn duplex_correction_requires_local_confirm_then_barge_in_keeps_the_same_s
         json!({"toolCall":{"functionCalls":[{"id":"next","name":"inspect"}]}}),
     )
     .await;
-    let response = receive(&mut socket).await;
+    let response = screen_first(&mut socket).await;
     let call = &response["toolResponse"]["functionResponses"][0];
     assert_eq!(call["id"], "next");
     assert_eq!(call["response"]["result"]["status"], "executed");
@@ -1196,23 +1196,175 @@ async fn wait_after_barge_in_gets_feedback_before_inspect_and_action() {
             json!({"toolCall":{"functionCalls":[{"id":name,"name":name,"args":args}]}}),
         )
         .await;
-        let response = timeout(Duration::from_secs(2), receive(&mut socket))
-            .await
-            .unwrap();
+        let response = timeout(Duration::from_secs(2), async {
+            if name == "text" {
+                receive(&mut socket).await
+            } else {
+                screen_first(&mut socket).await
+            }
+        })
+        .await
+        .unwrap();
         let call = &response["toolResponse"]["functionResponses"][0];
         assert_eq!(call["id"], name, "{response}");
-        assert_eq!(
-            call["response"]["result"]["status"], "executed",
-            "{response}"
-        );
+        let result = &call["response"]["result"];
+        assert_eq!(result["status"], "executed", "{response}");
         if name != "text" {
-            assert!(receive(&mut socket).await["realtimeInput"]["video"].is_object());
+            assert_eq!(result["screen"], "updated", "{response}");
             io.pixel.store(255, std::sync::atomic::Ordering::Relaxed);
         }
     }
     assert_eq!(io.applied.lock().unwrap().len(), 1);
     send(&mut socket, json!({"serverContent":{"turnComplete":true}})).await;
     wait_listening(&control).await;
+    control.stop().await.unwrap();
+}
+
+/// Gemini answers as soon as a tool result arrives, so the screen that a look
+/// brings has to reach it first.
+async fn screen_first(socket: &mut Socket) -> Value {
+    let video = receive(socket).await;
+    assert!(video["realtimeInput"]["video"].is_object(), "{video}");
+    receive(socket).await
+}
+
+/// The packets up to and including the answer to one tool call.
+async fn call(socket: &mut Socket, id: &str, name: &str, args: Value) -> (usize, Value) {
+    send(
+        socket,
+        json!({"toolCall":{"functionCalls":[{"id":id,"name":name,"args":args}]}}),
+    )
+    .await;
+    timeout(Duration::from_secs(3), async {
+        let mut videos = 0;
+        loop {
+            let packet = receive(socket).await;
+            videos += usize::from(packet["realtimeInput"]["video"].is_object());
+            let answer = &packet["toolResponse"]["functionResponses"][0];
+            if answer["id"] == id {
+                break (videos, answer["response"]["result"].clone());
+            }
+        }
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn looking_at_a_still_screen_says_that_nothing_changed() {
+    let (io, control, mut socket) = duplex().await;
+    let mut seen = None;
+    for look in 1..=4 {
+        let id = format!("look-{look}");
+        let (videos, result) = call(&mut socket, &id, "inspect", json!({})).await;
+        assert_eq!(videos, 0, "{result}");
+        assert_eq!(result["status"], "executed", "{result}");
+        assert_eq!(result["screen"], "unchanged", "{result}");
+        assert_eq!(result["unchanged_looks"], look, "{result}");
+        assert!(result["advice"].is_string(), "{result}");
+        // Every answer points back to the one screenshot the model holds.
+        let source = result["same_as_observation_id"].as_u64().unwrap();
+        assert_eq!(*seen.get_or_insert(source), source);
+    }
+
+    // Waiting without a change says the same, and only a new screen resets it.
+    let (videos, result) = call(&mut socket, "wait", "wait", json!({"ms":1})).await;
+    assert_eq!((videos, &result["screen"]), (0, &json!("unchanged")));
+    assert_eq!(result["unchanged_looks"], 5, "{result}");
+    io.pixel.store(255, std::sync::atomic::Ordering::Relaxed);
+    let (videos, result) = call(&mut socket, "changed", "inspect", json!({})).await;
+    assert_eq!((videos, &result["screen"]), (1, &json!("updated")));
+    assert!(result.get("advice").is_none(), "{result}");
+    let (videos, result) = call(&mut socket, "again", "inspect", json!({})).await;
+    assert_eq!((videos, &result["unchanged_looks"]), (0, &json!(1)));
+
+    // The model can act on the screenshot that it was pointed to.
+    let (_, result) = call(&mut socket, "type", "text", json!({"text":"once"})).await;
+    assert_eq!(result["status"], "executed", "{result}");
+    assert!(result.get("frame_delivery").is_none(), "{result}");
+    assert_eq!(io.applied.lock().unwrap().len(), 1);
+    control.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn looks_sent_together_are_all_answered_at_once() {
+    let (io, control, mut socket) = duplex().await;
+    io.pixel.store(255, std::sync::atomic::Ordering::Relaxed);
+    send(
+        &mut socket,
+        json!({"toolCall":{"functionCalls":[
+            {"id":"a","name":"inspect","args":{}},
+            {"id":"b","name":"inspect","args":{}},
+        ]}}),
+    )
+    .await;
+    let started = std::time::Instant::now();
+    let (mut answers, mut videos) = (vec![], 0);
+    while answers.len() < 2 {
+        let packet = timeout(Duration::from_secs(3), receive(&mut socket))
+            .await
+            .unwrap();
+        videos += usize::from(packet["realtimeInput"]["video"].is_object());
+        if let Some(items) = packet["toolResponse"]["functionResponses"].as_array() {
+            answers.extend(items.iter().map(|item| item["response"]["result"].clone()));
+        }
+    }
+    assert_eq!(videos, 1);
+    assert_eq!(answers[0]["screen"], "updated", "{answers:?}");
+    assert_eq!(answers[1]["screen"], "unchanged", "{answers:?}");
+    for answer in &answers {
+        assert!(answer.get("frame_delivery").is_none(), "{answer}");
+    }
+    assert!(started.elapsed() < Duration::from_millis(900));
+    control.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_drawing_is_answered_after_its_screen_so_the_next_step_is_current() {
+    let (io, control, mut socket) = duplex().await;
+    let circle = json!({"center":{"x":0.5,"y":0.5},"radius_px":8});
+    let (videos, result) = call(&mut socket, "draw", "circle", circle).await;
+    assert_eq!(result["status"], "executed", "{result}");
+    assert_eq!((videos, &result["screen"]), (1, &json!("updated")));
+    let (_, result) = call(&mut socket, "type", "text", json!({"text":"once"})).await;
+    assert_eq!(result["status"], "executed", "{result}");
+    assert_eq!(io.applied.lock().unwrap().len(), 1);
+    control.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_busy_socket_does_not_lose_the_screen_after_a_step() {
+    let (io, control, mut socket) = duplex().await;
+    for step in 0..6u8 {
+        io.pixel
+            .store(40 * (step + 1), std::sync::atomic::Ordering::Relaxed);
+        let id = format!("step-{step}");
+        send(
+            &mut socket,
+            json!({"toolCall":{"functionCalls":[{"id":id,"name":"inspect","args":{}}]}}),
+        )
+        .await;
+        for _ in 0..40 {
+            send(
+                &mut socket,
+                json!({"serverContent":{"outputTranscription":{"text":"."}}}),
+            )
+            .await;
+        }
+        let result = timeout(Duration::from_secs(3), async {
+            loop {
+                let packet = receive(&mut socket).await;
+                let answer = &packet["toolResponse"]["functionResponses"][0];
+                if answer["id"] == id {
+                    break answer["response"]["result"].clone();
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert!(result.get("frame_delivery").is_none(), "{result}");
+        assert_eq!(result["screen"], "updated", "{result}");
+    }
     control.stop().await.unwrap();
 }
 
@@ -1296,7 +1448,7 @@ async fn withdrawing_an_active_tool_keeps_its_queued_sibling_and_allows_rotation
     .await
     .unwrap();
     send(&mut ws, json!({"toolCallCancellation":{"ids":["a"]}})).await;
-    let reply = receive(&mut ws).await;
+    let reply = screen_first(&mut ws).await;
     let result = &reply["toolResponse"]["functionResponses"][0];
     assert_eq!(result["id"], "b", "{reply}");
     assert_eq!(result["response"]["result"]["status"], "executed");
@@ -1324,7 +1476,7 @@ async fn live_tool_cancellation_preempts_a_blocked_job_without_answering_the_can
         json!({"toolCall":{"functionCalls":[{"id":"next","name":"inspect"}]}}),
     )
     .await;
-    let response = receive(&mut socket).await;
+    let response = screen_first(&mut socket).await;
     let call = &response["toolResponse"]["functionResponses"][0];
     assert_eq!(call["id"], "next");
     assert_eq!(call["response"]["result"]["status"], "executed");

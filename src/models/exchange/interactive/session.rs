@@ -254,6 +254,10 @@ impl Session {
             self.digest = Some(digest);
             self.pacer.feedback(FrameAck::Delivered(offered));
         }
+        self.shown = Some((id, revision));
+        if let Some(wait) = &mut self.visual {
+            wait.unchanged = Some(matches!(ack, crate::frame::FrameDelivery::Unchanged { .. }));
+        }
         if let crate::frame::FrameDelivery::Unchanged {
             last_sent_observation_id,
             ..
@@ -344,7 +348,7 @@ impl Session {
             return;
         }
         if let Some(wait) = &self.visual
-            && !wait.target.accepts(&observation)
+            && !wait.target.accepts(&observation, revision)
         {
             return;
         }
@@ -419,7 +423,12 @@ impl Session {
         }
     }
 
-    fn admit_latest(&mut self, edge: u32) {
+    pub(super) fn admit_latest(&mut self, edge: u32) {
+        // The frame that follows a result belongs to it. Admitted first, it
+        // would not count as delivered and the result would wait in vain.
+        if self.visual.is_none() && !self.deferred_tools.is_empty() {
+            return;
+        }
         if self.latest.is_none()
             || FramePacer::next_recipient([((), &mut self.pacer)], Instant::now()).is_none()
         {
@@ -607,6 +616,8 @@ impl Session {
         self.done_while_pending = false;
         self.outdated_step = false;
         self.reminded = false;
+        self.shown = None;
+        self.same_looks = 0;
         self.awaiting_turn = false;
         if self.owner.is_some()
             && !self.turn_withdrawn
@@ -745,7 +756,16 @@ impl Session {
                 if !self.eligible() {
                     return Ok(());
                 }
-                let target = PostAction::for_result(name, result, self.scene.observation_id);
+                // Only a peer that starts to answer on the tool response itself
+                // can get ahead of the frame. Others wait for a separate trigger.
+                let gemini =
+                    self.capabilities.continuation == Some(ContinuationTrigger::ToolResponse);
+                let target = PostAction::for_result(name, result, self.scene.observation_id)
+                    .or_else(|| {
+                        (gemini && self.capabilities.vision && self.owner.is_some())
+                            .then(|| PostAction::for_read(name, result, self.scene.revision))
+                            .flatten()
+                    });
                 self.outdated_step = matches!(result, ResultMsg::Nack { reason, .. } if matches!(reason.as_str(), "Stale observation" | "Stale scene revision"));
                 let mut output = result.wire_payload();
                 if self.owner.is_none() {
@@ -772,28 +792,40 @@ impl Session {
                                     .is_some_and(|a| a.origin == step.origin)
                         })
                         .map(|(_, step)| step.clone());
+                    let reads = target.reads();
+                    if reads && self.shown.is_some_and(|shown| target.met_by(shown)) {
+                        if target.looks() {
+                            self.note_screen(&mut output, true, true);
+                        }
+                        self.answer_tool(ctx, connection, command_id, output)
+                            .await?;
+                        self.awaiting_turn = true;
+                        return Ok(());
+                    }
                     self.clean_source = None;
                     self.scene.observation_id = None;
-                    if self.capabilities.vision && (self.owner.is_none() || step.is_some()) {
+                    if self.capabilities.vision && (self.owner.is_none() || step.is_some() || reads)
+                    {
                         let deadline = state
                             .and_then(|s| s.deadline)
                             .unwrap_or(ctx.deadline)
                             .min(Instant::now() + Duration::from_secs(1));
-                        let gemini = self.capabilities.continuation
-                            == Some(ContinuationTrigger::ToolResponse);
                         self.visual = Some(VisualWait {
                             command_id: command_id.clone(),
                             target,
+                            since: Instant::now(),
                             deadline,
                             step,
                             pending: None,
                             offered: None,
+                            source: None,
+                            unchanged: None,
                             answer: gemini.then(|| output.take()),
                         });
-                        self.latest = self.latest.take().filter(|(frame, _)| {
+                        self.latest = self.latest.take().filter(|(frame, revision)| {
                             self.visual
                                 .as_ref()
-                                .is_some_and(|wait| wait.target.accepts(frame))
+                                .is_some_and(|wait| wait.target.accepts(frame, *revision))
                         });
                         if self.latest.is_some() {
                             self.pacer
@@ -842,6 +874,22 @@ impl Session {
             .await
     }
 
+    /// Say whether a screenshot came with this answer. Without that, a model
+    /// that looks at a still screen keeps asking for a picture it already has.
+    fn note_screen(&mut self, output: &mut Value, unchanged: bool, looked: bool) {
+        output["screen"] = json!(if unchanged { "unchanged" } else { "updated" });
+        if !(looked && unchanged) {
+            self.same_looks = 0;
+            return;
+        }
+        self.same_looks += 1;
+        if let Some(id) = self.gate.last_sent_observation_id() {
+            output["same_as_observation_id"] = json!(id);
+        }
+        output["unchanged_looks"] = json!(self.same_looks);
+        output["advice"] = json!(SAME_SCREEN);
+    }
+
     pub(super) fn delivery_failure(output: &mut Value, code: RefusalCode) {
         output["frame_delivery"] = json!(code);
         output["retryable"] = json!(false);
@@ -862,12 +910,26 @@ impl Session {
             connection.after_screen = None;
             return Ok(());
         }
+        let waited_ms = wait.since.elapsed().as_millis() as u64;
+        let step = wait
+            .pending
+            .as_ref()
+            .map(|p| &p.step)
+            .or(wait.step.as_ref());
+        let (proposal_id, step_index) = step.map(|s| (s.proposal_id, s.step_index)).unzip();
         if let Some(code) = failure {
             // Realtime already received the execution result. Keep the delivery
             // failure local rather than issuing a duplicate function output.
             tracing::warn!(
                 target: "flydive::models::exchange::interactive",
                 frame_delivery = %json!(code),
+                kind = wait.target.kind(),
+                proposal_id,
+                step_index,
+                result_observation = wait.target.observation(),
+                screen_observation = wait.source,
+                delivered = wait.unchanged.is_some(),
+                waited_ms,
                 "Post-action screen unavailable"
             );
             self.scene.observation_id = None;
@@ -875,10 +937,29 @@ impl Session {
             self.latest = None;
             self.encoding.clear();
             self.pacer.cancel();
+            self.shown = None;
+        } else {
+            tracing::info!(
+                target: "flydive::models::exchange::interactive",
+                kind = wait.target.kind(),
+                proposal_id,
+                step_index,
+                result_observation = wait.target.observation(),
+                screen_observation = wait.source,
+                unchanged = wait.unchanged,
+                waited_ms,
+                "Post-action screen delivered"
+            );
         }
         if let Some(mut output) = wait.answer {
             if let Some(code) = failure {
                 Self::delivery_failure(&mut output, code);
+                // Looking or drawing again repeats no input.
+                if wait.target.reads() {
+                    output["retryable"] = json!(true);
+                }
+            } else if let Some(unchanged) = wait.unchanged {
+                self.note_screen(&mut output, unchanged, wait.target.looks());
             }
             self.answer_tool(ctx, connection, &wait.command_id, output)
                 .await?;
@@ -1292,6 +1373,8 @@ impl Session {
     fn invalidate(&mut self) {
         self.outdated_step = false;
         self.reminded = false;
+        self.shown = None;
+        self.same_looks = 0;
         self.visual = None;
         self.pacer.cancel();
         self.baseline = None;

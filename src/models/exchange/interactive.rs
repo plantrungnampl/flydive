@@ -340,6 +340,16 @@ enum PostAction {
         before: Option<u64>,
         completed: Option<Instant>,
     },
+    /// A look sent no input. Its receipt names the capture it took.
+    Looked(u64),
+    /// The capture that `wait` ends with. Its receipt names the one before.
+    Waited {
+        before: u64,
+    },
+    /// A drawing leaves the screenshot as it was and advances the scene.
+    Drawn {
+        revision: u64,
+    },
 }
 
 impl PostAction {
@@ -371,7 +381,55 @@ impl PostAction {
         }
     }
 
-    fn accepts(&self, observation: &Observation) -> bool {
+    /// The owner sends a frame after these tools too. A model that is answered
+    /// before that frame arrives reasons about the older one, and its next call
+    /// carries an observation or scene that is already out of date.
+    fn for_read(name: &str, result: &ResultMsg, revision: u64) -> Option<Self> {
+        let ResultMsg::Executed { receipt, .. } = result else {
+            return None;
+        };
+        match name {
+            "inspect" | "observe" => Some(Self::Looked(receipt.observation_id)),
+            "wait" => Some(Self::Waited {
+                before: receipt.observation_id,
+            }),
+            "circle" | "box" | "arrow" | "label" | "annotate" | "clear" => {
+                Some(Self::Drawn { revision })
+            }
+            _ => None,
+        }
+    }
+
+    /// The model asked to see the screen and changed nothing.
+    fn looks(&self) -> bool {
+        matches!(self, Self::Looked(_) | Self::Waited { .. })
+    }
+
+    fn reads(&self) -> bool {
+        self.looks() || matches!(self, Self::Drawn { .. })
+    }
+
+    /// Fixed words for the log.
+    fn kind(&self) -> &'static str {
+        match self {
+            Self::Verified(_) | Self::After { .. } => "input",
+            Self::Looked(_) => "look",
+            Self::Waited { .. } => "wait",
+            Self::Drawn { .. } => "draw",
+        }
+    }
+
+    /// The observation that the result named, for the log.
+    fn observation(&self) -> Option<u64> {
+        match *self {
+            Self::Verified(id) | Self::Looked(id) => Some(id),
+            Self::After { before, .. } => before,
+            Self::Waited { before } => Some(before),
+            Self::Drawn { .. } => None,
+        }
+    }
+
+    fn accepts(&self, observation: &Observation, revision: u64) -> bool {
         match *self {
             // After an unconfirmed step the owner captures once more, and only
             // that newer frame arrives.
@@ -380,6 +438,18 @@ impl PostAction {
                 Some(observation.observation_id) != before
                     && completed.is_none_or(|at| observation.captured_at >= at)
             }
+            _ => self.met_by((observation.observation_id, revision)),
+        }
+    }
+
+    /// Two reads in one batch can share the newer frame, which then arrives
+    /// before the second result does.
+    fn met_by(&self, (id, revision): (u64, u64)) -> bool {
+        match *self {
+            Self::Looked(captured) => id >= captured,
+            Self::Waited { before } => id > before,
+            Self::Drawn { revision: drawn } => revision > drawn,
+            Self::Verified(_) | Self::After { .. } => false,
         }
     }
 }
@@ -387,11 +457,16 @@ impl PostAction {
 struct VisualWait {
     command_id: String,
     target: PostAction,
+    since: Instant,
     deadline: Instant,
     // Standalone Brain streams have no Owner-issued StepRef.
     step: Option<StepRef>,
     pending: Option<PendingVisualContinuation>,
     offered: Option<FrameSequence>,
+    // The frame offered for this step, for the log.
+    source: Option<u64>,
+    // Set on delivery: the frame matched the last one sent, so none was sent.
+    unchanged: Option<bool>,
     answer: Option<Value>,
 }
 
@@ -411,11 +486,13 @@ impl VisualWait {
             (Some(pending), Some(active)) => {
                 pending.ready(now, active, revision, offered, Some(delivery), baseline)
             }
-            (None, None) if self.step.is_none() => {
+            // A read has no Owner-issued step. The caller already checked that
+            // the frame belongs to the active response.
+            (None, active) if self.step.is_none() && (active.is_none() || self.target.reads()) => {
                 if now >= self.deadline {
                     Err(RefusalCode::FrameDeliveryTimeout)
                 } else {
-                    // The caller already verified the standalone inference ACK.
+                    // The caller already verified the inference ACK.
                     Ok(delivery.frame == offered)
                 }
             }
@@ -431,13 +508,14 @@ impl VisualWait {
         surface_id: u64,
         offered: FrameSequence,
     ) {
-        if !self.target.accepts(observation) {
+        if !self.target.accepts(observation, revision) {
             return;
         }
         let Ok(observation_id) = observation.observation_id.try_into() else {
             return;
         };
         self.offered = Some(offered);
+        self.source = Some(observation.observation_id);
         if let Some(step) = self.step.take() {
             self.pending = Some(PendingVisualContinuation::new(
                 step,
@@ -515,6 +593,10 @@ impl Playback {
 /// A live model can end its turn right after a refused step, with only a
 /// promise to continue. That would count as a finished request.
 const CONTINUE_AFTER_OUTDATED_STEP: &str = "The last step was not carried out, because it was based on an older screenshot. You have the current one now. If the request is not finished, continue with it now, using tools. If it is finished, say so in one short sentence.";
+
+/// Added to the answer of a look that found the same pixels as before. It
+/// says what happened and leaves the next step to the model.
+const SAME_SCREEN: &str = "The screen is exactly as in the screenshot you already have, so no new one was sent. Looking again shows the same until something changes it. If something is still loading, wait gives it time.";
 
 const IMAGE_BUDGET: u64 = 128;
 const CONTEXT_BUDGET: u64 = 96_000;
@@ -1190,6 +1272,10 @@ struct Session {
     outdated_step: bool,
     // This turn was already asked once to continue.
     reminded: bool,
+    // The capture and scene the model last received, or already had.
+    shown: Option<(u64, u64)>,
+    // Looks in a row that found the same pixels.
+    same_looks: u32,
     latest: Option<(Observation, u64)>,
     pointing: VecDeque<(Observation, u64, Option<NormPoint>)>,
     deferred_tools: VecDeque<(String, ResultMsg)>,

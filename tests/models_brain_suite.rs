@@ -3154,7 +3154,7 @@ async fn chat_finishes_one_executed_action_and_replays_the_real_result() {
 }
 
 #[tokio::test]
-async fn chat_reports_screenshot_age_from_the_last_real_input() {
+async fn chat_reports_screenshot_age_and_a_screen_that_a_look_found_unchanged() {
     use flydive::{control::Evidence, models::Verdict};
     let base = Instant::now();
     let at = |ms| base + Duration::from_millis(ms);
@@ -3167,6 +3167,15 @@ async fn chat_reports_screenshot_age_from_the_last_real_input() {
             unreachable!()
         };
         observation.captured_at = at(ms);
+        // Every screen shows the same, up to the page that opens at 6 s.
+        let page = if ms < 6_000 { 1 } else { 2 };
+        let BrainInput::Observation {
+            observation: shown, ..
+        } = frame(page, 8, 8)
+        else {
+            unreachable!()
+        };
+        observation.frame = shown.frame;
         BrainInput::Observation {
             observation,
             scene_revision,
@@ -3181,9 +3190,16 @@ async fn chat_reports_screenshot_age_from_the_last_real_input() {
         result
     };
     // Each step answers one tool call, then offers a frame. The age must count
-    // from input: inspecting and waiting also report Executed.
+    // from input: inspecting and waiting also report Executed. An unchanged
+    // screen only matters to a step that asked for it.
     let steps = [
-        ("inspect", json!({}), executed_at(1_000), 900, None),
+        (
+            "inspect",
+            json!({}),
+            executed_at(1_000),
+            900,
+            Some("The screen has not changed since the screenshot you had before this one."),
+        ),
         (
             "text",
             json!({"text":"a"}),
@@ -3203,7 +3219,9 @@ async fn chat_reports_screenshot_age_from_the_last_real_input() {
             json!({"ms":1}),
             executed_at(3_000),
             3_200,
-            Some("Screenshot taken 1.20 s after your last action finished."),
+            Some(
+                "Screenshot taken 1.20 s after your last action finished.\nThe screen has not changed since the screenshot you had before this one.",
+            ),
         ),
         // A failed action can still have sent some input, so no age is known.
         (
@@ -3219,6 +3237,25 @@ async fn chat_reports_screenshot_age_from_the_last_real_input() {
             executed_at(4_000),
             3_900,
             Some("Screenshot taken before your last action finished."),
+        ),
+        // A refused look brought no new screen to compare.
+        (
+            "inspect",
+            json!({}),
+            ResultMsg::Nack {
+                reason: "Stale observation".into(),
+                current_generation: 1,
+                current_revision: 0,
+            },
+            5_000,
+            Some("Screenshot taken 1.00 s after your last action finished."),
+        ),
+        (
+            "inspect",
+            json!({}),
+            executed_at(6_000),
+            6_000,
+            Some("Screenshot taken 2.00 s after your last action finished."),
         ),
     ];
     let listener = bind().await;
@@ -3246,7 +3283,7 @@ async fn chat_reports_screenshot_age_from_the_last_real_input() {
             // Ages of replaced frames never stay in the transcript.
             assert_eq!(
                 body.to_string().matches("Screenshot taken").count(),
-                usize::from(line.is_some())
+                usize::from(line.is_some_and(|line| line.contains("Screenshot taken")))
             );
         }
         request.chat(&[json!({"content":"done"})], "stop").await;
