@@ -207,6 +207,7 @@ pub(super) fn preflight(target: &TargetBinding) -> CheckResult {
         return CheckResult::Unavailable;
     };
     let Some((hwnd, foreground)) = foreground_identity() else {
+        tracing::warn!(target: "flydive::control", code = "no_active_window", "target_unavailable");
         return CheckResult::Unavailable;
     };
     let original = &target.evidence;
@@ -248,12 +249,21 @@ pub(super) fn preflight(target: &TargetBinding) -> CheckResult {
         hit,
         ..*original
     };
-    target.check(
+    let result = target.check(
         crate::surface::SurfaceKind::Native,
         None,
         &live,
         sampled.as_ref(),
-    )
+    );
+    if result == CheckResult::Unavailable {
+        // Which part was missing, never which window it was.
+        tracing::warn!(target: "flydive::control",
+            code = if original.foreground.is_none() { "no_active_window_in_screenshot" } else { "incomplete" },
+            bounds_then = original.geometry.is_some(), bounds_now = live.geometry.is_some(),
+            hit_then = original.hit.is_some(), hit_now = live.hit.is_some(),
+            "target_unavailable");
+    }
+    result
 }
 
 fn enumerate_visible_windows() -> Result<Vec<FocusCandidate>, DesktopError> {
