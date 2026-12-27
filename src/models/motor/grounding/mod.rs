@@ -271,15 +271,22 @@ fn parse(
         None => match reply.get("normalized") {
             Some(Value::Bool(true)) => Space::Normalized,
             Some(Value::Bool(false)) => Space::Pixel,
-            None if point
-                .iter()
-                .flatten()
-                .chain(bounds.iter().flatten())
-                .any(|&n| n > 1.) =>
-            {
-                Space::Pixel
+            // The prompt asks for norm1000, so a reply that leaves out the unit
+            // still means it unless a value does not fit.
+            None => {
+                let max = point
+                    .iter()
+                    .flatten()
+                    .chain(bounds.iter().flatten())
+                    .fold(0., |max: f64, &n| max.max(n));
+                if max > 1000. {
+                    Space::Pixel
+                } else if max > 1. {
+                    Space::Norm1000
+                } else {
+                    Space::Normalized
+                }
             }
-            None => Space::Normalized,
             _ => return Err(invalid()),
         },
         _ => return Err(invalid()),
@@ -370,6 +377,35 @@ mod tests {
             ),
             Err(ModelError::Protocol(_))
         ));
+    }
+
+    #[test]
+    fn a_reply_without_a_unit_is_read_as_the_prompt_asked() {
+        let screen = Rect {
+            x: 0,
+            y: 0,
+            width: 1280,
+            height: 720,
+        };
+        let point = |reply: Value| {
+            parse(&reply, (1280, 720), (1280, 720), screen, None)
+                .unwrap()
+                .unwrap()
+                .0
+        };
+        let middle = point(json!({"x":500,"y":500,"space":"norm1000"}));
+        assert_eq!(point(json!({"x":500,"y":500})), middle);
+        assert_eq!(point(json!([500, 500])), middle);
+        assert!((point(json!({"x":500,"y":800})).y - 0.8).abs() < 1e-3);
+        // Fractions and values past 1000 can only mean the other two.
+        assert_eq!(
+            point(json!({"x":0.5,"y":0.5})),
+            point(json!({"x":0.5,"y":0.5,"space":"normalized"}))
+        );
+        assert_eq!(
+            point(json!({"x":1100,"y":500})),
+            point(json!({"x":1100,"y":500,"space":"pixel"}))
+        );
     }
 
     #[tokio::test]

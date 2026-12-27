@@ -95,10 +95,13 @@ async fn grounding_accepts_one_leading_thought_block_and_still_requires_complete
     let answers = [
         "  <think>looking\n{ignored}</think>\n{\"point\":[0.5,0.25]}",
         "<think></think>\n```json\n{\"point\":[0.5,0.25]}\n```",
+        // A chat template can keep the opening tag to itself.
+        "looking\n{ignored}</think>\n{\"point\":[0.5,0.25]}",
         "<think>unfinished {\"point\":[0.5,0.25]}",
         "comment <think>x</think>{\"point\":[0.5,0.25]}",
         "<think>x</think>{\"point\":[0.5,0.25]} trailing",
         "<think>x</think><think>y</think>{\"point\":[0.5,0.25]}",
+        "{\"point\":\"</think>\"}",
     ];
     let replies = answers
         .iter()
@@ -113,7 +116,7 @@ async fn grounding_accepts_one_leading_thought_block_and_still_requires_complete
             stream::iter([observation(1)]).boxed(),
         );
         let result = events.try_next().await;
-        if i < 2 {
+        if i < 3 {
             assert!(matches!(
                 result.unwrap(),
                 Some(MotorEvent::Target {
@@ -341,7 +344,7 @@ async fn oversized_frame_is_reduced_and_missing_or_invalid_targets_do_not_move()
     let (url, requests) = fixture::http(vec![
         json!({"found":false}),
         json!({"point":[1.1,0.3],"space":"normalized"}),
-        json!({"bounds":[30,20,50,55]}),
+        json!({"bounds":[30,20,50,55],"space":"pixel"}),
         json!({"choices":[]}),
     ])
     .await;

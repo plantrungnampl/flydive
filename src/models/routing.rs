@@ -229,7 +229,15 @@ impl ProfileConfig {
         } else if self.adapter == "qwen-omni-realtime" {
             brain::qwen_omni_realtime::route(self)
         } else {
-            brain::transport::parse_endpoint(raw)
+            let mut url = brain::transport::parse_endpoint(raw)?;
+            // Requests go to {prefix}/api/chat. A proxy often serves nothing at
+            // the prefix itself, so ask there for the list of models instead.
+            if self.adapter == "ollama" && !matches!(url.path(), "" | "/") {
+                url = brain::transport::parse_endpoint(&brain::transport::ollama_endpoint(raw))?;
+                let tags = url.path().replace("/api/chat", "/api/tags");
+                url.set_path(&tags);
+            }
+            Ok(url)
         }
     }
 }

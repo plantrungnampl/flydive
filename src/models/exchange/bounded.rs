@@ -20,6 +20,7 @@ use crate::{
     config::{EpochSnapshot, ProviderCacheConfig},
     context::{BudgetAction, session::Interruption},
     control::{BlockOutcome, Evidence, ResultMsg},
+    desktop::{Observation, Rect},
     models::{
         Brain, BrainEvent, BrainInput, CapabilityRole, Ctx, Input, ModelError, Output,
         ProfileConfig, Verdict,
@@ -229,6 +230,10 @@ struct Transcript {
     results: Vec<Value>,
     /// When the last desktop input finished, if known.
     acted_at: Option<Instant>,
+    /// Digest and bounds of the last screenshot that the model received.
+    shown: Option<(u128, Rect)>,
+    /// The results being answered only read the screen.
+    looked: bool,
     scene: Scene,
     seq: u64,
     generation: Option<u64>,
@@ -366,6 +371,7 @@ impl Transcript {
             self.finish_rule = FinishOnSuccess::Never;
             self.results.clear();
             self.acted_at = None;
+            self.shown = None;
             self.generation = Some(generation);
             self.scene = Scene::default();
         }
@@ -494,6 +500,15 @@ impl Transcript {
         })
     }
 
+    /// The frame that follows a look always comes with the request, also when
+    /// it shows the same as before. Say so, or the model keeps looking.
+    fn compare_screen(&mut self, frame: &Observation) -> Option<&'static str> {
+        let digest = xxhash_rust::xxh3::xxh3_128(frame.frame.as_raw());
+        let same = self.shown.replace((digest, frame.bounds)) == Some((digest, frame.bounds));
+        (self.looked && same)
+            .then_some("The screen has not changed since the screenshot you had before this one.")
+    }
+
     fn tool_results(
         &mut self,
         codec: &impl Codec,
@@ -505,6 +520,9 @@ impl Transcript {
             .get(self.results.len())
             .filter(|call| call.id == id)
             .ok_or_else(|| ModelError::Protocol("Unexpected tool result".into()))?;
+        let look = matches!(next.name.as_str(), "inspect" | "observe" | "wait")
+            && matches!(result, ResultMsg::Executed { .. });
+        self.looked = look && (self.looked || self.results.is_empty());
         if !sends_no_input(&next.name) {
             match result {
                 ResultMsg::Executed { receipt, .. }
@@ -902,14 +920,17 @@ impl<C: Codec> Brain for Client<C> {
                 };
                 if let Some((o, revision)) = screen.take() {
                     history.epoch.offer(&o, revision, &mut turn.scene);
-                    if matches!(item, BrainInput::ToolResult { .. })
-                        && let Some(age) = history.screenshot_age(o.captured_at)
-                    {
-                        // Like the frame, the age never enters replay.
-                        turn.live = Some(match turn.live.take() {
-                            Some(live) => format!("{live}\n{age}"),
-                            None => age,
-                        });
+                    let same = history.compare_screen(&o);
+                    if matches!(item, BrainInput::ToolResult { .. }) {
+                        // Like the frame, these lines never enter replay.
+                        let lines = turn
+                            .live
+                            .take()
+                            .into_iter()
+                            .chain(history.screenshot_age(o.captured_at))
+                            .chain(same.map(Into::into))
+                            .collect::<Vec<_>>();
+                        turn.live = (!lines.is_empty()).then(|| lines.join("\n"));
                     }
                     turn.image =
                         Some(media::jpeg(o.frame, client.config.vision.vision_max_edge).await?);

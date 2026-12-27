@@ -1007,6 +1007,8 @@ impl Owner {
                     .map(|o| o.text.clone())
                     .unwrap_or_default();
                 answer = Answer::new(&t.answer);
+                self.report.answer =
+                    Some(t.answer.trim().to_owned()).filter(|text| !text.is_empty());
                 let kept: String = t
                     .answer
                     .chars()

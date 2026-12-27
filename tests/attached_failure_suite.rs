@@ -1,7 +1,7 @@
 use flydive::{
     control::CommandOutcome,
     daemon::{DaemonIpc, IpcRequest, IpcResponse},
-    host::IpcHost,
+    host::{IpcHost, PromptReply},
 };
 use futures::future::BoxFuture;
 use std::{
@@ -58,7 +58,11 @@ async fn legacy_and_uncertain_replies_never_replay() {
                 matches!(&sent[..], [IpcRequest::PromptWithReport { nonce, .. }] if *nonce == peer.nonce)
             );
         } else {
-            assert_eq!(result.unwrap(), (Some(CommandOutcome::Completed), None));
+            let reply = PromptReply {
+                outcome: Some(CommandOutcome::Completed),
+                ..Default::default()
+            };
+            assert_eq!(result.unwrap(), reply);
             assert!(matches!(&sent[..], [IpcRequest::Prompt { .. }]));
         }
     }
@@ -90,6 +94,8 @@ mod resident {
         sync::Notify,
         time::timeout,
     };
+
+    const ANSWER: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\ndata: {\"choices\":[{\"delta\":{\"content\":\"PRIVATE_ANSWER\"},\"finish_reason\":\"stop\"}]}\n\n";
 
     #[derive(Default)]
     struct Mic(Arc<Notify>);
@@ -304,15 +310,35 @@ locale="en"
         assert!(!other.status().await.unwrap().error_pause);
         let reply = async {
             let mut socket = request(&listener, "PRIVATE_FOLLOWUP").await;
-            socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\ndata: {\"choices\":[{\"delta\":{\"content\":\"done\"},\"finish_reason\":\"stop\"}]}\n\n").await.unwrap();
+            socket.write_all(ANSWER).await.unwrap();
         };
         let (result, ()) = tokio::join!(other.prompt("PRIVATE_FOLLOWUP".into()), reply);
-        assert_eq!(result.unwrap(), (Some(CommandOutcome::Completed), None));
+        let answered = PromptReply {
+            outcome: Some(CommandOutcome::Completed),
+            failure: None,
+            answer: Some("PRIVATE_ANSWER".into()),
+        };
+        assert_eq!(result.unwrap(), answered);
+        // The console shows the reply on stdout, where a script can read it.
+        let child = cli("PRIVATE_QUESTION");
+        let mut socket = request(&listener, "PRIVATE_QUESTION").await;
+        socket.write_all(ANSWER).await.unwrap();
+        drop(socket);
+        let output = child.wait_with_output().await.unwrap();
+        let errors = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(output.status.code(), Some(0), "{errors}");
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap().trim(),
+            "PRIVATE_ANSWER"
+        );
+        assert!(!errors.contains("PRIVATE_"), "{errors}");
         let (result, ()) = tokio::join!(
             other.prompt("PRIVATE_ACTION".into()),
             http_error_after_failed_recovery(&listener, &io)
         );
-        let (outcome, failure) = result.unwrap();
+        let PromptReply {
+            outcome, failure, ..
+        } = result.unwrap();
         assert_eq!(outcome, Some(CommandOutcome::AppliedUnverified));
         let detail = failure.unwrap();
         assert_eq!(detail.stage, control::FailureStage::Brain);

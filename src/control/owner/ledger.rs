@@ -441,6 +441,38 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn a_first_look_needs_no_scene_and_grants_nothing_else() {
+        let mut owner = test_owner();
+        owner.status.scene_revision = 3;
+        let mut envelope = Envelope {
+            session_id: owner.status.session_id.clone(),
+            generation_id: owner.status.generation_id,
+            scene_revision: 0,
+            seq: 1,
+            command_id: "look".into(),
+            observation_id: None,
+        };
+        let look = Update::Ready(Action::Inspect { target: None });
+        assert!(owner.reject(&envelope, &look, true).is_none());
+        // Only the model's own stream, only a look, and only without a scene.
+        assert!(owner.reject(&envelope, &look, false).is_some());
+        let click = Update::Ready(Action::Click {
+            target: Target::Query("private".into()),
+            button: crate::desktop::MouseButton::Left,
+            count: 1,
+        });
+        assert!(owner.reject(&envelope, &click, true).is_some());
+        envelope.scene_revision = 2;
+        assert!(owner.reject(&envelope, &look, true).is_some());
+        envelope.scene_revision = 0;
+        envelope.observation_id = Some(1);
+        assert!(owner.reject(&envelope, &look, true).is_some());
+        envelope.observation_id = None;
+        envelope.generation_id += 1;
+        assert!(owner.reject(&envelope, &look, true).is_some());
+    }
+
     #[tokio::test(start_paused = true)]
     async fn fresh_observation_retires_unverified_dispatch_without_changing_its_verdict() {
         use VerificationDisposition as V;

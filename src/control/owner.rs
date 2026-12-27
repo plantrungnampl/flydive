@@ -1482,6 +1482,7 @@ impl Owner {
             capture_request: self.capture_request.clone(),
             client_frame: false,
             last: self.last.clone(),
+            trace: self.action.filter(|_| !self.protected_input),
         }
     }
 
@@ -1517,7 +1518,17 @@ impl Owner {
         {
             return Some(Ok(self.nack("Stale session or generation")));
         }
-        if envelope.scene_revision != status.scene_revision
+        let looks = matches!(
+            update,
+            Update::Ready(Action::Inspect { target: None } | Action::Wait(_))
+        );
+        // A Brain that has not seen this scene yet names none. It may still ask
+        // for its first look, which reads the screen and sends no input.
+        let first_look = from_brain
+            && looks
+            && envelope.observation_id.is_none()
+            && envelope.scene_revision == 0;
+        if (envelope.scene_revision != status.scene_revision && !first_look)
             || matches!(update, Update::SceneDelta { base_revision, .. } if *base_revision != status.scene_revision)
         {
             return Some(Ok(self.nack("Stale scene revision")));
@@ -1550,12 +1561,7 @@ impl Owner {
         };
         // Without an eligible image the Brain can recover by requesting a
         // fresh frame. Never extend this to a target or a client submission.
-        let recovering = from_brain
-            && expected.is_none()
-            && matches!(
-                update,
-                Update::Ready(Action::Inspect { target: None } | Action::Wait(_))
-            );
+        let recovering = from_brain && expected.is_none() && looks;
         if stale && !recovering {
             if !self.protected_input
                 && !gate::protected_entry(update)
