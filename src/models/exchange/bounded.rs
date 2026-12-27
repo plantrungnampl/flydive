@@ -18,7 +18,7 @@ use super::{
 };
 use crate::{
     config::{EpochSnapshot, ProviderCacheConfig},
-    context::BudgetAction,
+    context::{BudgetAction, session::Interruption},
     control::{BlockOutcome, Evidence, ResultMsg},
     models::{
         Brain, BrainEvent, BrainInput, CapabilityRole, Ctx, Input, ModelError, Output,
@@ -286,11 +286,18 @@ fn live_context(live: &LiveContext, item: &BrainInput) -> Option<String> {
                 json!(request.unknown)
             );
         }
+        if request.interruption == Interruption::NoProgress {
+            done += ". The last ones changed nothing on screen, so try another way instead of repeating them";
+        }
         if live.objective.as_ref() == Some(&request.text) {
             let cause = if request.prompted {
                 "at least once by a system prompt, such as a request for an administrator password. Only the user can answer it, and it has closed"
             } else {
-                "by the user's own input"
+                match request.interruption {
+                    Interruption::User => "by the user's own input",
+                    Interruption::NoProgress => "because it made no progress",
+                    Interruption::TimeLimit => "because it ran out of time",
+                }
             };
             lines.push(format!(
                 "The current objective was already started, then interrupted {cause}. Actions carried out so far: {done}. The user may have changed the screen since. Continue from what it shows now and do not repeat finished steps."
@@ -1124,6 +1131,23 @@ pub(in crate::models) mod tests {
         context.keep_unfinished("then save", []);
         let text = live_context(&context.interactive_projection(), &input).unwrap();
         assert!(text.contains("the user declined it. Do not start it again."));
+
+        // FlyDive stopped by itself, so the user is not named as the cause.
+        context.clear_unfinished();
+        for (interruption, cause, stuck) in [
+            (
+                Interruption::NoProgress,
+                "because it made no progress",
+                true,
+            ),
+            (Interruption::TimeLimit, "because it ran out of time", false),
+        ] {
+            context.keep_unfinished("then save", []);
+            context.mark_interruption(interruption);
+            let text = live_context(&context.interactive_projection(), &input).unwrap();
+            assert!(text.contains(cause) && !text.contains("the user's own input"));
+            assert_eq!(text.contains("try another way"), stuck, "{text}");
+        }
 
         context.clear_unfinished();
         assert!(live_context(&context.interactive_projection(), &input).is_none());

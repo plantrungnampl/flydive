@@ -300,13 +300,12 @@ async fn a_finished_turn_forgets_the_earlier_request() {
 }
 
 #[tokio::test]
-async fn escape_stop_pause_and_reset_forget_the_request() {
-    for way in ["escape", "pause", "stop", "reset"] {
+async fn escape_stop_and_reset_forget_the_request() {
+    for way in ["escape", "stop", "reset"] {
         let desk = Desk::new(1, []).await;
         desk.begin(1).await;
         match way {
             "escape" => desk.press("Escape"),
-            "pause" => desk.control.pause().await.unwrap(),
             "stop" => desk.io.hud.push(OverlayEvent::StopClicked),
             _ => {
                 desk.control
@@ -316,13 +315,103 @@ async fn escape_stop_pause_and_reset_forget_the_request() {
             }
         }
         match way {
-            "escape" | "pause" => desk.paused().await,
+            "escape" => desk.paused().await,
             "stop" => until_state(&desk.control, SessionState::Terminated).await,
             _ => until_state(&desk.control, SessionState::Ready).await,
         }
         desk.control.resume().await.unwrap();
         let sent = text(&desk.next(SECOND).await);
         assert!(!sent.contains(FIRST), "{way}: {sent}");
+    }
+}
+
+/// Stop the first command without the user giving it up.
+async fn stopped(way: &str) -> Desk {
+    let nothing = || tool("key", json!({"chord":["Right"]}));
+    let replies = if way == "no progress" {
+        vec![nothing(), nothing(), nothing()]
+    } else {
+        vec![]
+    };
+    let mut settings = ControlConfig {
+        auto_resume_secs: 1,
+        ..config()
+    };
+    if way == "time limit" {
+        settings.model_timeout = Duration::from_millis(700);
+    }
+    let desk = Desk::with(settings, replies).await;
+    desk.begin(1).await;
+    if way == "pause" {
+        desk.control.pause().await.unwrap();
+    }
+    desk.paused().await;
+    let cause = desk.control.status().await.unwrap().pause_cause;
+    let expected = match way {
+        "pause" => Some(PauseCause::Operator),
+        "no progress" => Some(PauseCause::NoProgress),
+        _ => None,
+    };
+    assert_eq!(cause, expected, "{way}");
+    desk
+}
+
+#[tokio::test]
+async fn a_pause_a_stall_and_a_time_out_keep_the_request() {
+    for (way, cause) in [
+        ("pause", "by the user"),
+        ("no progress", "because it made no progress"),
+        ("time limit", "because it ran out of time"),
+    ] {
+        let desk = stopped(way).await;
+        // Only the user may start it again.
+        desk.assert_stays_paused().await;
+        desk.control.resume().await.unwrap();
+        let sent = text(&desk.next(SECOND).await);
+        assert!(sent.contains(FIRST) && sent.contains(HINT), "{way}: {sent}");
+
+        let desk = stopped(way).await;
+        let sent = desk.carry_on().await;
+        assert!(sent.contains(cause), "{way}: {sent}");
+
+        let desk = stopped(way).await;
+        desk.press("Escape");
+        until(|| *desk.io.notice.lock().unwrap() != Some(MsgKey::PauseResumable)).await;
+        desk.assert_nothing_to_carry_on().await;
+        assert!(!text(&desk.next(SECOND).await).contains(FIRST), "{way}");
+    }
+}
+
+#[tokio::test]
+async fn another_model_error_still_drops_the_request() {
+    let desk = Desk::new(1, [json!({"error":{"message":"no"}})]).await;
+    desk.begin(1).await;
+    desk.paused().await;
+    desk.assert_nothing_to_carry_on().await;
+    desk.control.resume().await.unwrap();
+    assert!(!text(&desk.next(SECOND).await).contains(FIRST));
+}
+
+#[tokio::test]
+async fn a_cancelled_or_expired_card_forgets_the_request() {
+    for cancelled in [true, false] {
+        let settings = ControlConfig {
+            review_timeout: Duration::from_millis(if cancelled { 60_000 } else { 200 }),
+            ..config()
+        };
+        let desk = Desk::with(settings, [enter()]).await;
+        desk.control.command(FIRST.into()).await.unwrap();
+        if cancelled {
+            until_state(&desk.control, SessionState::Reviewing).await;
+            let id = desk.control.status().await.unwrap().review_id.unwrap();
+            desk.control.cancel_review(id).await.unwrap();
+        }
+        desk.paused().await;
+        desk.control.resume().await.unwrap();
+        assert!(
+            !text(&desk.next(SECOND).await).contains(FIRST),
+            "{cancelled}"
+        );
     }
 }
 
@@ -661,14 +750,15 @@ async fn changing_the_mode_ends_the_wait() {
 }
 
 #[tokio::test]
-async fn pausing_during_the_wait_forgets_the_request() {
+async fn pausing_during_the_wait_keeps_the_request() {
     let desk = Desk::new(1, []).await;
     desk.begin(1).await;
     desk.nudge();
     desk.paused().await;
     desk.control.pause().await.unwrap();
+    desk.assert_stays_paused().await;
     desk.control.resume().await.unwrap();
-    assert!(!text(&desk.next(SECOND).await).contains(FIRST));
+    assert!(text(&desk.next(SECOND).await).contains(FIRST));
 }
 
 /// Cleanup after an interruption fails on this sink.

@@ -1,5 +1,6 @@
 //! Owner transitions, execution authority and completed-turn records.
 use super::*;
+use crate::context::session::Interruption;
 use crate::overlay::{Answer, Clutter};
 use crate::telemetry::history::{
     HistoryAction, HistoryDescriptor, HistoryDisposition, HistoryPoint, HistoryStep,
@@ -483,6 +484,13 @@ impl Owner {
         }
         let answered = self.answered();
         let unfinished = self.unfinished_request().filter(|_| !answered);
+        // `pause_failure` records the reason first. A deadline has no pause cause.
+        let out_of_time = state == Paused
+            && self.status.pause_cause.is_none()
+            && self
+                .report
+                .failure
+                .is_some_and(|failure| failure.kind == FailureKind::Deadline);
         // A CLI caller has already been told that its command was cancelled.
         let suspend = match (state, self.status.pause_cause) {
             _ if self.command_origin == Some(CommandOrigin::Cli) => false,
@@ -491,10 +499,12 @@ impl Owner {
                 reason,
                 ReviewRejection::Expired | ReviewRejection::Withdrawn
             ),
+            (Paused, None) => out_of_time,
             (Paused, cause) => matches!(
                 cause,
                 Some(
                     PauseCause::Operator
+                        | PauseCause::NoProgress
                         | PauseCause::PhysicalTakeover
                         | PauseCause::ExternalInput
                         | PauseCause::SystemPrompt
@@ -513,7 +523,15 @@ impl Owner {
             Terminated => true,
             Paused => {
                 self.status.state != Editing
-                    && self.status.pause_cause != Some(PauseCause::PhysicalTakeover)
+                    && !out_of_time
+                    && !matches!(
+                        self.status.pause_cause,
+                        Some(
+                            PauseCause::Operator
+                                | PauseCause::NoProgress
+                                | PauseCause::PhysicalTakeover
+                        )
+                    )
             }
             _ => false,
         };
@@ -629,6 +647,15 @@ impl Owner {
         if let Some(text) = unfinished {
             let actions = self.turn.iter().flat_map(landed_actions);
             self.context.keep_unfinished(&text, actions);
+            self.context.mark_interruption(
+                if self.status.pause_cause == Some(PauseCause::NoProgress) {
+                    Interruption::NoProgress
+                } else if out_of_time {
+                    Interruption::TimeLimit
+                } else {
+                    Interruption::User
+                },
+            );
             if let Some(action) = unknown {
                 self.context.mark_unknown(action);
             }
