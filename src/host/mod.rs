@@ -4,7 +4,7 @@ pub mod local;
 pub mod observation;
 
 pub use external::*;
-pub use ipc::IpcHost;
+pub use ipc::{IpcHost, PromptReply};
 pub use local::LocalHost;
 
 use futures::future::BoxFuture;

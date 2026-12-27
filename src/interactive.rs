@@ -7,7 +7,7 @@ use flydive::{
     control::{
         CommandOutcome, ControlError, ControlHandle, FailureDetail, SessionEvent, SessionState,
     },
-    host::{Host, IpcHost},
+    host::{Host, IpcHost, PromptReply},
     i18n::{I18nCatalog, Locale, MsgKey::*},
     ui_copy::HINT_DOUBLE_ESC,
 };
@@ -250,7 +250,18 @@ pub async fn attached(host: &IpcHost, prompt: Option<String>) -> Result<(), Erro
             "/resume" => host.resume().await?,
             "/reconnect" => return Err("Reconnect the monitor at the resident desktop".into()),
             _ => {
-                let (outcome, failure) = host.prompt(line).await?;
+                let PromptReply {
+                    outcome,
+                    failure,
+                    answer,
+                } = host.prompt(line).await?;
+                // The reply is the result, so it goes to stdout like that of a
+                // session in this process, also when a step was not confirmed.
+                if let Some(answer) = answer {
+                    let mut stdout = io::stdout().lock();
+                    writeln!(stdout, "{answer}")?;
+                    stdout.flush()?;
+                }
                 // A later status failure must never overwrite a confirmed outcome.
                 let status = show_attached(host).await;
                 match outcome {

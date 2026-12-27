@@ -179,6 +179,9 @@ pub enum IpcResponse {
     PromptReport {
         outcome: crate::control::CommandOutcome,
         failure: Option<crate::control::FailureDetail>,
+        /// Absent from older daemons, and ignored by older clients.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        answer: Option<String>,
     },
     Submitted(crate::host::SubmissionOutcome),
     SubmitCapabilities {

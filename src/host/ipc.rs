@@ -34,6 +34,14 @@ struct SubmitPeer {
     options: Arc<tokio::sync::OnceCell<()>>,
 }
 
+/// How a prompt ended. Older daemons leave out all but the outcome.
+#[derive(Debug, Default, PartialEq)]
+pub struct PromptReply {
+    pub outcome: Option<CommandOutcome>,
+    pub failure: Option<crate::control::FailureDetail>,
+    pub answer: Option<String>,
+}
+
 impl IpcHost {
     pub fn new(ipc: Arc<dyn DaemonIpc>) -> Self {
         Self {
@@ -200,16 +208,7 @@ impl IpcHost {
 
     /// Send exactly one mutation. Only a peer that did not advertise reports
     /// on initial attachment receives the legacy request.
-    pub async fn prompt(
-        &self,
-        text: String,
-    ) -> Result<
-        (
-            Option<CommandOutcome>,
-            Option<crate::control::FailureDetail>,
-        ),
-        HostError,
-    > {
+    pub async fn prompt(&self, text: String) -> Result<PromptReply, HostError> {
         if self.prompt_peer.get().is_none() {
             self.daemon_status().await?;
         }
@@ -220,13 +219,24 @@ impl IpcHost {
             ));
         }
         if !supported {
-            return Ok((self.command(IpcRequest::Prompt { text }).await?, None));
+            return Ok(PromptReply {
+                outcome: self.command(IpcRequest::Prompt { text }).await?,
+                ..Default::default()
+            });
         }
         match self
             .ipc_request(IpcRequest::PromptWithReport { text, nonce })
             .await?
         {
-            IpcResponse::PromptReport { outcome, failure } => Ok((Some(outcome), failure)),
+            IpcResponse::PromptReport {
+                outcome,
+                failure,
+                answer,
+            } => Ok(PromptReply {
+                outcome: Some(outcome),
+                failure,
+                answer,
+            }),
             _ => Err(HostError::ProtocolMismatch(
                 "Unexpected IPC prompt response".into(),
             )),
