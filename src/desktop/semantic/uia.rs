@@ -1349,4 +1349,19 @@ mod tests {
         assert_eq!(sample.nodes[3].name.as_deref(), Some("中"));
         assert!(Reply::Snapshot(sample).into_entry(1).is_err());
     }
+
+    /// Open a menu by hand, then run this alone. It only reads.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "reads the menu that is open on the desktop"]
+    fn reads_the_open_menu() {
+        let (_, Reply::Dialog(Some(open))) = native::query(Query::FocusedDialog) else {
+            panic!("no menu was found");
+        };
+        for item in &open.menu {
+            println!("{:?} {:?}", item.name, item.key);
+        }
+        assert!(!open.menu.is_empty());
+        assert!(open.menu.iter().all(|item| !item.name.is_empty()));
+    }
 }
