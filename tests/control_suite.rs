@@ -2279,14 +2279,6 @@ async fn brain_waits_can_repeat_without_injecting_input() {
 struct AdvancingDesktop(Arc<Harness>);
 
 impl DesktopBackend for AdvancingDesktop {
-    fn approach(&self, target: (i32, i32), pacing: ActionPacing) -> BoxFuture<'_, ()> {
-        self.0.approach(target, pacing)
-    }
-
-    fn label_at(&self, point: (i32, i32)) -> BoxFuture<'_, Result<Option<String>, DesktopError>> {
-        self.0.label_at(point)
-    }
-
     fn text_entry_evidence(&self) -> BoxFuture<'_, Result<TextEntryEvidence, DesktopError>> {
         self.0.text_entry_evidence()
     }
@@ -3377,63 +3369,6 @@ async fn a_drag_keeps_the_points_on_its_way() {
     // A straight drag looks the same on the wire as before.
     let plain = serde_json::to_value(drag(vec![])).unwrap();
     assert!(plain["ready"]["drag"].get("via").is_none());
-}
-
-#[tokio::test]
-async fn the_pointer_sets_out_while_a_step_with_a_known_place_is_checked() {
-    let io = Arc::new(Harness::default());
-    let control = start_responsive(&io).await;
-    let p = NormPoint { x: 0., y: 1. };
-    let click = || {
-        Update::Ready(Action::Click {
-            target: Target::Point(p),
-            button: MouseButton::Left,
-            count: 1,
-        })
-    };
-    // The first step brings the screenshot that later places refer to.
-    submit(&control, click()).await.unwrap();
-    submit(&control, click()).await.unwrap();
-    submit(
-        &control,
-        Update::Ready(Action::Drag {
-            from: Target::Point(p),
-            to: Target::Point(NormPoint { x: 1., y: 0. }),
-            via: vec![],
-        }),
-    )
-    .await
-    .unwrap();
-    // Nowhere to go for a key, or for a name that is still to be found.
-    let chord = vec!["Down".into()];
-    submit(&control, Update::Ready(Action::Key { chord }))
-        .await
-        .unwrap();
-    let place = p
-        .to_pixel(Rect {
-            x: -20,
-            y: 10,
-            width: 640,
-            height: 480,
-        })
-        .unwrap();
-    let approached = io.approached.lock().unwrap().clone();
-    assert_eq!(approached, [place, place]);
-
-    // In a mode that only plans or explains, it stays where it is.
-    for execution_mode in [ExecutionMode::DryRun, ExecutionMode::Guide] {
-        let io = Arc::new(Harness::default());
-        let control = io
-            .start_with_config(ControlConfig {
-                execution_mode,
-                ..config()
-            })
-            .await;
-        for _ in 0..2 {
-            let _ = submit(&control, click()).await;
-        }
-        assert!(io.approached.lock().unwrap().is_empty());
-    }
 }
 
 #[tokio::test]

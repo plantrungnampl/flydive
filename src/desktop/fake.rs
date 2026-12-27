@@ -22,8 +22,6 @@ struct State {
     pointer: (i32, i32),
     buttons: [bool; 2],
     recorded: Vec<Primitive>,
-    /// The way of a pointer picture of its own, if there is one.
-    drawn: Option<Vec<(i32, i32)>>,
 }
 
 impl Default for FakeDesktop {
@@ -69,7 +67,6 @@ impl FakeDesktop {
                 pointer: (desktop.x, desktop.y),
                 buttons: [false; 2],
                 recorded: Vec::new(),
-                drawn: None,
             })),
             events: broadcast::channel(256).0,
         })
@@ -116,16 +113,6 @@ impl FakeDesktop {
 
     pub fn recorded(&self) -> Vec<Primitive> {
         self.state.lock().unwrap().recorded.clone()
-    }
-
-    /// Act with a pointer that is only drawn, as on Windows, starting here.
-    pub fn use_own_pointer(&self, at: (i32, i32)) {
-        self.state.lock().unwrap().drawn = Some(vec![at]);
-    }
-
-    /// Everywhere that pointer has been drawn.
-    pub fn drawn(&self) -> Vec<(i32, i32)> {
-        self.state.lock().unwrap().drawn.clone().unwrap_or_default()
     }
 
     pub fn held_buttons(&self) -> Vec<MouseButton> {
@@ -279,18 +266,7 @@ impl Driver for FakeDesktop {
         Ok(Some((s.pointer.0, s.pointer.1, s.buttons[0], s.buttons[1])))
     }
 
-    fn drawn_pointer(&self) -> Option<(i32, i32)> {
-        self.state.lock().unwrap().drawn.as_ref()?.last().copied()
-    }
-
-    fn draw_pointer(&self, point: (i32, i32)) {
-        if let Some(drawn) = &mut self.state.lock().unwrap().drawn {
-            drawn.push(point);
-        }
-    }
-
     fn move_to(&self, x: i32, y: i32) -> Result<(), DesktopError> {
-        self.draw_pointer((x, y));
         let (old_x, old_y) = std::mem::replace(&mut self.state.lock().unwrap().pointer, (x, y));
         self.inject_synthetic(InputKind::Motion {
             dx: f64::from(x) - f64::from(old_x),

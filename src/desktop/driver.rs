@@ -124,12 +124,6 @@ pub(super) trait Driver: Clone + Send + Sync + 'static {
     }
     fn pointer(&self) -> Result<Option<(i32, i32, bool, bool)>, DesktopError>;
     fn move_to(&self, x: i32, y: i32) -> Result<(), DesktopError>;
-    /// Where the picture of our own pointer is. None where we use the system's.
-    fn drawn_pointer(&self) -> Option<(i32, i32)> {
-        None
-    }
-    /// Move only that picture. Nothing under it hears of it.
-    fn draw_pointer(&self, _point: (i32, i32)) {}
     fn button(&self, button: MouseButton, pressed: bool) -> Result<(), DesktopError>;
     fn button_at(
         &self,
@@ -251,51 +245,10 @@ pub(super) struct DesktopCore {
     interrupt: Mutex<CancellationToken>,
     held: Mutex<Vec<Held>>,
     scroll: AtomicI32,
-    flight: Mutex<Option<Flight>>,
 }
 
-/// Samples per second, for our own pointer and for a drag.
+/// Pointer samples per second.
 const RATE: u32 = 60;
-/// A pause longer than this is not made up for, so that no jump shows.
-const MAX_GAP: Duration = Duration::from_millis(40);
-
-/// Our own pointer under way. It begins while a step is still being checked
-/// and the step goes on with it, so that both are one motion.
-struct Flight {
-    path: Path,
-    duration: Duration,
-    flown: Duration,
-    seen: Instant,
-    at: (i32, i32),
-}
-
-impl Flight {
-    fn new(from: (i32, i32), to: (i32, i32), pacing: ActionPacing) -> Self {
-        let path = Path::arc(from, to);
-        Self {
-            duration: paced(path::glide_time(path.length()), pacing),
-            path,
-            flown: Duration::ZERO,
-            seen: Instant::now(),
-            at: from,
-        }
-    }
-
-    /// Where it is now, and the time left. None once it has arrived.
-    fn advance(&mut self) -> Option<((i32, i32), Duration)> {
-        let now = Instant::now();
-        self.flown += now.duration_since(self.seen).min(MAX_GAP);
-        self.seen = now;
-        if self.flown >= self.duration {
-            return None;
-        }
-        self.at = self.path.at(path::glide(
-            self.flown.as_secs_f64() / self.duration.as_secs_f64(),
-        ));
-        Some((self.at, self.duration - self.flown))
-    }
-}
-
 fn paced(duration: Duration, pacing: ActionPacing) -> Duration {
     match pacing {
         ActionPacing::Calm => duration * 3 / 2,
@@ -343,42 +296,6 @@ impl Held {
 }
 
 impl DesktopCore {
-    /// Fly our own pointer to the target, or go on where an earlier flight
-    /// there stopped. The caller tells the programs when it has arrived.
-    async fn fly(&self, driver: &impl Driver, to: (i32, i32), pacing: ActionPacing) {
-        let Some(from) = driver.drawn_pointer() else {
-            return;
-        };
-        {
-            let mut flight = self.flight.lock().unwrap();
-            if from == to {
-                *flight = None;
-                return;
-            }
-            if flight
-                .as_ref()
-                .is_none_or(|f| f.path.to() != to || f.at != from)
-            {
-                *flight = Some(Flight::new(from, to, pacing));
-            }
-        }
-        let _timer = FineTimer::start();
-        loop {
-            let (point, rest) = {
-                let mut flight = self.flight.lock().unwrap();
-                let Some((point, rest)) = flight.as_mut().and_then(Flight::advance) else {
-                    *flight = None;
-                    driver.draw_pointer(to);
-                    return;
-                };
-                driver.draw_pointer(point);
-                (point, rest)
-            };
-            let _ = MOTION.try_with(|send| send(point));
-            tokio::time::sleep(rest.min(Duration::from_secs(1) / RATE)).await;
-        }
-    }
-
     pub(super) fn wheel(&self, delta: i32) {
         self.scroll.fetch_add(delta, Ordering::Relaxed);
     }
@@ -707,17 +624,6 @@ impl<D: Driver> Action<'_, D> {
         target: (i32, i32),
         monitors: &[MonitorInfo],
     ) -> Result<(), DesktopError> {
-        if self.driver.drawn_pointer().is_some() {
-            tokio::select! {
-                biased;
-                _ = self.token.cancelled() => return Err(DesktopError::Cancelled),
-                _ = self.interrupted.cancelled() => return Err(DesktopError::Cancelled),
-                () = self.driver.core().fly(self.driver, target, self.pacing) => {}
-            }
-            // The display layout may have changed while this action was asleep.
-            self.resolve_current(id)?;
-            return self.motion(target);
-        }
         let Some((x, y, ..)) = self.driver.pointer()? else {
             return self.motion(target);
         };
@@ -1209,9 +1115,6 @@ impl<D: Driver> DesktopBackend for D {
 
     fn shares_mouse(&self) -> bool {
         Driver::shares_mouse(self)
-    }
-    fn approach(&self, target: (i32, i32), pacing: ActionPacing) -> BoxFuture<'_, ()> {
-        Box::pin(self.core().fly(self, target, pacing))
     }
     fn user_pointer(&self) -> Option<(i32, i32)> {
         Driver::user_pointer(self)

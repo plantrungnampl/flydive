@@ -6,9 +6,6 @@ type Point = (i32, i32);
 
 /// Pieces between two given points. Enough for a smooth line at full screen size.
 const PIECES: usize = 32;
-/// How far our own pointer bends away from the straight line.
-const BEND: f64 = 0.07;
-const MAX_BEND: f64 = 45.0;
 
 /// Short straight pieces, each end with its distance from the start.
 #[derive(Clone, Debug)]
@@ -36,25 +33,6 @@ impl Path {
     fn push(&mut self, (x, y): (f64, f64)) {
         let &(px, py, before) = self.ends.last().unwrap();
         self.ends.push((x, y, before + (x - px).hypot(y - py)));
-    }
-
-    /// A slightly bent way to `to`, like that of a hand.
-    pub fn arc(from: Point, to: Point) -> Self {
-        let mut path = Self::new(from, to);
-        let ((x, y), (tx, ty)) = (wide(from), wide(to));
-        let (dx, dy) = (tx - x, ty - y);
-        let length = dx.hypot(dy);
-        if length > 0.0 {
-            let bend = (length * BEND).min(MAX_BEND) / length;
-            // Always towards the top of the screen, whichever way it goes.
-            let side = if dx < 0.0 { -bend } else { bend };
-            for i in 1..=PIECES {
-                let t = i as f64 / PIECES as f64;
-                let out = 4.0 * t * (1.0 - t) * side;
-                path.push((x + dx * t + dy * out, y + dy * t - dx * out));
-            }
-        }
-        path
     }
 
     /// A smooth curve that meets every point in order. A repeated point is a
@@ -148,14 +126,8 @@ fn spline([a, b, c, d]: [(f64, f64); 4], t: f64) -> (f64, f64) {
     mix(mix(ab, bc, 0.0, t2), mix(bc, cd, t1, t3), t1, t2)
 }
 
-/// Speeds up, then slows down, with no jerk at either end.
-pub(super) fn glide(t: f64) -> f64 {
-    let t = t.clamp(0.0, 1.0);
-    t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
-}
-
 /// Even speed on the way, so that a drawn line has its points evenly spaced.
-pub(super) fn stroke(t: f64) -> f64 {
+fn stroke(t: f64) -> f64 {
     const RAMP: f64 = 0.12;
     let t = t.clamp(0.0, 1.0);
     let covered = if t < RAMP {
@@ -166,11 +138,6 @@ pub(super) fn stroke(t: f64) -> f64 {
         t - RAMP / 2.0
     };
     covered / (1.0 - RAMP)
-}
-
-/// Our own pointer to a target.
-pub(super) fn glide_time(length: f64) -> Duration {
-    Duration::from_secs_f64((120.0 + 0.25 * length).min(360.0) / 1000.0)
 }
 
 /// A drag through points. Programs read the mouse about once per drawn frame,
@@ -192,20 +159,6 @@ mod tests {
 
     fn apart(a: Point, b: Point) -> f64 {
         f64::from(a.0 - b.0).hypot(f64::from(a.1 - b.1))
-    }
-
-    #[test]
-    fn an_arc_bends_a_little_towards_the_top_and_lands_on_the_target() {
-        for (from, to) in [((100, 500), (900, 500)), ((900, 500), (100, 500))] {
-            let points = walk(&Path::arc(from, to), 100);
-            assert_eq!((points[0], points[100]), (from, to));
-            assert!(points.iter().all(|p| (455..=500).contains(&p.1)));
-            assert_eq!(points[50], (500, 455));
-        }
-        for to in [(100, 101), (103, 96), (-900, -900)] {
-            assert_eq!(Path::arc((100, 100), to).at(1.0), to);
-        }
-        assert_eq!(Path::arc((5, 5), (5, 5)).at(0.3), (5, 5));
     }
 
     #[test]
@@ -256,16 +209,13 @@ mod tests {
     }
 
     #[test]
-    fn speed_curves_start_at_zero_end_at_one_and_never_go_back() {
-        for curve in [glide, stroke] {
-            assert_eq!((curve(0.0), curve(1.0)), (0.0, 1.0));
-            assert!((curve(0.5) - 0.5).abs() < 1e-9);
-            let steps: Vec<f64> = (0..=100).map(|i| curve(f64::from(i) / 100.0)).collect();
-            assert!(steps.windows(2).all(|w| w[1] > w[0]));
-            // Slow at both ends.
-            assert!(steps[1] < 0.01 && steps[99] > 0.99);
-        }
-        assert!(glide_time(5000.0) <= Duration::from_millis(360));
+    fn the_speed_curve_starts_at_zero_ends_at_one_and_never_goes_back() {
+        assert_eq!((stroke(0.0), stroke(1.0)), (0.0, 1.0));
+        assert!((stroke(0.5) - 0.5).abs() < 1e-9);
+        let steps: Vec<f64> = (0..=100).map(|i| stroke(f64::from(i) / 100.0)).collect();
+        assert!(steps.windows(2).all(|w| w[1] > w[0]));
+        // Slow at both ends.
+        assert!(steps[1] < 0.01 && steps[99] > 0.99);
         assert!(stroke_time(9000.0, 66) <= Duration::from_millis(4500));
     }
 }

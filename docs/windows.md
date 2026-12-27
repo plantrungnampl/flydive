@@ -29,8 +29,6 @@ To isolate COM/MTA stalls and protect sensitive fields, Windows semantic snapsho
 
 With `[control] pointer = "virtual"` (the default), FlyDive clicks without moving your mouse pointer (`src/desktop/win32/pointer.rs`). The HUD draws its pointer as a dark arrow while a command runs. The arrow never appears in screenshots.
 
-The arrow glides to its target along a slight curve in `0.12` to `0.36 s`, depending on the distance. When the target is known, it sets out while FlyDive is still checking the step, so a click waits only for the part of the glide that the checks did not cover. On its way, the arrow is only a picture: programs hear of it when it arrives, so nothing it passes over opens or closes.
-
 How a click reaches a program depends on the class of the window under it:
 
 - **Most programs** (Chrome, Edge, Firefox, Electron, Win32 and Windows Forms programs, File Explorer's file list, menus) get mouse messages in their queue.

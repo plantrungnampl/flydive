@@ -338,28 +338,6 @@ impl Work {
         Ok(observation)
     }
 
-    /// Where this step takes the pointer first, when that needs no search.
-    pub(super) fn destination(&self, update: &Update) -> Option<(i32, i32)> {
-        if self.binding.kind != SurfaceKind::Native
-            || self
-                .ctx
-                .execution_mode
-                .is_stricter_than(ExecutionMode::StepConfirm)
-        {
-            return None;
-        }
-        let (Update::Ready(
-            Action::Move { target } | Action::Click { target, .. } | Action::Scroll { target, .. },
-        )
-        | Update::Ready(Action::Drag { from: target, .. })) = update
-        else {
-            return None;
-        };
-        let bounds = self.last.as_ref()?.bounds;
-        let (point, _) = crate::models::motor::resolve_explicit(target, bounds).ok()??;
-        point.to_pixel(bounds).ok()
-    }
-
     pub async fn before(&mut self) -> Result<Observation, ControlError> {
         match &self.last {
             Some(value) => Ok(value.clone()),

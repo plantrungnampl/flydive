@@ -554,20 +554,6 @@ impl Driver for Win32Desktop {
         )))
     }
 
-    fn drawn_pointer(&self) -> Option<(i32, i32)> {
-        // It comes out of the user's own pointer the first time.
-        self.pointer
-            .as_ref()?
-            .drawn()
-            .or_else(|| Driver::user_pointer(self))
-    }
-
-    fn draw_pointer(&self, point: (i32, i32)) {
-        if let Some(pointer) = &self.pointer {
-            pointer.draw(point);
-        }
-    }
-
     fn move_to(&self, x: i32, y: i32) -> Result<(), DesktopError> {
         match &self.pointer {
             Some(pointer) => pointer.move_to((x, y)),
