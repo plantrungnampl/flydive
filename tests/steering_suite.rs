@@ -68,6 +68,10 @@ impl Chat {
                     held.push(socket);
                     continue;
                 };
+                if let Some(fault) = reply["fault"].as_str() {
+                    let _ = socket.write_all(fault.as_bytes()).await;
+                    continue;
+                }
                 let body = format!("data: {reply}\n\ndata: [DONE]\n\n");
                 let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n";
                 let _ = socket.write_all(format!("{head}{body}").as_bytes()).await;
@@ -1428,6 +1432,62 @@ async fn the_task_list_stays_with_its_request() {
     desk.paused().await;
     desk.control.resume().await.unwrap();
     assert!(!text(&desk.next(SECOND).await).contains("Still to do"));
+}
+
+/// The server sends these bytes and closes the connection.
+fn fault(bytes: String) -> Value {
+    json!({"fault": bytes})
+}
+
+fn unavailable() -> Value {
+    fault(
+        "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into(),
+    )
+}
+
+/// A whole click arrives, but the reply around it never ends.
+fn cut_off() -> Value {
+    fault(format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: 99999\r\n\r\ndata: {}\n\n",
+        json!({"choices":[{"delta":click()["choices"][0]["delta"]}]})
+    ))
+}
+
+#[tokio::test]
+async fn a_lost_connection_is_tried_again_without_repeating_an_action() {
+    let once = Desk::new(0, [click()]).await;
+    once.begin(2).await;
+    let one_click = once.applied();
+    assert!(one_click > 0);
+
+    for faults in [vec![unavailable(), cut_off()], vec![fault(String::new())]] {
+        let broken = faults.len();
+        let desk = Desk::new(0, std::iter::once(click()).chain(faults)).await;
+        desk.begin(2 + broken).await;
+        assert_eq!(desk.applied(), one_click);
+        let requests = desk.chat.requests.lock().unwrap().clone();
+        for again in &requests[2..] {
+            assert_eq!(again["messages"], requests[1]["messages"]);
+        }
+        let state = desk.control.status().await.unwrap().state;
+        assert_eq!(state, SessionState::Running);
+    }
+}
+
+#[tokio::test]
+async fn a_lost_connection_is_reported_at_once_on_the_first_step_and_escape_ends_the_wait() {
+    let desk = Desk::new(0, [unavailable()]).await;
+    desk.control.command(FIRST.into()).await.unwrap();
+    desk.paused().await;
+    assert_eq!(desk.chat.count(), 1);
+
+    let desk = Desk::new(0, [click(), unavailable()]).await;
+    desk.begin(2).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    desk.press("Escape");
+    desk.paused().await;
+    tokio::time::sleep(Duration::from_millis(1_300)).await;
+    assert_eq!(desk.chat.count(), 2);
 }
 
 #[tokio::test]

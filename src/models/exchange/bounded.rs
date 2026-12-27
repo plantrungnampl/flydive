@@ -216,6 +216,14 @@ const REPLAY_HIGH_WATER: usize = 64 * 1024;
 const TURN_HIGH_WATER: usize = 128 * 1024;
 const TURN_LOW_WATER: usize = 64 * 1024;
 
+/// The waits before asking again after a lost connection, in the middle of a request.
+const RECONNECT_WAITS: [Duration; 4] = [
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+    Duration::from_secs(8),
+];
+
 #[derive(Clone)]
 pub(in crate::models) struct Client<C> {
     config: Settings,
@@ -792,12 +800,31 @@ impl<C: Codec> Client<C> {
         let config = &self.config;
         let answered = turn.items.len();
         let mut recovery = Recovery::default();
+        // The first step reports a wrong address or a missing network at once.
+        let mut reconnects = if history.replies.is_empty() {
+            [].iter()
+        } else {
+            RECONNECT_WAITS.iter()
+        };
+        let mut again = false;
+        // Calls leave this loop only with a complete reply, so asking again
+        // cannot repeat an action.
         let (calls, updates, finish_rule, text) = loop {
-            let reply = match self
-                .complete(ctx, history, recovery.attempts() > 0, &turn, events)
-                .await
-            {
+            let result = self.complete(ctx, history, again, &turn, events).await;
+            again = true;
+            let reply = match result {
                 Ok(reply) => reply,
+                Err(e) if e.lost => {
+                    let Some(wait) = reconnects.next() else {
+                        return Err(e.error);
+                    };
+                    tracing::warn!(
+                        wait_secs = wait.as_secs(),
+                        "Model connection lost, asking again"
+                    );
+                    tokio::time::sleep(*wait).await;
+                    continue;
+                }
                 Err(e) if e.limited => {
                     recovery.retry(e.error)?;
                     tokio::time::sleep(std::time::Duration::from_millis(

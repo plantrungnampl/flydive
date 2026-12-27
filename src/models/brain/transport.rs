@@ -552,6 +552,8 @@ pub struct Records {
 pub(in crate::models) struct AttemptError {
     pub error: ModelError,
     pub limited: bool,
+    /// The connection failed, or a gateway in front of the model did.
+    pub lost: bool,
 }
 
 impl From<ModelError> for AttemptError {
@@ -559,13 +561,22 @@ impl From<ModelError> for AttemptError {
         Self {
             error,
             limited: false,
+            lost: false,
         }
     }
 }
 
 impl AttemptError {
+    fn lost(error: ModelError) -> Self {
+        Self {
+            lost: true,
+            ..error.into()
+        }
+    }
+
     pub(in crate::models) fn non_retryable(mut self) -> Self {
         self.limited = false;
+        self.lost = false;
         self
     }
 
@@ -577,7 +588,11 @@ impl AttemptError {
                     Some("429" | "rate_limit_exceeded" | "rate_limit_error" | "rate_limit")
                 )
         });
-        Self { error, limited }
+        Self {
+            error,
+            limited,
+            lost: false,
+        }
     }
 }
 
@@ -616,13 +631,22 @@ impl Records {
             request_ms = started.elapsed().as_millis(),
             "HTTP request to headers"
         );
-        let response = response.map_err(|e| transport_error("HTTP request failed", &e))?;
+        let response = response.map_err(|e| {
+            let error = transport_error("HTTP request failed", &e);
+            if e.is_builder() || e.is_redirect() {
+                error.into()
+            } else {
+                AttemptError::lost(error)
+            }
+        })?;
         trace::http_status(response.status().as_u16());
         if !response.status().is_success() {
             let limited = response.status() == reqwest::StatusCode::TOO_MANY_REQUESTS;
+            let lost = matches!(response.status().as_u16(), 502..=504);
             return Err(AttemptError {
                 error: http_error(response).await,
                 limited,
+                lost,
             });
         }
         let single = response
@@ -647,7 +671,9 @@ impl Records {
         }
         let mut data = String::new();
         while let Some(line) = self.lines.next().await {
-            let line = line.map_err(|_| ModelError::Transport("HTTP stream interrupted".into()))?;
+            let line = line.map_err(|_| {
+                AttemptError::lost(ModelError::Transport("HTTP stream interrupted".into()))
+            })?;
             if self.single {
                 data.push_str(&line);
                 data.push('\n');
