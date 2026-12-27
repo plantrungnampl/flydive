@@ -45,10 +45,10 @@ pub(in crate::models) fn declarations(motor: super::MotorMode) -> Vec<Value> {
             r#"Provide an object with a short query naming only the visible control label (2-4 words, e.g. Issues tab, without surrounding landmarks). A grounding model locates the target. Use query only, never coordinates."#
         }
         super::MotorMode::Direct => {
-            r#"Use {"point":{"x":0.75,"y":0.2}} with normalized screen coordinates for a clearly visible target. Text grounding is unavailable."#
+            r#"Use {"point":{"x":0.75,"y":0.2}} with normalized screen coordinates for a clearly visible target. Text grounding is unavailable. The point can also be an empty area, such as a page or a canvas, when the task needs a place rather than a control."#
         }
         super::MotorMode::Unspecified => {
-            r#"Choose exactly one. Prefer {"point":{"x":0.75,"y":0.2}} for visible controls. Use {"query":"button label"} only with a grounding model."#
+            r#"Choose exactly one. Prefer {"point":{"x":0.75,"y":0.2}} for visible controls. Use {"query":"button label"} only with a grounding model. The point can also be an empty area, such as a page or a canvas, when the task needs a place rather than a control."#
         }
     };
     let target = if motor == super::MotorMode::Direct {
@@ -85,9 +85,11 @@ pub(in crate::models) fn declarations(motor: super::MotorMode) -> Vec<Value> {
             "type":"object","properties":properties,"required":required
         }})
     };
+    // Without this, a model can take these for drawing inside an app.
+    const OVERLAY: &str = "This is FlyDive's own mark on top of the screen, to point something out to the user. It changes nothing in any app.";
     let drawing = |description: &str| {
         format!(
-            "{description} Use at most one drawing tool call per turn. Use annotate for up to 16 shapes in one update."
+            "{description} {OVERLAY} Use at most one drawing tool call per turn. Use annotate for up to 16 shapes in one update."
         )
     };
     vec![
@@ -108,7 +110,7 @@ pub(in crate::models) fn declarations(motor: super::MotorMode) -> Vec<Value> {
         ),
         function(
             "drag",
-            "Drag from one target to another. After acting, inspect the updated screenshot before repeating.",
+            "Press the left mouse button at one place, move to another and release it. Use it to move or resize things, select a range, or draw in an app that supports it. After acting, look at the updated screenshot before repeating.",
             json!({"from":target,"to":target}),
             &["from", "to"],
         ),
@@ -127,7 +129,7 @@ pub(in crate::models) fn declarations(motor: super::MotorMode) -> Vec<Value> {
         function("text", "Type text", json!({"text":string}), &["text"]),
         function(
             "inspect",
-            "Inspect the screen or target",
+            "Take a new screenshot without acting. An action normally brings one too, so work from the newest screenshot you have. Use this only when you need an update, or when a result reports that its screenshot was not delivered.",
             json!({"target":target}),
             &[],
         ),
@@ -169,7 +171,9 @@ pub(in crate::models) fn declarations(motor: super::MotorMode) -> Vec<Value> {
         ),
         function(
             "annotate",
-            "Draw up to 16 shapes in one update. Use at most one drawing tool call per turn. Points use [0,1], boxes use desktop pixels, and radius_px > 0.",
+            &format!(
+                "Draw up to 16 shapes in one update. {OVERLAY} Use at most one drawing tool call per turn. Points use [0,1], boxes use desktop pixels, and radius_px > 0."
+            ),
             json!({"shapes":{
                 "type":"array",
                 "description":"1 to 16 overlay shapes; each item supplies one of circle, box, arrow, or label.",
@@ -925,6 +929,27 @@ impl Scene {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Gemini once refused to draw in an app, and inspected after every step.
+    #[test]
+    fn tool_texts_say_what_a_drag_an_overlay_and_an_inspection_do() {
+        use super::super::MotorMode::{Direct, Grounded, Unspecified};
+        for motor in [Direct, Grounded, Unspecified] {
+            let tools = declarations(motor);
+            let tool = |name: &str| tools.iter().find(|t| t["name"] == name).unwrap();
+            let text = |name: &str| tool(name)["description"].as_str().unwrap();
+            assert!(text("drag").contains("draw in an app"));
+            assert!(text("inspect").contains("work from the newest screenshot you have"));
+            for name in ["circle", "box", "arrow", "label", "annotate", "clear"] {
+                assert!(text(name).contains("changes nothing in any app"), "{name}");
+            }
+            let target = &tool("click")["parameters"]["properties"]["target"]["description"];
+            let target = target.as_str().unwrap();
+            // Grounding locates a control by its label, never an empty area.
+            assert_eq!(target.contains("empty area"), motor != Grounded);
+            assert!(target.ends_with("Never guess its position."));
+        }
+    }
 
     #[test]
     fn gateway_flat_targets_follow_the_motor_mode() {
