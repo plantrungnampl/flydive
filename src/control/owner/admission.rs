@@ -169,7 +169,8 @@ impl SafetyAdmission {
     }
 
     /// Coordinates say nothing about the control they hit, so ask the system
-    /// for its name. A failed lookup changes nothing. Never log the name.
+    /// for its name. A failed lookup asks only while a menu with a risky item is
+    /// open. Never log the name.
     async fn risky_label(&self, update: &Update, work: &mut Work) -> Result<bool, ControlError> {
         let Some(target) = end_point(update) else {
             return Ok(false);
@@ -214,7 +215,10 @@ impl SafetyAdmission {
             Err(error) => return Err(error),
         };
         tracing::info!(target: "flydive::control", code, "click_label_unknown");
-        Ok(false)
+        Ok(work
+            .dialog()
+            .await?
+            .is_some_and(|open| open.menu.iter().any(gate::risky_item)))
     }
 
     /// Enter sends, submits or runs something from a text field, a control or a

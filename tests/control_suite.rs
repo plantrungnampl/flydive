@@ -10687,7 +10687,19 @@ async fn a_letter_that_chooses_a_risky_menu_item_asks() {
     }
     let text = |text: &str| Update::Ready(Action::Text(text.into()));
     assert!(asks("", power.clone(), text("u")).await);
-    assert!(asks("", power, text("su")).await);
+    assert!(asks("", power.clone(), text("su")).await);
+    // The name under the click cannot be read.
+    let click = || {
+        Update::Ready(Action::Click {
+            target: Target::Point(NormPoint { x: 0.5, y: 0.5 }),
+            button: MouseButton::Left,
+            count: 1,
+        })
+    };
+    assert!(asks("", power.clone(), click()).await);
+    assert!(!asks("", menu(&[("Copy", None)]), click()).await);
+    assert!(!asks("Sleep", power, click()).await);
+    assert!(asks("Shut down", None, click()).await);
     // Without access keys any letter can choose the item.
     let unknown = menu(&[("Close other tabs", None), ("New tab", None)]);
     assert!(asks("", unknown, press(&["o"])).await);

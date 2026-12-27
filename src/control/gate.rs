@@ -651,6 +651,11 @@ pub(super) fn typed(update: &Update) -> Option<(&str, bool)> {
     }
 }
 
+/// A menu item that loses something, or that cannot be read.
+pub(super) fn risky_item(item: &crate::desktop::MenuItem) -> bool {
+    item.name.is_empty() || destructive(&item.name) || closes(&item.name)
+}
+
 /// A letter chooses a menu item by its access key. After more than one, a
 /// submenu can be open that nobody has looked at.
 fn menu_accepts(text: &str, menu: &[crate::desktop::MenuItem]) -> bool {
@@ -658,8 +663,7 @@ fn menu_accepts(text: &str, menu: &[crate::desktop::MenuItem]) -> bool {
     let first = chars.next();
     chars.next().is_some()
         || menu.iter().any(|item| {
-            (item.name.is_empty() || destructive(&item.name) || closes(&item.name))
-                && (first == Some(' ') || item.key.is_none() || item.key == first)
+            risky_item(item) && (first == Some(' ') || item.key.is_none() || item.key == first)
         })
 }
 
