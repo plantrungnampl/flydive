@@ -560,6 +560,8 @@ pub(super) struct Windows {
     exclusion: Exclusion,
     visible: bool,
     target: Option<HWND>,
+    /// The command box has had the keyboard since it opened.
+    typing: bool,
     pixels: PhysicalPixels,
 }
 
@@ -625,6 +627,7 @@ impl Windows {
             exclusion,
             visible: false,
             target: None,
+            typing: false,
             pixels,
         })
     }
@@ -990,7 +993,7 @@ impl Surfaces for Windows {
         self.visible = true;
         flush()?;
         if self.target.is_some() {
-            self.editor.focus()?;
+            self.typing = self.editor.focus();
         }
         if declined {
             return Err(OverlayError::Unavailable(
@@ -1005,21 +1008,17 @@ impl Surfaces for Windows {
             // The controller has now acknowledged BeginEdit by presenting
             // Editing. Earlier passive clicks never activate this window.
             self.target = Some(text::behind_label(unsafe { GetForegroundWindow() }));
-            if self.visible
-                && let Err(error) = self.editor.focus()
-            {
-                let _ = self.set_editing(false);
-                return Err(error);
+            if self.visible {
+                self.typing = self.editor.focus();
             }
         } else if !editing && let Some(target) = self.target.take() {
+            self.typing = false;
             text::replace_previous(self.editor.hwnd, target);
             unsafe {
-                // If the user switched apps, honor that choice.
-                if GetForegroundWindow() == self.editor.hwnd
-                    && IsWindow(target) != 0
-                    && SetForegroundWindow(target) == 0
-                {
-                    return Err(OverlayError::Backend("SetForegroundWindow".into()));
+                // If the user switched apps, honor that choice. Windows may
+                // refuse. The box closes all the same.
+                if GetForegroundWindow() == self.editor.hwnd && IsWindow(target) != 0 {
+                    SetForegroundWindow(target);
                 }
             }
         }
@@ -1060,11 +1059,9 @@ impl Surfaces for Windows {
             }
         }
         let mut inputs = PENDING.with_borrow_mut(|state| std::mem::take(&mut state.inputs));
-        if self.visible
-            && self.target.is_some()
-            && unsafe { GetFocus() } != self.editor.text
-            && !text::label_focused()
-        {
+        if unsafe { GetFocus() } == self.editor.text {
+            self.typing = true;
+        } else if self.visible && self.typing && self.target.is_some() && !text::label_focused() {
             self.set_editing(false)?;
             inputs.push(UiInput::FocusLost);
         }

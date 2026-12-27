@@ -410,6 +410,8 @@ struct EditorField<'a> {
     pub bounds: Rect,
     pub scale: f32,
     pub placeholder: &'a str,
+    /// Shown instead while the box does not have the keyboard.
+    pub click_hint: &'a str,
 }
 
 trait Surfaces {

@@ -34,7 +34,7 @@ use windows_sys::{
 
 use super::{UiInput, backend, emit};
 use crate::desktop::win32::{PILL_PROPERTY, exclude_from_capture, gdi::Dib, is_own_input};
-use crate::overlay::{AnswerLabel, OverlayError, Rect, ResultOf};
+use crate::overlay::{AnswerLabel, Rect, ResultOf};
 
 const CLASS: PCWSTR = w!("FlyDive.Text");
 const CF_UNICODETEXT: u32 = 13;
@@ -53,6 +53,7 @@ struct State {
     background: HBRUSH,
     editor: HWND,
     placeholder: Vec<u16>,
+    click_hint: Vec<u16>,
     label: HWND,
     label_text: HWND,
     face: Option<Dib>,
@@ -307,7 +308,10 @@ impl TextBox {
         let mut metrics = TEXTMETRICW::default();
         self.with_font(|dc| unsafe { GetTextMetricsW(dc, &mut metrics) })?;
         let height = (metrics.tmHeight as u32).min(field.bounds.height);
-        STATE.with_borrow_mut(|s| s.placeholder = field.placeholder.encode_utf16().collect());
+        STATE.with_borrow_mut(|s| {
+            s.placeholder = field.placeholder.encode_utf16().collect();
+            s.click_hint = field.click_hint.encode_utf16().collect();
+        });
         self.put(
             field.bounds,
             Rect {
@@ -386,18 +390,28 @@ impl TextBox {
         set_contents(self.text, "");
     }
 
-    pub fn focus(&self) -> ResultOf<()> {
-        unsafe {
-            if GetForegroundWindow() != self.hwnd && SetForegroundWindow(self.hwnd) == 0 {
-                return Err(OverlayError::Backend("SetForegroundWindow".into()));
-            }
-            SetFocus(self.text);
-            if GetFocus() != self.text {
-                return Err(backend(io::Error::last_os_error()));
-            }
+    /// False when Windows refused. The box then says to click it, and a click
+    /// brings the keyboard.
+    pub fn focus(&self) -> bool {
+        let focused = activate(self.hwnd)
+            && unsafe {
+                SetFocus(self.text);
+                GetFocus() == self.text
+            };
+        if !focused {
+            tracing::warn!("Windows did not give the command box the keyboard");
         }
-        Ok(())
+        focused
     }
+}
+
+/// Windows often refuses, such as while the person types in another program.
+fn activate(window: HWND) -> bool {
+    #[cfg(test)]
+    if tests::REFUSE.get() {
+        return false;
+    }
+    unsafe { GetForegroundWindow() == window || SetForegroundWindow(window) != 0 }
 }
 
 impl Drop for TextBox {
@@ -693,6 +707,12 @@ unsafe extern "system" fn control(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
             0
         }
+        // The hint depends on who has the keyboard.
+        WM_SETFOCUS | WM_KILLFOCUS if editor => {
+            let result = default();
+            unsafe { InvalidateRect(hwnd, null(), 1) };
+            result
+        }
         WM_PAINT if editor => {
             let result = default();
             if unsafe { GetWindowTextLengthW(hwnd) } == 0 {
@@ -705,7 +725,15 @@ unsafe extern "system" fn control(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
 }
 
 fn draw_placeholder(window: HWND) {
-    let hint = STATE.with_borrow(|s| s.placeholder.clone());
+    // Without the keyboard, what the person types goes to another program.
+    let typing = unsafe { GetFocus() } == window;
+    let hint = STATE.with_borrow(|s| {
+        if typing {
+            s.placeholder.clone()
+        } else {
+            s.click_hint.clone()
+        }
+    });
     unsafe {
         let mut area = RECT::default();
         GetClientRect(window, &mut area);
@@ -735,6 +763,10 @@ mod tests {
     use crate::overlay::{EditorField, Surfaces, win32::ONE_HUD};
     use tiny_skia::Pixmap;
     use windows_sys::Win32::UI::Controls::EM_GETSEL;
+
+    thread_local! {
+        pub static REFUSE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
 
     fn drafts() -> Vec<String> {
         PENDING
@@ -781,6 +813,7 @@ mod tests {
                 },
                 scale: 1.,
                 placeholder: "Nhập lệnh",
+                click_hint: "Bấm vào để gõ",
             }))
             .unwrap();
         (alone, windows)
@@ -853,12 +886,34 @@ mod tests {
                 },
                 scale: 1.5,
                 placeholder: "",
+                click_hint: "",
             }))
             .unwrap();
         assert_eq!(contents(text), "open mail");
         assert_eq!(selection(text), (2, 5));
         windows.clear_editor();
         assert_eq!(contents(text), "");
+    }
+
+    #[test]
+    fn a_refused_keyboard_leaves_the_box_open_until_it_is_clicked() {
+        let (_alone, mut windows) = editor();
+        REFUSE.set(true);
+        // Not shown for real, so the test takes no focus from the person.
+        windows.visible = true;
+        windows.set_editing(true).unwrap();
+        for _ in 0..2 {
+            assert!(windows.poll().unwrap().is_empty());
+        }
+        assert!(windows.target.is_some());
+        // Once it had the keyboard, losing it closes the box as before.
+        windows.typing = true;
+        assert!(matches!(
+            windows.poll().unwrap().as_slice(),
+            [UiInput::FocusLost]
+        ));
+        assert!(windows.target.is_none() && !windows.typing);
+        windows.visible = false;
     }
 
     fn label(windows: &mut Windows, interactive: bool) -> Rect {

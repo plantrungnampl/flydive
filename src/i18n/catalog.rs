@@ -310,6 +310,16 @@ pub fn lookup(locale: Locale, key: MsgKey) -> &'static str {
             "Введите команду...",
             "Befehl eingeben...",
         ],
+        PlaceholderClick => [
+            "Click here to type",
+            "点击此处输入",
+            "ここをクリックして入力",
+            "여기를 클릭하여 입력",
+            "Haz clic aquí para escribir",
+            "Clique aqui para digitar",
+            "Нажмите сюда, чтобы ввести",
+            "Zum Tippen hier klicken",
+        ],
         PhaseThinking => [
             "Thinking",
             "思考中",
@@ -4666,6 +4676,16 @@ pub fn lookup_ascii(locale: Locale, key: MsgKey) -> &'static str {
             "Digite um comando...",
             "Vvedite komandu...",
             "Befehl eingeben...",
+        ],
+        PlaceholderClick => [
+            "Click here to type",
+            "Dianji cichu shuru",
+            "Koko wo kurikku shite nyuuryoku",
+            "Yeogireul keullikhayeo ibryeok",
+            "Haz clic aqui para escribir",
+            "Clique aqui para digitar",
+            "Nazhmite syuda, chtoby vvesti",
+            "Zum Tippen hier klicken",
         ],
         PhaseThinking => [
             "Thinking",
