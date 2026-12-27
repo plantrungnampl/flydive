@@ -750,6 +750,7 @@ impl Owner {
         let approved = std::mem::take(&mut self.approved);
         self.auto_resumes = 0;
         self.context.restore_unfinished(request.unfinished);
+        self.context.set_task_list(request.task_list);
         let (reply, mut refused) = tokio::sync::oneshot::channel();
         let reply = Some(CommandReply::Accepted(reply));
         self.admit_command(request.origin, request.text, reply, None)

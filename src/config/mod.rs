@@ -392,6 +392,9 @@ pub struct ControlSettings {
     /// Quiet time after the user takes over. Zero waits for the user.
     #[serde(skip_serializing_if = "auto_resume_off")]
     pub auto_resume_secs: u16,
+    /// The longest one command may run. Resume starts it again.
+    #[serde(skip_serializing_if = "default_task_limit")]
+    pub max_task_minutes: u16,
     pub interrupt_on_external_input: bool,
     /// Windows only.
     #[serde(skip_serializing_if = "PointerMode::is_default")]
@@ -438,6 +441,8 @@ impl PointerMode {
 pub const DEFAULT_MAX_HOLD_MS: u16 = 250;
 pub const HARD_MAX_HOLD_MS: u16 = 1_000;
 pub const MAX_AUTO_RESUME_SECS: u16 = 60;
+pub const DEFAULT_MAX_TASK_MINUTES: u16 = 60;
+pub const HARD_MAX_TASK_MINUTES: u16 = 24 * 60;
 
 fn auto_resume_off(secs: &u16) -> bool {
     *secs == 0
@@ -447,11 +452,16 @@ fn default_hold_limit(limit: &u16) -> bool {
     *limit == DEFAULT_MAX_HOLD_MS
 }
 
+fn default_task_limit(minutes: &u16) -> bool {
+    *minutes == DEFAULT_MAX_TASK_MINUTES
+}
+
 impl Default for ControlSettings {
     fn default() -> Self {
         Self {
             max_hold_ms: DEFAULT_MAX_HOLD_MS,
             auto_resume_secs: 0,
+            max_task_minutes: DEFAULT_MAX_TASK_MINUTES,
             interrupt_on_external_input: false,
             pointer: PointerMode::default(),
             unknown_text_focus: UnknownTextFocus::Block,
@@ -1053,6 +1063,11 @@ impl AppConfig {
         }
         if self.control.auto_resume_secs > MAX_AUTO_RESUME_SECS {
             return Err(invalid("control.auto_resume_secs must be between 0 and 60"));
+        }
+        if !(1..=HARD_MAX_TASK_MINUTES).contains(&self.control.max_task_minutes) {
+            return Err(invalid(
+                "control.max_task_minutes must be between 1 and 1440",
+            ));
         }
         if !(1..=crate::surface::frame::MAX_FPS).contains(&self.frame_tap.max_fps) {
             return Err(invalid("frame_tap.max_fps must be between 1 and 30"));

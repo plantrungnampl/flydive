@@ -2539,8 +2539,9 @@ async fn lost_verification_preserves_the_receipt_and_caps_repeated_failures_per_
 
     owner.command("open the file".into()).await.unwrap();
     let brain = io.brains.lock().unwrap()[0].1.clone();
-    for i in 0..4 {
-        io.pixel.store(40 + i * 40, Ordering::Relaxed);
+    // After three and after six, the Brain may try another way.
+    for i in 0..10 {
+        io.pixel.store(40 + i % 5 * 40, Ordering::Relaxed);
         let status = owner.status().await.unwrap();
         if status.state == SessionState::Paused {
             break;
@@ -2560,7 +2561,7 @@ async fn lost_verification_preserves_the_receipt_and_caps_repeated_failures_per_
         .unwrap();
     }
     wait_for(SessionState::Paused, &owner).await;
-    assert_eq!(io.applied.lock().unwrap().len(), 4);
+    assert_eq!(io.applied.lock().unwrap().len(), 10);
 }
 
 #[tokio::test]

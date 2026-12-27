@@ -325,11 +325,20 @@ async fn escape_stop_and_reset_forget_the_request() {
     }
 }
 
+/// Keys that the test desktop takes without changing its screen.
+fn no_effect(count: usize) -> Vec<Value> {
+    ["Right", "Left", "Up", "Down"]
+        .iter()
+        .cycle()
+        .take(count)
+        .map(|key| tool("key", json!({"chord":[key]})))
+        .collect()
+}
+
 /// Stop the first command without the user giving it up.
 async fn stopped(way: &str) -> Desk {
-    let nothing = || tool("key", json!({"chord":["Right"]}));
     let replies = if way == "no progress" {
-        vec![nothing(), nothing(), nothing()]
+        no_effect(9)
     } else {
         vec![]
     };
@@ -393,26 +402,13 @@ async fn another_model_error_still_drops_the_request() {
 }
 
 #[tokio::test]
-async fn a_cancelled_or_expired_card_forgets_the_request() {
-    for cancelled in [true, false] {
-        let settings = ControlConfig {
-            review_timeout: Duration::from_millis(if cancelled { 60_000 } else { 200 }),
-            ..config()
-        };
-        let desk = Desk::with(settings, [enter()]).await;
-        desk.control.command(FIRST.into()).await.unwrap();
-        if cancelled {
-            until_state(&desk.control, SessionState::Reviewing).await;
-            let id = desk.control.status().await.unwrap().review_id.unwrap();
-            desk.control.cancel_review(id).await.unwrap();
-        }
-        desk.paused().await;
-        desk.control.resume().await.unwrap();
-        assert!(
-            !text(&desk.next(SECOND).await).contains(FIRST),
-            "{cancelled}"
-        );
-    }
+async fn a_cancelled_card_forgets_the_request() {
+    let desk = enter_card().await;
+    let id = desk.control.status().await.unwrap().review_id.unwrap();
+    desk.control.cancel_review(id).await.unwrap();
+    desk.paused().await;
+    desk.control.resume().await.unwrap();
+    assert!(!text(&desk.next(SECOND).await).contains(FIRST));
 }
 
 #[tokio::test]
@@ -1274,15 +1270,186 @@ async fn an_approved_step_cut_off_while_it_was_sent_is_reported_as_unknown() {
 }
 
 #[tokio::test]
-async fn an_expired_card_drops_the_request() {
+async fn an_unanswered_card_is_no_approval_and_keeps_the_request() {
+    let settings = ControlConfig {
+        auto_resume_secs: 1,
+        review_timeout: Duration::from_millis(200),
+        max_task: Duration::from_millis(600),
+        ..config()
+    };
+    for by_card in [false, true] {
+        let desk = Desk::with(settings.clone(), [enter()]).await;
+        desk.control.command(FIRST.into()).await.unwrap();
+        until_state(&desk.control, SessionState::Reviewing).await;
+        let card = desk.io.last_review();
+        if by_card {
+            // The card closes itself a moment before the timer here.
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            desk.io
+                .hud
+                .push(OverlayEvent::CancelClicked(card.review_id));
+        }
+        desk.paused().await;
+        assert_eq!(
+            desk.control.status().await.unwrap().pause_cause,
+            Some(PauseCause::Review(ReviewRejection::Expired))
+        );
+        desk.io.confirm(card.review_id);
+        desk.assert_stays_paused().await;
+        assert_eq!(desk.applied(), 0);
+
+        // Going on needs the user, and the step needs a new card.
+        desk.chat.reply(enter());
+        let request = desk.carry_on().await;
+        assert!(request.contains("nobody answered"), "{request}");
+        desk.next_card((card.review_id, card.presentation_id)).await;
+        assert_eq!(desk.applied(), 0);
+    }
+}
+
+#[tokio::test]
+async fn a_card_waits_longer_than_a_step_may_take() {
     let settings = ControlConfig {
         review_timeout: Duration::from_millis(200),
+        model_timeout: Duration::from_millis(500),
         ..config()
     };
     let desk = Desk::with(settings, [enter()]).await;
     desk.control.command(FIRST.into()).await.unwrap();
+    until_state(&desk.control, SessionState::Reviewing).await;
+    tokio::time::sleep(Duration::from_millis(1_200)).await;
+    let status = desk.control.status().await.unwrap();
+    assert_eq!(status.state, SessionState::Reviewing);
+    assert_eq!((desk.applied(), desk.chat.count()), (0, 1));
+
+    desk.io.confirm(desk.io.last_review().review_id);
+    desk.chat.nth(2).await;
+    assert_eq!(desk.applied(), 1);
+    // The step after it still has a limit.
     desk.paused().await;
+}
+
+#[tokio::test]
+async fn a_card_for_a_command_line_request_still_closes_soon() {
+    let settings = ControlConfig {
+        review_timeout: Duration::from_millis(300),
+        ..config()
+    };
+    let desk = Desk::with(settings, [enter()]).await;
+    let outcome = desk
+        .control
+        .command_with_origin(CommandOrigin::Cli, FIRST.into());
+    assert!(timeout(Duration::from_secs(4), outcome).await.is_ok());
+    assert_eq!(desk.applied(), 0);
     desk.assert_nothing_to_carry_on().await;
+}
+
+#[tokio::test]
+async fn a_long_request_outlives_the_time_of_one_step() {
+    // Each wait ends well within a step. Together they take several.
+    let waits = || vec![tool("wait", json!({"ms":300})); 6];
+    let step = Duration::from_millis(900);
+    let settings = ControlConfig {
+        model_timeout: step,
+        ..config()
+    };
+    let desk = Desk::with(settings.clone(), waits()).await;
+    let started = std::time::Instant::now();
+    desk.begin(7).await;
+    assert!(started.elapsed() > step);
+    // The Brain now says nothing, so its step runs out.
+    desk.paused().await;
+    assert!(desk.carry_on().await.contains("because it ran out of time"));
+
+    // Working on does not get past the limit for the whole request.
+    let settings = ControlConfig {
+        max_task: step,
+        ..settings
+    };
+    let desk = Desk::with(settings, waits()).await;
+    desk.control.command(FIRST.into()).await.unwrap();
+    desk.paused().await;
+    assert!(desk.chat.count() < 7);
+    assert!(desk.carry_on().await.contains("because it ran out of time"));
+}
+
+#[tokio::test]
+async fn a_stuck_brain_is_told_and_may_try_another_way_twice() {
+    const ADVICE: &str = "reach the goal another way";
+    let desk = Desk::new(0, no_effect(3)).await;
+    desk.begin(4).await;
+    let state = desk.control.status().await.unwrap().state;
+    assert_eq!(state, SessionState::Running);
+    assert!(!text(&desk.chat.nth(3).await).contains(ADVICE));
+    assert!(text(&desk.chat.nth(4).await).contains(ADVICE));
+
+    let desk = Desk::new(0, no_effect(20)).await;
+    desk.control.command(FIRST.into()).await.unwrap();
+    desk.paused().await;
+    let cause = desk.control.status().await.unwrap().pause_cause;
+    assert_eq!((cause, desk.applied()), (Some(PauseCause::NoProgress), 9));
+}
+
+fn task_list() -> Value {
+    tool(
+        "task_list",
+        json!({"tasks":[{"task":"find the figures","done":true},{"task":"send the summary","done":false}],
+            "notes":"total is 41"}),
+    )
+}
+
+#[tokio::test]
+async fn the_task_list_stays_with_its_request() {
+    let desk = Desk::new(1, [task_list(), tool("wait", json!({"ms":1}))]).await;
+    desk.begin(3).await;
+    let has_list = |sent: &str| {
+        [r#"Still to do: [\"send the summary\"]"#, "total is 41"]
+            .iter()
+            .all(|part| sent.contains(part))
+    };
+    assert!(!text(&desk.chat.nth(1).await).contains("Still to do"));
+    let sent = text(&desk.chat.nth(2).await);
+    assert!(has_list(&sent), "{sent}");
+    assert_eq!(desk.applied(), 0);
+
+    // It survives a pause, but not the end of the request.
+    desk.control.pause().await.unwrap();
+    desk.paused().await;
+    assert!(has_list(&desk.carry_on().await));
+    desk.chat.reply(done());
+    desk.next(SECOND).await;
+    until_state(&desk.control, SessionState::Ready).await;
+    assert!(!text(&desk.next("something else").await).contains("Still to do"));
+
+    // Nor does it outlive a request that the user gave up.
+    let desk = Desk::new(1, [task_list()]).await;
+    desk.begin(2).await;
+    desk.press("Escape");
+    desk.paused().await;
+    desk.control.resume().await.unwrap();
+    assert!(!text(&desk.next(SECOND).await).contains("Still to do"));
+}
+
+#[tokio::test]
+async fn a_very_long_request_drops_its_oldest_steps_but_not_the_request() {
+    let big = || {
+        let task = json!({"task":"x".repeat(200),"done":false});
+        tool("task_list", json!({"tasks": vec![task; 40]}))
+    };
+    let desk = Desk::new(0, (0..40).map(|_| big())).await;
+    desk.begin(41).await;
+    let requests = desk.chat.requests.lock().unwrap().clone();
+    for request in &requests {
+        assert_paired(request);
+        let sent = text(request);
+        assert!(
+            sent.contains(FIRST) && sent.len() < 400_000,
+            "{}",
+            sent.len()
+        );
+    }
+    assert!(!text(&requests[5]).contains("no longer in this conversation"));
+    assert!(text(&requests[40]).contains("no longer in this conversation"));
 }
 
 #[tokio::test]

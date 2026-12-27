@@ -57,6 +57,9 @@ pub(super) struct Pending {
     /// Reserved for the interval between physical acceptance and dispatch.
     rechecking: bool,
     settle: Arc<Settle>,
+    /// How long the card may stay open.
+    pub(super) timeout: Duration,
+    pub(super) shown: Option<Instant>,
 }
 
 /// How often in a row a changed screen may ask about the same step again.
@@ -211,6 +214,7 @@ impl Owner {
                     _ => None,
                 })
         };
+        let timeout = self.review_timeout(&reply);
         self.review_ctrl = false;
         self.revoke_connections(true);
         self.motion.clear();
@@ -228,7 +232,6 @@ impl Owner {
             NEXT_PRESENTATION_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let mut work = self.work();
         work.capture_request = self.target_capture(&reply);
-        let timeout = self.config.review_timeout;
         let mut details = gate::details(&update, application);
         Arc::make_mut(&mut details).again = self.reconfirmed > 0;
         let prompt = ReviewPrompt {
@@ -271,6 +274,8 @@ impl Owner {
             withdrawn: false,
             rechecking: false,
             settle: Default::default(),
+            timeout,
+            shown: None,
         });
         let mut scene = self.scene();
         let context = self.hud_context();
@@ -318,6 +323,28 @@ impl Owner {
             .await;
             (work, Completion::Proposed(reply, result))
         }));
+    }
+
+    /// A card for a step of the user's own request waits for them. Nobody but
+    /// the user can approve it, and its target is checked again when they do.
+    /// Anyone else submitting a step is waiting for the answer.
+    pub(super) fn review_timeout(&self, reply: &Destination) -> Duration {
+        let waits = self.model_step(reply)
+            && self
+                .command_origin
+                .is_some_and(|o| o.can_remember() && o != CommandOrigin::Cli);
+        if waits {
+            self.config.review_timeout.max(self.config.max_task)
+        } else {
+            self.config.review_timeout
+        }
+    }
+
+    /// Nobody answered. The step is dropped, but Resume can carry on the request.
+    pub(super) async fn expire_review(&mut self) {
+        self.status.pause_cause = Some(PauseCause::Review(ReviewRejection::Expired));
+        self.pause_with_error("Confirmation expired. The action was cancelled.")
+            .await;
     }
 
     pub(super) async fn cancel_review(&mut self, id: u64) -> Result<(), ControlError> {
@@ -522,7 +549,11 @@ impl Owner {
         scene.pill = PillState::Running;
         let context = self.hud_context();
         self.motion.clear();
-        self.pending.as_mut().unwrap().rechecking = true;
+        let limit = Instant::now() + self.config.review_timeout;
+        let pending = self.pending.as_mut().unwrap();
+        pending.rechecking = true;
+        // The wait for the user is over. The checks do not get an hour.
+        pending.prompt.deadline = pending.prompt.deadline.min(limit);
         self.job = Some(Box::pin(async move {
             let result = async {
                 let Some(before) = work
@@ -581,6 +612,9 @@ impl Owner {
         }
         let reply = pending.destination();
         self.status.review_id = None;
+        if let Some(shown) = pending.shown {
+            self.exclude_from_turn(shown.elapsed());
+        }
         let pin = pending
             .pin
             .expect("only a presented review can be approved");

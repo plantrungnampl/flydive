@@ -147,7 +147,13 @@ impl Owner {
             .and_then(|id| self.reference(id)),
             ..Default::default()
         };
-        let mut deadline = self.turn.as_ref().unwrap().deadline;
+        let turn = self.turn.as_ref().unwrap();
+        let mut deadline = turn.deadline;
+        let card = self.review_timeout(reply);
+        if card > self.config.review_timeout {
+            // The step can wait on a card, and the turn's own time stops meanwhile.
+            deadline = turn.limit + card;
+        }
         if let Some(expiry) = self.authority.expires_at() {
             deadline = deadline.min(expiry.into());
         }
