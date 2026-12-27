@@ -437,6 +437,12 @@ fn only_windows_that_take_mouse_messages_are_sent_them() {
             "CabinetWClass",
             Automation,
         ),
+        // The Win+X menu. It ignored three presses on Sleep.
+        (
+            "Xaml_WindowedPopupClass",
+            "Xaml_WindowedPopupClass",
+            Automation,
+        ),
         ("MSTaskSwWClass", "Shell_TrayWnd", System),
         ("UnityWndClass", "UnityWndClass", System),
     ] {

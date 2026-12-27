@@ -262,6 +262,7 @@ pub fn mouse_input(hit: &str, root: &str) -> MouseInput {
         "InputSiteWindowClass",
         "WinUIDesktopWin32WindowClass",
         "XamlExplorerHostIslandWindow",
+        "Xaml_WindowedPopupClass",
         "CASCADIA_HOSTING_WINDOW_CLASS",
     ];
     if automation.iter().any(|class| hit.starts_with(class)) {
