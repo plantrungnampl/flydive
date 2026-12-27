@@ -65,9 +65,10 @@ fn action(a: &mut Action) -> Result<(), HostError> {
         | Action::Click { target: t, .. }
         | Action::Scroll { target: t, .. }
         | Action::Inspect { target: Some(t) } => target(t)?,
-        Action::Drag { from, to } => {
+        Action::Drag { from, to, via } => {
             target(from)?;
             target(to)?;
+            via.iter_mut().try_for_each(point)?;
         }
         Action::Key { chord } => keys(chord),
         Action::Text(text) if text == "\x08" => {

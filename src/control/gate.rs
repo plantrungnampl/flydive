@@ -801,11 +801,12 @@ pub(super) fn details(
             effect: None,
             again: false,
         },
-        Update::Ready(Action::Drag { from, to }) => ReviewDetails {
+        Update::Ready(Action::Drag { from, to, via }) => ReviewDetails {
             action: ReviewAction::Drag,
-            target: target_text(from)
-                .zip(target_text(to))
-                .map(|(a, b)| format!("{a} -> {b}")),
+            target: target_text(from).zip(target_text(to)).map(|(a, b)| {
+                let way = if via.is_empty() { "" } else { " -> ..." };
+                format!("{a}{way} -> {b}")
+            }),
             application: None,
             display: None,
             effect: None,
@@ -901,11 +902,13 @@ pub(super) fn on_display(
         action.bounds.contains(x, y)
             && (monitors.is_empty() || monitors.iter().any(|m| m.bounds.contains(x, y)))
     };
-    match action.step {
+    match &action.step {
         ResolvedStep::Click { target, .. }
         | ResolvedStep::Scroll { target, .. }
         | ResolvedStep::Move(target) => inside(target.point),
-        ResolvedStep::Drag { from, to } => inside(from.point) && inside(to.point),
+        ResolvedStep::Drag { from, to, via } => {
+            inside(from.point) && inside(to.point) && via.iter().all(|point| inside(*point))
+        }
         _ => true,
     }
 }
@@ -1105,7 +1108,7 @@ pub(super) fn recheck(
             check_target(*target)?;
             true
         }
-        ResolvedStep::Drag { from, to } => {
+        ResolvedStep::Drag { from, to, .. } => {
             check_target(*from)?;
             check_target(*to)?;
             true
@@ -1437,6 +1440,7 @@ mod tests {
             ResolvedStep::Drag {
                 from: target,
                 to: target,
+                via: vec![],
             },
             ResolvedStep::Scroll { target, delta: 1 },
             ResolvedStep::Key {

@@ -471,6 +471,7 @@ mod x11 {
                 from: NormPoint::from_pixel(obs.bounds, 40, 50)?,
                 to: NormPoint::from_pixel(obs.bounds, 600, 420)?,
                 button: MouseButton::Left,
+                via: vec![],
             },
             CancellationToken::new(),
         );
@@ -907,6 +908,7 @@ mod x11 {
                     from: point(30, 40),
                     to: point(600, 420),
                     button: MouseButton::Left,
+                    via: vec![],
                 },
                 cancel.clone(),
             );

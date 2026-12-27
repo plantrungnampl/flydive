@@ -513,7 +513,7 @@ fn tools() -> Value {
             "key":{"type":"object","description":"Press a real key chord, e.g. {\"chord\":[\"Down\"]} or {\"chord\":[\"s\"]} for a single printable character as a virtual-key press.","required":["chord"],"properties":{"chord":{"type":"array","items":text,"minItems":1}}},
             "click":{"type":"object","required":["target","button","count"],"properties":{"target":target,"button":{"type":"string","enum":["left","right","middle"]},"count":{"type":"integer","minimum":1,"maximum":255}}},
             "move":{"type":"object","required":["target"],"properties":{"target":target}},
-            "drag":{"type":"object","required":["from","to"],"properties":{"from":target,"to":target}},
+            "drag":{"type":"object","required":["from","to"],"properties":{"from":target,"to":target,"via":{"type":"array","items":point,"maxItems":64,"description":"Points on the way, in order. The pointer follows one smooth curve through them. A point given twice in a row is a sharp corner."}}},
             "scroll":{"type":"object","required":["target","delta"],"properties":{"target":target,"delta":{"type":"integer"}}},
             "inspect":{"type":"object","properties":{"target":target}},
             "wait":{"type":"object","required":["secs","nanos"],"properties":{"secs":number,"nanos":number}},

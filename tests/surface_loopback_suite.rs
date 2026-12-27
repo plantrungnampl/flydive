@@ -631,6 +631,7 @@ async fn gate_06_sampled_press(path: Path) {
         .submit(Update::Ready(Action::Drag {
             from: Target::Query("handle".into()),
             to: Target::Query("panel".into()),
+            via: vec![],
         }))
         .await;
     assert_eq!(
@@ -2204,6 +2205,7 @@ async fn gate_27_seam_layout_revision_and_adr_0006_rounding(path: Path) {
         ExternalAction::Update(Update::Ready(Action::Drag {
             from: point(359.),
             to: point(360.),
+            via: vec![],
         })),
     );
     if let R::Act { action, .. } = &mut drag {

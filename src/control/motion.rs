@@ -27,7 +27,7 @@ pub(super) fn goal(action: Action) -> Result<MotorGoal, ControlError> {
             button,
             count,
         },
-        Action::Drag { from, to } => MotorGoal::Drag { from, to },
+        Action::Drag { from, to, .. } => MotorGoal::Drag { from, to },
         Action::Scroll { target, delta } => MotorGoal::Scroll { target, delta },
         Action::Inspect {
             target: Some(query),
@@ -114,11 +114,26 @@ pub(super) fn target_roi(screen: Rect, start: HudTarget, end: Option<HudTarget>)
     })
 }
 
+/// Grow the checked area of a drag so that it covers the way too.
+pub(super) fn cover(roi: Option<Rect>, screen: Rect, via: &[(i32, i32)]) -> Option<Rect> {
+    let mut roi = roi?;
+    for &(x, y) in via.iter().filter(|(x, y)| screen.contains(*x, *y)) {
+        let left = roi.x.min(x);
+        let top = roi.y.min(y);
+        roi.width = (roi.x.saturating_add_unsigned(roi.width).max(x + 1)).abs_diff(left);
+        roi.height = (roi.y.saturating_add_unsigned(roi.height).max(y + 1)).abs_diff(top);
+        (roi.x, roi.y) = (left, top);
+    }
+    Some(roi)
+}
+
 impl Work {
+    /// `via` is the way of a drag. The motor only locates its two ends.
     pub async fn drive(
         &mut self,
         before: &Observation,
         goal: MotorGoal,
+        via: Vec<NormPoint>,
     ) -> Result<(Receipt, Option<Rect>), ControlError> {
         let started_at = Instant::now();
         let id = before.observation_id;
@@ -130,7 +145,7 @@ impl Work {
                 .node_location(*id, before.bounds)
                 .map_err(DesktopError::Preflight)?;
             vec![(point, Some(bounds))]
-        } else if self.continuous && needs_continuous_samples(&goal) {
+        } else if self.continuous && via.is_empty() && needs_continuous_samples(&goal) {
             match self.stream_motion(before, &goal).await? {
                 StreamOutcome::Receipt(receipt, roi) => return Ok((receipt, roi)),
                 StreamOutcome::Targets(targets) => targets,
@@ -196,6 +211,7 @@ impl Work {
                     from,
                     to,
                     button: MouseButton::Left,
+                    via,
                 }
             }
         };
@@ -204,13 +220,21 @@ impl Work {
                 .to_pixel(before.bounds)
                 .map(|point| HudTarget { point, bounds })
         };
-        let roi = match primitive {
+        let roi = match &primitive {
             Primitive::Click { .. } | Primitive::Scroll { .. } => {
                 target_roi(before.bounds, target(point, bounds)?, None)
             }
-            Primitive::Drag { from, to, .. } => {
+            Primitive::Drag { from, to, via, .. } => {
                 let (a, b) = targets.get(1).map_or((None, bounds), |t| (bounds, t.1));
-                target_roi(before.bounds, target(from, a)?, Some(target(to, b)?))
+                let way = via
+                    .iter()
+                    .map(|point| point.to_pixel(before.bounds))
+                    .collect::<Result<Vec<_>, _>>()?;
+                cover(
+                    target_roi(before.bounds, target(*from, a)?, Some(target(*to, b)?)),
+                    before.bounds,
+                    &way,
+                )
             }
             _ => None,
         };

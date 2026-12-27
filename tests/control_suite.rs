@@ -313,6 +313,7 @@ async fn a_capture_only_desktop_can_be_watched_but_never_driven() {
         Update::Ready(Action::Drag {
             from: query(),
             to: query(),
+            via: vec![],
         }),
         Update::Ready(Action::Scroll {
             target: query(),
@@ -1371,6 +1372,7 @@ async fn check_drag_endpoints(capture: u64) {
     let drag = Action::Drag {
         from: Target::Query("handle".into()),
         to: Target::Query("destination".into()),
+        via: vec![],
     };
     let pins = [
         ResolvedTarget {
@@ -2007,6 +2009,7 @@ async fn drag_verifies_both_target_boxes_clipped_to_the_captured_display() {
     let action = Action::Drag {
         from: Target::Query("handle".into()),
         to: Target::Query("panel".into()),
+        via: vec![],
     };
     let result = submit(&control, Update::Ready(action)).await.unwrap();
     assert!(matches!(result, ResultMsg::Verified(_)), "{result:?}");
@@ -2033,6 +2036,7 @@ async fn confirmed_drag_verifies_the_full_union_of_both_pinned_boxes() {
     let drag = Update::Ready(Action::Drag {
         from: Target::Query(r#"{"bounds":{"x":10,"y":310,"width":81,"height":51}}"#.into()),
         to: Target::Query(r#"{"bounds":{"x":300,"y":60,"width":121,"height":81}}"#.into()),
+        via: vec![],
     });
     let id = review(&control, drag).await;
     let result = click_confirm(&io, &control, id).await.unwrap();
@@ -2115,6 +2119,7 @@ async fn trajectory() -> (
             Update::Ready(Action::Drag {
                 from: Target::Query("handle".into()),
                 to: Target::Query("panel".into()),
+                via: vec![],
             }),
         )
         .await
@@ -3336,6 +3341,37 @@ async fn locate_is_read_only_and_scene_deltas_append_until_a_clear() {
 }
 
 #[tokio::test]
+async fn a_drag_keeps_the_points_on_its_way() {
+    let io = Arc::new(Harness::default());
+    let control = start_responsive(&io).await;
+    let at = |x, y| NormPoint { x, y };
+    let drag = |via: Vec<NormPoint>| {
+        Update::Ready(Action::Drag {
+            from: Target::Point(at(0.1, 0.5)),
+            to: Target::Point(at(0.9, 0.5)),
+            via,
+        })
+    };
+    let way = vec![at(0.3, 0.2), at(0.7, 0.8)];
+    submit(&control, drag(way.clone())).await.unwrap();
+    let applied = io.applied.lock().unwrap().clone();
+    let [(_, Primitive::Drag { via, .. })] = applied.as_slice() else {
+        panic!("{applied:?}")
+    };
+    assert_eq!(*via, way);
+    for wrong in [vec![at(0.3, -0.1)], vec![at(0.5, 0.5); 65]] {
+        assert!(matches!(
+            submit(&control, drag(wrong)).await,
+            Err(ControlError::InvalidRequest(_))
+        ));
+    }
+    assert_eq!(io.applied.lock().unwrap().len(), 1);
+    // A straight drag looks the same on the wire as before.
+    let plain = serde_json::to_value(drag(vec![])).unwrap();
+    assert!(plain["ready"]["drag"].get("via").is_none());
+}
+
+#[tokio::test]
 async fn grounded_direct_actions_keep_normalized_coordinates_and_button_details() {
     let io = Arc::new(Harness::default());
     let control = start_responsive(&io).await;
@@ -3353,6 +3389,7 @@ async fn grounded_direct_actions_keep_normalized_coordinates_and_button_details(
         Action::Drag {
             from: Target::Point(p),
             to: Target::Point(q),
+            via: vec![],
         },
         Action::Scroll {
             target: Target::Point(p),
@@ -3380,7 +3417,8 @@ async fn grounded_direct_actions_keep_normalized_coordinates_and_button_details(
                 Primitive::Drag {
                     from: p,
                     to: q,
-                    button: MouseButton::Left
+                    button: MouseButton::Left,
+                    via: vec![]
                 }
             ),
             (
@@ -7231,6 +7269,7 @@ async fn dry_run_locates_and_returns_the_numbered_hud_preview_without_actuating(
     let drag = Update::Ready(Action::Drag {
         from: Target::Query("handle".into()),
         to: Target::Query("folder".into()),
+        via: vec![],
     });
     assert!(matches!(
         submit(&control, drag).await,
@@ -10029,6 +10068,7 @@ mod m1 {
             Update::Ready(Action::Drag {
                 from: Target::Query("handle".into()),
                 to: Target::Query("panel".into()),
+                via: vec![],
             }),
         )
         .await
@@ -10417,6 +10457,7 @@ fn by_point() -> [Update; 4] {
         Update::Ready(Action::Drag {
             from: Target::Point(NormPoint { x: 0.5, y: 0.5 }),
             to: point(),
+            via: vec![],
         }),
     ]
 }

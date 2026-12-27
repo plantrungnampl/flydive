@@ -10,7 +10,7 @@ use std::{
     time::Duration,
 };
 
-use super::*;
+use super::{path::Path, *};
 use crate::control::ActionPacing;
 
 // Scope the observer to this action future, including its intermediate glide samples.
@@ -245,6 +245,39 @@ pub(super) struct DesktopCore {
     interrupt: Mutex<CancellationToken>,
     held: Mutex<Vec<Held>>,
     scroll: AtomicI32,
+}
+
+/// Pointer samples per second.
+const RATE: u32 = 60;
+fn paced(duration: Duration, pacing: ActionPacing) -> Duration {
+    match pacing {
+        ActionPacing::Calm => duration * 3 / 2,
+        ActionPacing::Standard => duration,
+        ActionPacing::Fast => duration / 3,
+    }
+}
+
+/// Windows wakes a sleeper up to 16 ms late unless asked for more, which
+/// halves the number of samples.
+struct FineTimer;
+
+impl FineTimer {
+    fn start() -> Self {
+        #[cfg(windows)]
+        unsafe {
+            windows_sys::Win32::Media::timeBeginPeriod(1);
+        }
+        Self
+    }
+}
+
+impl Drop for FineTimer {
+    fn drop(&mut self) {
+        #[cfg(windows)]
+        unsafe {
+            windows_sys::Win32::Media::timeEndPeriod(1);
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -618,12 +651,9 @@ impl<D: Driver> Action<'_, D> {
         let dx = f64::from(to.0) - f64::from(from.0);
         let dy = f64::from(to.1) - f64::from(from.1);
         let duration_ms = (90.0 + 0.20 * dx.hypot(dy)).clamp(90.0, 220.0).round() as u64;
-        let duration_ms = match self.pacing {
-            ActionPacing::Calm => duration_ms * 3 / 2,
-            ActionPacing::Standard => duration_ms,
-            ActionPacing::Fast => duration_ms / 3,
-        };
-        let steps = (duration_ms * 60).div_ceil(1000).max(1);
+        let duration_ms = paced(Duration::from_millis(duration_ms), self.pacing).as_millis() as u64;
+        let steps = (duration_ms * u64::from(RATE)).div_ceil(1000).max(1);
+        let _timer = FineTimer::start();
         let started = Instant::now();
         let mut last = from;
         for i in 1..=steps {
@@ -639,10 +669,8 @@ impl<D: Driver> Action<'_, D> {
             }
 
             let t = i as f64 / steps as f64;
-            let eased = match self.pacing {
-                ActionPacing::Calm => t * t * (3.0 - 2.0 * t),
-                ActionPacing::Standard | ActionPacing::Fast => 1.0 - (1.0 - t).powi(2),
-            };
+            // Like a hand: slow to start, slow to stop.
+            let eased = t * t * (3.0 - 2.0 * t);
             let point = (
                 (f64::from(from.0) + dx * eased).round() as i32,
                 (f64::from(from.1) + dy * eased).round() as i32,
@@ -660,6 +688,39 @@ impl<D: Driver> Action<'_, D> {
         // The display layout may have changed while this action was asleep.
         self.resolve_current(id)?;
         self.motion(to)
+    }
+
+    /// Follow a curve through the points, with the button already down.
+    async fn trace(
+        &self,
+        id: u64,
+        points: &[(i32, i32)],
+        monitors: &[MonitorInfo],
+    ) -> Result<(), DesktopError> {
+        let path = Path::through(points);
+        let duration = paced(path::stroke_time(path.length(), points.len()), self.pacing);
+        let steps = (duration.as_secs_f64() * f64::from(RATE)).ceil().max(1.0) as u32;
+        let way = path.steps(steps as usize);
+        let _timer = FineTimer::start();
+        let started = Instant::now();
+        let mut last = points[0];
+        for (i, point) in (1..=steps).zip(way) {
+            // Late samples still go out. Leaving them out would cut corners.
+            self.wait_until(started + duration * i / steps).await?;
+            if i == steps || point == last {
+                continue;
+            }
+            // Between the points, the curve can pass the edge of a display.
+            if !monitors.is_empty() && !monitors.iter().any(|m| m.bounds.contains(point.0, point.1))
+            {
+                continue;
+            }
+            self.motion(point)?;
+            last = point;
+        }
+        // The display layout may have changed while this action was asleep.
+        self.resolve_current(id)?;
+        self.motion(path.to())
     }
 
     async fn run(&self, id: u64, p: &Primitive) -> Result<(), DesktopError> {
@@ -741,13 +802,27 @@ impl<D: Driver> Action<'_, D> {
                 }
                 self.driver.click_count(0);
             }
-            Primitive::Drag { from, to, button } => {
+            Primitive::Drag {
+                from,
+                to,
+                button,
+                via,
+            } => {
                 let from = target_pixel(*from)?;
                 let to = target_pixel(*to)?;
+                let mut points = vec![from];
+                for point in via {
+                    points.push(target_pixel(*point)?);
+                }
+                points.push(to);
                 self.glide_to(id, from, &monitors).await?;
                 self.preflight().await?;
                 self.set_at(Held::Button(*button), true, Some(from))?;
-                self.travel(id, from, to, &monitors).await?;
+                if via.is_empty() {
+                    self.travel(id, from, to, &monitors).await?;
+                } else {
+                    self.trace(id, &points, &monitors).await?;
+                }
                 self.set_at(Held::Button(*button), false, Some(to))?;
             }
             Primitive::Scroll { target, delta } => {
@@ -1310,6 +1385,7 @@ mod tests {
                 y: to.1 as f64 / frame.bounds.height as f64,
             },
             button: MouseButton::Left,
+            via: vec![],
         };
         driver
             .apply(frame.observation_id, drag, CancellationToken::new())

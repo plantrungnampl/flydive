@@ -18,6 +18,7 @@ pub mod index;
 pub mod kwin;
 #[cfg(target_os = "macos")]
 pub(crate) mod macos;
+mod path;
 pub mod preflight;
 pub mod semantic;
 pub mod viewport;
@@ -567,6 +568,9 @@ pub enum Primitive {
         from: NormPoint,
         to: NormPoint,
         button: MouseButton,
+        /// Points on the way, in order. A straight line without them.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        via: Vec<NormPoint>,
     },
     Scroll {
         target: NormPoint,

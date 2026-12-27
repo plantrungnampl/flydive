@@ -388,7 +388,9 @@ fn risky(input: &RiskInput) -> bool {
             target_risk(target) || crate::control::ControlValidation::action(action).is_err()
         }
         Update::Ready(Action::Click { target, .. }) => target_risk(target) || blank(),
-        Update::Ready(Action::Drag { from, to }) => target_risk(from) || target_risk(to) || blank(),
+        Update::Ready(Action::Drag { from, to, .. }) => {
+            target_risk(from) || target_risk(to) || blank()
+        }
         Update::Ready(Action::Key { chord }) => chord.iter().any(|key| sensitive(key)),
         Update::Ready(Action::Text(text)) => sensitive(text),
         Update::Block(block) => match block.steps() {
