@@ -94,12 +94,12 @@
           <h2>Summary</h2>
           <p><strong>OpenAI Skydive</strong> fits macOS and Windows users who already pay for ChatGPT Pro ($100-$500/mo) or Business Premium ($125/mo) and want a zero-config first-party desktop feature tuned exclusively around OpenAI models. <strong>FlyDive</strong> fits developers and teams who want open-source code (<code>MIT OR Apache-2.0</code>), Linux (X11 and Wayland) support, any model or local offline loop, stdio MCP integration, and auditable local safety gates.</p>
           <div class="media-card">
-            <img src="../assets/deskdive-benchmarks.png" alt="FlyDive v0.5 compared with OpenAI Skydive and measured latency strip" width="1920" height="1080">
-            <div class="media-caption">FlyDive v0.5 comparison against OpenAI Skydive alongside verified December 2026 binary sizes, OS focus checks, capture, takeover release, and local Dexter pointer latency.</div>
+            <img src="../assets/flydive-windows-cli-benchmark.svg" alt="FlyDive Windows CI executable size and CLI startup measurement, not a Skydive comparison" width="1100" height="445">
+            <div class="media-caption">FlyDive-only measurement: 20 fresh CLI processes (warm filesystem), not live desktop or model performance. <a href="https://github.com/plantrungnampl/flydive/actions/runs/51971509721">Source run</a>. Comparative measurements are pending.</div>
           </div>
           <div class="callout">
             <strong>Choosing between desktop automation architectures</strong>
-            <p>If you prefer a single native Rust daemon over a 150-300+ MiB browser-bundled shell, see the architectural tradeoffs in <a href="../inside-flydive/#why-native-rust">Inside FlyDive: native Rust vs Electron/script shells</a>.</p>
+            <p>If you prefer a single native Rust daemon over a browser-bundled shell, see the architectural tradeoffs in <a href="../inside-flydive/#why-native-rust">Inside FlyDive: native Rust vs Electron/script shells</a>.</p>
           </div>
         </div>
 
@@ -125,20 +125,16 @@
         </div>
 
         <div class="article-section">
-          <h2>Verified hardware highlights</h2>
+          <h2>What has been measured on FlyDive</h2>
           <div class="table-wrap">
             <table>
               <thead>
                 <tr><th>Metric</th><th>Platform / condition</th><th>Result</th></tr>
               </thead>
               <tbody>
-                <tr><td><strong>Binary size</strong></td><td>v0.5.0 stripped fat-LTO (macOS / Win / Linux)</td><td><strong>13.5-17.0 MiB</strong> (&lt;= 21 MiB ceiling)</td></tr>
-                <tr><td><strong>OS focus check</strong></td><td>Linux X11 (<code>verify_os</code>)</td><td><strong>2.3 us p50</strong> (0 VRAM, 0 tokens)</td></tr>
-                <tr><td><strong>1080p capture</strong></td><td>Linux X11 <code>MIT-SHM</code> (i9-14900KF + RTX 4090)</td><td><strong>5.74 ms p50</strong> / 8.71 ms p95</td></tr>
-                <tr><td><strong>20-step GUI loop</strong></td><td>Linux X11 (<code>os_gui_20</code>)</td><td><strong>49.32 ms / step</strong> (~20 actions/s)</td></tr>
-                <tr><td><strong>Stop / Cancel ack</strong></td><td>Chrome + Excalidraw (1440x900)</td><td><strong>10.74 ms</strong> Stop / <strong>15.89 ms</strong> Cancel</td></tr>
-                <tr><td><strong>Takeover release</strong></td><td>Apple M4 macOS (5 cases)</td><td><strong>5.57-10.63 ms p50</strong></td></tr>
-                <tr><td><strong>Pointer worker</strong></td><td><code>Dexter-1-0.8B</code> cached (RTX 4090)</td><td><strong>24.83 ms</strong> (~40 steps/s)</td></tr>
+                <tr><td><strong>Binary size</strong></td><td>Windows x64 release build (MSVC, Windows CI)</td><td><strong>17.87 MiB</strong></td></tr>
+                <tr><td><strong>CLI startup</strong></td><td>20 fresh <code>flydive --version</code> processes, warm filesystem</td><td><strong>13.86 ms</strong> median / <strong>16.14 ms</strong> p95</td></tr>
+                <tr><td><strong>Desktop and model timings</strong></td><td>Capture, takeover release, Linux, macOS, model steps</td><td>Not measured yet</td></tr>
               </tbody>
             </table>
           </div>

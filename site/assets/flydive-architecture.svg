@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="740" viewBox="0 0 1200 740" role="img" aria-labelledby="title desc">
+  <title id="title">FlyDive architecture — native desktop agent</title>
+  <desc id="desc">Four layers: user and agent entry points connect to a local resident daemon and policy gate; a five-role router handles inference and the host dispatches approved actions to the platform backends. Physical intervention and local confirmation remain under user control.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#80a6c4"/></marker>
+    <style>
+      text{font-family:system-ui,-apple-system,Segoe UI,sans-serif;fill:#eaf1fb}
+      .heading{font-size:33px;font-weight:700;letter-spacing:-.4px}
+      .sub{font-size:15px;fill:#a4b6c9}
+      .label{font-size:12px;letter-spacing:1.6px;font-weight:700;fill:#a7cbf1}
+      .title{font-size:17px;font-weight:650}
+      .detail{font-size:13px;fill:#b3c4d8}
+      .card{fill:#1c3045;stroke:#375876;stroke-width:1.2}
+      .lane{fill:#142437;stroke:#28445d;stroke-width:1.2}
+      .control{fill:#17372f;stroke:#51b59a;stroke-width:1.4}
+      .line{fill:none;stroke:#80a6c4;stroke-width:2;marker-end:url(#arrow)}
+      .small{font-size:12px;fill:#9fb5c9}
+    </style>
+  </defs>
+  <rect width="1200" height="740" rx="24" fill="#0b1624"/>
+  <rect x="32" y="27" width="6" height="59" rx="3" fill="#61d6be"/>
+  <text x="56" y="57" class="heading">FlyDive  /  System architecture</text>
+  <text x="57" y="84" class="sub">Native Rust · one local control authority · model-independent routing</text>
+  <rect class="lane" x="32" y="106" width="1136" height="112" rx="12"/>
+  <text class="label" x="52" y="133">01 / ENTRY POINTS</text>
+  <g><rect class="card" x="52" y="145" width="250" height="58" rx="8"/><text x="68" y="168" class="title">Voice / text console</text><text x="68" y="188" class="detail">flydive ui · run</text></g>
+  <g><rect class="card" x="322" y="145" width="250" height="58" rx="8"/><text x="338" y="168" class="title">Coding agent / MCP</text><text x="338" y="188" class="detail">connect · mcp</text></g>
+  <g><rect class="card" x="592" y="145" width="250" height="58" rx="8"/><text x="608" y="168" class="title">CLI / local uplink</text><text x="608" y="188" class="detail">JSON commands · ACP (legacy)</text></g>
+  <g><rect class="control" x="862" y="145" width="286" height="58" rx="8"/><text x="878" y="168" class="title">Native HUD / operator</text><text x="878" y="188" class="detail">Pause · stop · local confirmation</text></g>
+  <path class="line" d="M600 218V237"/>
+  <rect class="lane" x="32" y="242" width="1136" height="125" rx="12"/>
+  <text class="label" x="52" y="268">02 / LOCAL DAEMON &amp; CONTROL AUTHORITY</text>
+  <g><rect class="card" x="52" y="281" width="250" height="67" rx="8"/><text x="68" y="306" class="title">IPC v2 / ExternalHost</text><text x="68" y="327" class="detail">Local socket / named pipe</text></g>
+  <path class="line" d="M302 314H320"/>
+  <g><rect class="card" x="322" y="281" width="250" height="67" rx="8"/><text x="338" y="306" class="title">Single desktop owner</text><text x="338" y="327" class="detail">DesktopClaim · execution lineage</text></g>
+  <path class="line" d="M572 314H590"/>
+  <g><rect class="control" x="592" y="281" width="556" height="67" rx="8"/><text x="608" y="306" class="title">PolicyGate / authority / bounded hold</text><text x="608" y="327" class="detail">Local approval · input release · human intervention</text></g>
+  <path class="line" d="M1005 203V279"/>
+  <path class="line" d="M600 367V386"/>
+  <rect class="lane" x="32" y="391" width="1136" height="139" rx="12"/>
+  <text class="label" x="52" y="417">03 / SESSION CONTEXT &amp; INFERENCE ROUTER</text>
+  <text class="detail" x="52" y="438">Role-specific context · configurable routes · HTTP / realtime WebSocket</text>
+  <g>
+    <rect class="card" x="52" y="451" width="203" height="60" rx="8"/><text x="68" y="475" class="title">Speech</text><text x="68" y="495" class="detail">Voice input / output</text>
+    <rect class="control" x="275" y="451" width="203" height="60" rx="8"/><text x="291" y="475" class="title">Brain</text><text x="291" y="495" class="detail">Required planner</text>
+    <rect class="card" x="498" y="451" width="203" height="60" rx="8"/><text x="514" y="475" class="title">Decide</text><text x="514" y="495" class="detail">Decision support</text>
+    <rect class="card" x="721" y="451" width="203" height="60" rx="8"/><text x="737" y="475" class="title">Motor</text><text x="737" y="495" class="detail">Action routing</text>
+    <rect class="card" x="944" y="451" width="204" height="60" rx="8"/><text x="960" y="475" class="title">Verify</text><text x="960" y="495" class="detail">Outcome checks</text>
+  </g>
+  <path class="line" d="M1153 348H1178V592H1150"/>
+  <text class="small" x="842" y="550">Approved actions via host / owner</text>
+  <rect class="lane" x="32" y="557" width="1136" height="126" rx="12"/>
+  <text class="label" x="52" y="584">04 / PLATFORM SURFACES</text>
+  <g>
+    <rect class="card" x="52" y="598" width="250" height="65" rx="8"/><text x="68" y="622" class="title">Linux X11</text><text x="68" y="644" class="detail">MIT-SHM · XTest · AT-SPI2</text>
+    <rect class="card" x="322" y="598" width="250" height="65" rx="8"/><text x="338" y="622" class="title">Linux Wayland</text><text x="338" y="644" class="detail">Portal / compositor capabilities</text>
+    <rect class="card" x="592" y="598" width="250" height="65" rx="8"/><text x="608" y="622" class="title">macOS</text><text x="608" y="644" class="detail">ScreenCaptureKit · CGEvent · AX</text>
+    <rect class="card" x="862" y="598" width="286" height="65" rx="8"/><text x="878" y="622" class="title">Windows</text><text x="878" y="644" class="detail">Win32 · UIA helper · DWM</text>
+  </g>
+  <text class="small" x="52" y="712">Source: FlyDive docs/architecture.md · conceptual diagram, not a runtime screenshot or benchmark.</text>
+</svg>

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>FlyDive for Linux | X11 and Wayland Native Rust Engine</title>
-  <meta name="description" content="Standalone Linux x86_64 and ARM64 builds with X11 MIT-SHM capture (5.74 ms p50), Wayland compositor support, and fail-closed safety reporting.">
+  <meta name="description" content="Standalone Linux x86_64 and ARM64 builds with X11 MIT-SHM capture, Wayland compositor support, and fail-closed safety reporting.">
   <link rel="canonical" href="https://plantrungnampl.github.io/flydive/linux/">
   <link rel="icon" type="image/png" href="../assets/favicon.png">
   <link rel="alternate" type="text/plain" href="https://plantrungnampl.github.io/flydive/llms.txt" title="FlyDive LLM Context">
@@ -12,7 +12,7 @@
   <link rel="stylesheet" href="../assets/fonts/fonts.css">
   <link rel="stylesheet" href="../styles.css">
   <meta property="og:title" content="FlyDive for Linux | X11 and Wayland Native Rust Engine">
-  <meta property="og:description" content="Standalone Linux x86_64 and ARM64 builds with X11 MIT-SHM capture (5.74 ms p50), Wayland compositor support, and fail-closed safety reporting.">
+  <meta property="og:description" content="Standalone Linux x86_64 and ARM64 builds with X11 MIT-SHM capture, Wayland compositor support, and fail-closed safety reporting.">
   <meta property="og:type" content="article">
   <meta property="og:url" content="https://plantrungnampl.github.io/flydive/linux/">
   <meta property="og:image" content="https://plantrungnampl.github.io/flydive/assets/og.png">
@@ -20,7 +20,7 @@
   <meta property="og:image:height" content="640">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="FlyDive for Linux | X11 and Wayland Native Rust Engine">
-  <meta name="twitter:description" content="Standalone Linux x86_64 and ARM64 builds with X11 MIT-SHM capture (5.74 ms p50), Wayland compositor support, and fail-closed safety reporting.">
+  <meta name="twitter:description" content="Standalone Linux x86_64 and ARM64 builds with X11 MIT-SHM capture, Wayland compositor support, and fail-closed safety reporting.">
   <meta name="twitter:image" content="https://plantrungnampl.github.io/flydive/assets/og.png">
   <script type="application/ld+json">
 {
@@ -29,7 +29,7 @@
     {
       "@type": "Article",
       "headline": "FlyDive on Linux (X11 and Wayland)",
-      "description": "Installation, compositor matrix, benchmarks, and fail-closed Wayland boundaries.",
+      "description": "Installation, compositor matrix, and fail-closed Wayland boundaries.",
       "datePublished": "2026-12-23",
       "dateModified": "2026-12-23",
       "mainEntityOfPage": "https://plantrungnampl.github.io/flydive/linux/",
@@ -84,7 +84,7 @@
       <div class="wrap">
         <div class="breadcrumb"><a href="../">FlyDive</a> / Linux</div>
         <h1 class="page-title">FlyDive on Linux (X11 and Wayland)</h1>
-        <p class="page-lead">Official Linux release archives include both X11 and <code>--features wayland</code> in one ~17.0 MiB stripped Rust binary, with honest per-compositor capability reporting.</p>
+        <p class="page-lead">Official Linux release archives include both X11 and <code>--features wayland</code> in one stripped Rust binary, with honest per-compositor capability reporting.</p>
       </div>
     </section>
 
@@ -96,7 +96,7 @@
             <div class="code-panel-head"><span>Shell installer (verifies SHA256SUMS)</span><button class="copy-btn" type="button" data-copy-target="lin-cmd">Copy</button></div>
             <pre id="lin-cmd"><code>curl -fsSL https://plantrungnampl.github.io/flydive/install.sh | sh</code></pre>
           </div>
-          <p>To compile without D-Bus or AT-SPI2 crates, build from source with <code>cargo build --release --no-default-features</code> (15.343 MiB stripped on x86_64).</p>
+          <p>To compile without D-Bus or AT-SPI2 crates, build from source with <code>cargo build --release --no-default-features</code>.</p>
         </div>
 
         <div class="article-section">
@@ -107,8 +107,8 @@
                 <tr><th>Environment</th><th>Observation and HUD</th><th>Input and confirmation</th></tr>
               </thead>
               <tbody>
-                <tr><td><strong>X11 (incl. XWayland)</strong></td><td><code>MIT-SHM</code> capture (5.74 ms p50), click-through HUD, AT-SPI2 semantic provider.</td><td>Full actuation, physical takeover pause (48.15 us XKB release), and local Confirm.</td></tr>
-                <tr><td><strong>KDE KWin Wayland</strong></td><td><code>ScreenShot2</code> (21.24 ms median); run <code>flydive register</code> once for desktop authorization.</td><td>HUD visible; native input and trusted confirmation stay fail-closed (<code>confirmation_available: false</code>).</td></tr>
+                <tr><td><strong>X11 (incl. XWayland)</strong></td><td><code>MIT-SHM</code> capture, click-through HUD, AT-SPI2 semantic provider.</td><td>Full actuation, physical takeover pause, and local Confirm.</td></tr>
+                <tr><td><strong>KDE KWin Wayland</strong></td><td><code>ScreenShot2</code> capture; run <code>flydive register</code> once for desktop authorization.</td><td>HUD visible; native input and trusted confirmation stay fail-closed (<code>confirmation_available: false</code>).</td></tr>
                 <tr><td><strong>Sway (wlroots)</strong></td><td><code>grim</code> capture; <code>wlr-layer-shell</code> HUD visible.</td><td>Capture-only unless hardware <code>evdev</code> monitoring is active.</td></tr>
                 <tr><td><strong>GNOME Shell Wayland</strong></td><td>Portal/ScreenShot path; no <code>wlr-layer-shell</code> overlay.</td><td>Capture-only; Frame Tap unavailable when HUD is not visible.</td></tr>
               </tbody>

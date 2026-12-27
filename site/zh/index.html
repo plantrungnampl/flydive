@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>FlyDive | 接任意模型的原生 Rust 桌面控制引擎</title>
-  <meta name="description" content="单个 13.5-17.0 MiB 原生 Rust 二进制文件，覆盖 Linux（X11 与 Wayland）、macOS 与 Windows。实时语音、屏幕观察、stdio MCP、物理接管暂停与本机确认。">
+  <meta name="description" content="单个原生 Rust 二进制文件，覆盖 Linux（X11 与 Wayland）、macOS 与 Windows。实时语音、屏幕观察、stdio MCP、物理接管暂停与本机确认。">
   <link rel="canonical" href="https://plantrungnampl.github.io/flydive/zh/">
   <link rel="icon" type="image/png" href="../assets/favicon.png">
   <link rel="alternate" type="text/plain" href="https://plantrungnampl.github.io/flydive/llms.txt" title="FlyDive LLM Context">
@@ -12,7 +12,7 @@
   <link rel="stylesheet" href="../assets/fonts/fonts.css">
   <link rel="stylesheet" href="../styles.css">
   <meta property="og:title" content="FlyDive | 接任意模型的原生 Rust 桌面控制引擎">
-  <meta property="og:description" content="单个 13.5-17.0 MiB 原生 Rust 二进制文件，覆盖 Linux（X11 与 Wayland）、macOS 与 Windows。实时语音、屏幕观察、stdio MCP、物理接管暂停与本机确认。">
+  <meta property="og:description" content="单个原生 Rust 二进制文件，覆盖 Linux（X11 与 Wayland）、macOS 与 Windows。实时语音、屏幕观察、stdio MCP、物理接管暂停与本机确认。">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://plantrungnampl.github.io/flydive/zh/">
   <meta property="og:image" content="https://plantrungnampl.github.io/flydive/assets/og.png">
@@ -20,7 +20,7 @@
   <meta property="og:image:height" content="640">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="FlyDive | 接任意模型的原生 Rust 桌面控制引擎">
-  <meta name="twitter:description" content="单个 13.5-17.0 MiB 原生 Rust 二进制文件，覆盖 Linux（X11 与 Wayland）、macOS 与 Windows。实时语音、屏幕观察、stdio MCP、物理接管暂停与本机确认。">
+  <meta name="twitter:description" content="单个原生 Rust 二进制文件，覆盖 Linux（X11 与 Wayland）、macOS 与 Windows。实时语音、屏幕观察、stdio MCP、物理接管暂停与本机确认。">
   <meta name="twitter:image" content="https://plantrungnampl.github.io/flydive/assets/og.png">
   <link rel="alternate" hreflang="en" href="https://plantrungnampl.github.io/flydive/">
   <link rel="alternate" hreflang="zh-CN" href="https://plantrungnampl.github.io/flydive/zh/">
@@ -51,7 +51,7 @@
       "url": "https://plantrungnampl.github.io/flydive/",
       "downloadUrl": "https://github.com/plantrungnampl/flydive/releases",
       "codeRepository": "https://github.com/plantrungnampl/flydive",
-      "description": "Single native Rust binary (~13.5-17.0 MiB, ceiling <= 21 MiB) for real-time voice, screen observation, and stdio MCP desktop control with any model.",
+      "description": "Single native Rust binary for real-time voice, screen observation, and stdio MCP desktop control with any model.",
       "offers": {
         "@type": "Offer",
         "price": "0",
@@ -81,7 +81,7 @@
       <div class="wrap hero-grid">
         <div>
           <h1 class="hero-title">接任意模型的原生 Rust 桌面控制引擎。</h1>
-          <p class="hero-lead">单个 13.5-17.0 MiB 二进制文件，覆盖 Linux（X11 与 Wayland）、macOS 与 Windows。支持实时语音、屏幕观察与 stdio MCP，物理接管即暂停，高风险操作仅限本机确认。</p>
+          <p class="hero-lead">单个原生二进制文件，覆盖 Linux（X11 与 Wayland）、macOS 与 Windows。支持实时语音、屏幕观察与 stdio MCP，物理接管即暂停，高风险操作仅限本机确认。</p>
         <div class="install-box" data-install-tabs>
           <div class="install-tabs" role="tablist" aria-label="Install commands">
             <button class="install-tab" type="button" role="tab" aria-selected="true" aria-controls="zh-hero-agent" id="zh-hero-tab-agent">让你的 Agent 一键安装</button>
@@ -125,7 +125,7 @@
           <div class="stage-viewport">
             <div class="stage-hud-view" id="stage-hud-view">
               <div class="stage-hud-top">
-                <span class="hud-pill"><span class="hud-pill-mark" aria-hidden="true"></span>观察中 · X11 · 5.74 ms</span>
+                <span class="hud-pill"><span class="hud-pill-mark" aria-hidden="true"></span>观察中 · X11 · 预览</span>
                 <span class="hud-hint">连按两次 Esc 释放</span>
               </div>
               <div class="stage-editor-mock">
@@ -152,11 +152,9 @@
                 </span>
               </div>
             </div>
-            <img class="stage-gif-view" id="stage-gif-view" src="../assets/deskdive-demo.gif" alt="FlyDive live X11 capture driving Chrome and Excalidraw with click-through HUD exclusion and stop acknowledgement" width="1280" height="720" hidden>
           </div>
           <figcaption class="stage-footer-bar">
             <span>&#9654; 演示视频待补拍 · HUD 预览</span>
-            <button class="stage-toggle-btn" id="stage-preview-toggle" type="button" data-gif-label="查看 X11 录屏 GIF" data-hud-label="返回 HUD 线框">查看 X11 录屏 GIF</button>
           </figcaption>
         </figure>
       </div>
@@ -266,74 +264,48 @@
     <section class="band-dark">
       <div class="wrap">
         <h2 class="section-heading">FlyDive 内部耗时拆解</h2>
-        <p class="section-sub">基于 fat-LTO 剥离符号构建与真机测量，运行时链路延迟与启动开销分开展示。</p>
+        <p class="section-sub">数据来自 FlyDive 自己的 Windows CI 发布构建。桌面操作、截屏与模型耗时尚未测量。</p>
         <div class="pipeline-wrap">
           <img src="../assets/pipeline.svg" alt="Capture to model route to local Confirm policy gate to OS actuation pipeline with physical takeover cutoff branch" width="960" height="220">
         </div>
         <div class="dark-metrics-grid">
           <div class="dark-panel">
             <div class="dark-panel-head">
-              <strong>运行时延迟（0-50 ms 标尺）</strong>
-              <span>真机实测</span>
+              <strong>CLI 启动（0-50 ms 标尺）</strong>
+              <span>CI 实测</span>
             </div>
             <div class="latency-list">
               <div>
-                <div class="latency-row-head"><span>OS 焦点检查（<code>verify_os</code>，0 显存）</span><span class="latency-val blue">2.3 us p50 (0.002 ms)</span></div>
-                <div class="bar-track"><div class="bar-fill blue" style="width:1%;"></div></div>
+                <div class="latency-row-head"><span>中位数，20 个全新的 <code>flydive --version</code> 进程</span><span class="latency-val blue">13.86 ms</span></div>
+                <div class="bar-track"><div class="bar-fill blue" style="width:27.7%;"></div></div>
               </div>
               <div>
-                <div class="latency-row-head"><span>Windows 10 KVM QMP Esc 释放</span><span class="latency-val ember">2.57 ms</span></div>
-                <div class="bar-track"><div class="bar-fill ember" style="width:5.1%;"></div></div>
+                <div class="latency-row-head"><span>第 95 百分位，同一次运行</span><span class="latency-val ember">16.14 ms</span></div>
+                <div class="bar-track"><div class="bar-fill ember" style="width:32.3%;"></div></div>
               </div>
-              <div>
-                <div class="latency-row-head"><span>Linux X11 1080p 截屏（MIT-SHM）</span><span class="latency-val blue">5.74 ms p50</span></div>
-                <div class="bar-track"><div class="bar-fill blue" style="width:11.5%;"></div></div>
-              </div>
-              <div>
-                <div class="latency-row-head"><span>Apple M4 macOS 接管释放（5 类场景）</span><span class="latency-val blue">5.57-10.63 ms p50</span></div>
-                <div class="bar-track"><div class="bar-fill blue" style="width:21.3%;"></div></div>
-              </div>
-              <div>
-                <div class="latency-row-head"><span>Linux X11 Stop / Cancel 确认（Chrome）</span><span class="latency-val ember">10.74 ms / 15.89 ms</span></div>
-                <div class="bar-track"><div class="bar-fill ember" style="width:21.5%;"></div></div>
-              </div>
-              <div>
-                <div class="latency-row-head"><span>Linux Wayland ScreenShot2 中位数</span><span class="latency-val blue">21.24 ms</span></div>
-                <div class="bar-track"><div class="bar-fill blue" style="width:42.5%;"></div></div>
-              </div>
-              <div>
-                <div class="latency-row-head"><span>Dexter-1-0.8B 缓存单步指针（RTX 4090）</span><span class="latency-val blue">24.83 ms (~40 步/秒)</span></div>
-                <div class="bar-track"><div class="bar-fill blue" style="width:49.7%;"></div></div>
-              </div>
-              <div>
-                <div class="latency-row-head"><span>20 步独立 GUI 闭环（<code>os_gui_20</code>）</span><span class="latency-val blue">49.32 ms / 步 (~20/秒)</span></div>
-                <div class="bar-track"><div class="bar-fill blue" style="width:98.6%;"></div></div>
+            </div>
+            <div class="footprint-stack" style="margin-top:20px;">
+              <div class="footprint-card">
+                <div class="footprint-num">尚未测量</div>
+                <div class="footprint-desc">截屏、接管释放、守护进程启动、Linux 与 macOS 构建，以及模型延迟</div>
               </div>
             </div>
           </div>
 
           <div class="dark-panel">
             <div class="dark-panel-head">
-              <strong>体积、辅助进程与验证器</strong>
+              <strong>二进制体积</strong>
               <span>v0.5.0</span>
             </div>
             <div class="footprint-stack">
               <div class="footprint-card">
-                <div class="footprint-num">13.5-17.0 MiB</div>
-                <div class="footprint-desc">三端剥离符号单文件 Rust 二进制（硬上限 &lt;= 21 MiB，无 Electron，默认无需 CUDA）</div>
-              </div>
-              <div class="footprint-card">
-                <div class="footprint-num">69-73 ms / ~872 ms</div>
-                <div class="footprint-desc">Windows 10 UIA 子进程（峰值 11.57 MiB）与从 TUI 冷启动守护进程耗时</div>
-              </div>
-              <div class="footprint-card">
-                <div class="footprint-num">403.71 ms / 9.5 ms</div>
-                <div class="footprint-desc">可选 VLX-Decide-1.0-2B（12/12 判别）与 d1-2B 文本判别（41/46 用例）</div>
+                <div class="footprint-num">17.87 MiB</div>
+                <div class="footprint-desc">Windows x64 发布版二进制文件（MSVC，Windows CI；发布上限 21 MiB，无 Electron，默认无需 CUDA）</div>
               </div>
             </div>
           </div>
         </div>
-        <p class="dark-footer-link"><a href="../inside-flydive/">查看完整架构与基准测试说明</a></p>
+        <p class="dark-footer-link"><a href="../inside-flydive/">查看完整架构与已测量的数据</a></p>
       </div>
     </section>
 

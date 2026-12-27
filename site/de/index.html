@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>FlyDive | Native Rust-Desktopsteuerung für jedes Modell</title>
-  <meta name="description" content="Einzelne 13.5-17.0 MiB Rust-Binärdatei für Linux (X11 und Wayland), macOS und Windows. Sprache, Bildschirmerfassung, stdio MCP, sofortige Übernahme und lokales Confirm.">
+  <meta name="description" content="Einzelne native Rust-Binärdatei für Linux (X11 und Wayland), macOS und Windows. Sprache, Bildschirmerfassung, stdio MCP, sofortige Übernahme und lokales Confirm.">
   <link rel="canonical" href="https://plantrungnampl.github.io/flydive/de/">
   <link rel="icon" type="image/png" href="../assets/favicon.png">
   <link rel="alternate" type="text/plain" href="https://plantrungnampl.github.io/flydive/llms.txt" title="FlyDive LLM Context">
@@ -12,7 +12,7 @@
   <link rel="stylesheet" href="../assets/fonts/fonts.css">
   <link rel="stylesheet" href="../styles.css">
   <meta property="og:title" content="FlyDive | Native Rust-Desktopsteuerung für jedes Modell">
-  <meta property="og:description" content="Einzelne 13.5-17.0 MiB Rust-Binärdatei für Linux (X11 und Wayland), macOS und Windows. Sprache, Bildschirmerfassung, stdio MCP, sofortige Übernahme und lokales Confirm.">
+  <meta property="og:description" content="Einzelne native Rust-Binärdatei für Linux (X11 und Wayland), macOS und Windows. Sprache, Bildschirmerfassung, stdio MCP, sofortige Übernahme und lokales Confirm.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://plantrungnampl.github.io/flydive/de/">
   <meta property="og:image" content="https://plantrungnampl.github.io/flydive/assets/og.png">
@@ -20,7 +20,7 @@
   <meta property="og:image:height" content="640">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="FlyDive | Native Rust-Desktopsteuerung für jedes Modell">
-  <meta name="twitter:description" content="Einzelne 13.5-17.0 MiB Rust-Binärdatei für Linux (X11 und Wayland), macOS und Windows. Sprache, Bildschirmerfassung, stdio MCP, sofortige Übernahme und lokales Confirm.">
+  <meta name="twitter:description" content="Einzelne native Rust-Binärdatei für Linux (X11 und Wayland), macOS und Windows. Sprache, Bildschirmerfassung, stdio MCP, sofortige Übernahme und lokales Confirm.">
   <meta name="twitter:image" content="https://plantrungnampl.github.io/flydive/assets/og.png">
   <link rel="alternate" hreflang="en" href="https://plantrungnampl.github.io/flydive/">
   <link rel="alternate" hreflang="zh-CN" href="https://plantrungnampl.github.io/flydive/zh/">
@@ -51,7 +51,7 @@
       "url": "https://plantrungnampl.github.io/flydive/",
       "downloadUrl": "https://github.com/plantrungnampl/flydive/releases",
       "codeRepository": "https://github.com/plantrungnampl/flydive",
-      "description": "Single native Rust binary (~13.5-17.0 MiB, ceiling <= 21 MiB) for real-time voice, screen observation, and stdio MCP desktop control with any model.",
+      "description": "Single native Rust binary for real-time voice, screen observation, and stdio MCP desktop control with any model.",
       "offers": {
         "@type": "Offer",
         "price": "0",
@@ -81,7 +81,7 @@
       <div class="wrap hero-grid">
         <div>
           <h1 class="hero-title">Native Rust-Desktopsteuerung für jedes Modell.</h1>
-          <p class="hero-lead">Einzelne 13.5-17.0 MiB Binärdatei für Linux (X11 und Wayland), macOS und Windows. Echtzeit-Sprache, Bildschirmerfassung und stdio MCP mit Pause bei physischer Eingabe und lokalem Confirm.</p>
+          <p class="hero-lead">Einzelne native Binärdatei für Linux (X11 und Wayland), macOS und Windows. Echtzeit-Sprache, Bildschirmerfassung und stdio MCP mit Pause bei physischer Eingabe und lokalem Confirm.</p>
         <div class="install-box" data-install-tabs>
           <div class="install-tabs" role="tablist" aria-label="Install commands">
             <button class="install-tab" type="button" role="tab" aria-selected="true" aria-controls="de-hero-agent" id="de-hero-tab-agent">Agent (1 Klick)</button>
@@ -125,7 +125,7 @@
           <div class="stage-viewport">
             <div class="stage-hud-view" id="stage-hud-view">
               <div class="stage-hud-top">
-                <span class="hud-pill"><span class="hud-pill-mark" aria-hidden="true"></span>Beobachtung · X11 · 5.74 ms</span>
+                <span class="hud-pill"><span class="hud-pill-mark" aria-hidden="true"></span>Beobachtung · X11 · Vorschau</span>
                 <span class="hud-hint">Esc x2 zum Freigeben</span>
               </div>
               <div class="stage-editor-mock">
@@ -152,11 +152,9 @@
                 </span>
               </div>
             </div>
-            <img class="stage-gif-view" id="stage-gif-view" src="../assets/deskdive-demo.gif" alt="FlyDive live X11 capture driving Chrome and Excalidraw with click-through HUD exclusion and stop acknowledgement" width="1280" height="720" hidden>
           </div>
           <figcaption class="stage-footer-bar">
             <span>&#9654; Demo-Video folgt · HUD-Vorschau</span>
-            <button class="stage-toggle-btn" id="stage-preview-toggle" type="button" data-gif-label="X11-Aufnahme GIF zeigen" data-hud-label="HUD-Rahmen zeigen">X11-Aufnahme GIF zeigen</button>
           </figcaption>
         </figure>
       </div>
@@ -266,74 +264,48 @@
     <section class="band-dark">
       <div class="wrap">
         <h2 class="section-heading">Einblick in FlyDive</h2>
-        <p class="section-sub">Gemessen an gestrippten fat-LTO-Builds und echten Desktops, getrennt nach Laufzeitlatenz und Kaltstart.</p>
+        <p class="section-sub">Gemessen am eigenen Windows-CI-Release-Build von FlyDive. Desktop-, Aufnahme- und Modellzeiten wurden noch nicht gemessen.</p>
         <div class="pipeline-wrap">
           <img src="../assets/pipeline.svg" alt="Capture to model route to local Confirm policy gate to OS actuation pipeline with physical takeover cutoff branch" width="960" height="220">
         </div>
         <div class="dark-metrics-grid">
           <div class="dark-panel">
             <div class="dark-panel-head">
-              <strong>Laufzeitlatenz (0-50 ms Skala)</strong>
+              <strong>CLI-Start (0-50 ms Skala)</strong>
               <span>gemessen</span>
             </div>
             <div class="latency-list">
               <div>
-                <div class="latency-row-head"><span>OS-Fokusprüfung (<code>verify_os</code>, 0 VRAM)</span><span class="latency-val blue">2.3 us p50 (0.002 ms)</span></div>
-                <div class="bar-track"><div class="bar-fill blue" style="width:1%;"></div></div>
+                <div class="latency-row-head"><span>Median, 20 neue <code>flydive --version</code>-Prozesse</span><span class="latency-val blue">13.86 ms</span></div>
+                <div class="bar-track"><div class="bar-fill blue" style="width:27.7%;"></div></div>
               </div>
               <div>
-                <div class="latency-row-head"><span>Windows 10 QMP HID Esc-Freigabe</span><span class="latency-val ember">2.57 ms</span></div>
-                <div class="bar-track"><div class="bar-fill ember" style="width:5.1%;"></div></div>
+                <div class="latency-row-head"><span>95. Perzentil, gleicher Lauf</span><span class="latency-val ember">16.14 ms</span></div>
+                <div class="bar-track"><div class="bar-fill ember" style="width:32.3%;"></div></div>
               </div>
-              <div>
-                <div class="latency-row-head"><span>Linux X11 1080p Aufnahme (MIT-SHM)</span><span class="latency-val blue">5.74 ms p50</span></div>
-                <div class="bar-track"><div class="bar-fill blue" style="width:11.5%;"></div></div>
-              </div>
-              <div>
-                <div class="latency-row-head"><span>Apple M4 macOS Übernahme (5 Fälle)</span><span class="latency-val blue">5.57-10.63 ms p50</span></div>
-                <div class="bar-track"><div class="bar-fill blue" style="width:21.3%;"></div></div>
-              </div>
-              <div>
-                <div class="latency-row-head"><span>Linux X11 Stop / Cancel (Chrome)</span><span class="latency-val ember">10.74 ms / 15.89 ms</span></div>
-                <div class="bar-track"><div class="bar-fill ember" style="width:21.5%;"></div></div>
-              </div>
-              <div>
-                <div class="latency-row-head"><span>Linux Wayland KWin ScreenShot2</span><span class="latency-val blue">21.24 ms Median</span></div>
-                <div class="bar-track"><div class="bar-fill blue" style="width:42.5%;"></div></div>
-              </div>
-              <div>
-                <div class="latency-row-head"><span>Dexter-1-0.8B Zeigerschritt (RTX 4090)</span><span class="latency-val blue">24.83 ms (~40/s)</span></div>
-                <div class="bar-track"><div class="bar-fill blue" style="width:49.7%;"></div></div>
-              </div>
-              <div>
-                <div class="latency-row-head"><span>20-Schritt GUI-Schleife (<code>os_gui_20</code>)</span><span class="latency-val blue">49.32 ms / Schritt</span></div>
-                <div class="bar-track"><div class="bar-fill blue" style="width:98.6%;"></div></div>
+            </div>
+            <div class="footprint-stack" style="margin-top:20px;">
+              <div class="footprint-card">
+                <div class="footprint-num">Noch nicht gemessen</div>
+                <div class="footprint-desc">Bildschirmaufnahme, Freigabe bei Übernahme, Daemon-Start, Linux- und macOS-Builds sowie Modelllatenz</div>
               </div>
             </div>
           </div>
 
           <div class="dark-panel">
             <div class="dark-panel-head">
-              <strong>Größe, Hilfsprozesse und Prüfer</strong>
+              <strong>Binärgröße</strong>
               <span>v0.5.0</span>
             </div>
             <div class="footprint-stack">
               <div class="footprint-card">
-                <div class="footprint-num">13.5-17.0 MiB</div>
-                <div class="footprint-desc">Gestrippte einzelne Rust-Binärdatei (&lt;= 21 MiB Grenze, kein Electron, kein CUDA-Zwang)</div>
-              </div>
-              <div class="footprint-card">
-                <div class="footprint-num">69-73 ms / ~872 ms</div>
-                <div class="footprint-desc">Windows 10 UIA-Helper (11.57 MiB WS) und Kaltstart des Daemons</div>
-              </div>
-              <div class="footprint-card">
-                <div class="footprint-num">403.71 ms / 9.5 ms</div>
-                <div class="footprint-desc">Optionales VLX-Decide-1.0-2B (12/12) und d1-2B Text-Entscheider (41/46)</div>
+                <div class="footprint-num">17.87 MiB</div>
+                <div class="footprint-desc">Windows-x64-Release-Binärdatei (MSVC, Windows CI; Release-Grenze 21 MiB, kein Electron, kein CUDA-Zwang)</div>
               </div>
             </div>
           </div>
         </div>
-        <p class="dark-footer-link"><a href="../inside-flydive/">Vollständige Architektur und Benchmarks ansehen</a></p>
+        <p class="dark-footer-link"><a href="../inside-flydive/">Vollständige Architektur und bisherige Messungen ansehen</a></p>
       </div>
     </section>
 
