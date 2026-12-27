@@ -70,7 +70,7 @@ FlyDive has no prebuilt release yet. Until one appears on [GitHub Releases](http
 | Linux ARM64 | [`flydive-aarch64-unknown-linux-gnu.tar.gz`](https://github.com/plantrungnampl/flydive/releases/latest/download/flydive-aarch64-unknown-linux-gnu.tar.gz) | `aarch64-unknown-linux-gnu` |
 
 - **Windows**: Binaries are not Authenticode-signed yet. Verify against [`SHA256SUMS`](https://github.com/plantrungnampl/flydive/releases/latest/download/SHA256SUMS) and click **More info -> Run anyway** if SmartScreen prompts.
-- **macOS**: Clear quarantine (`xattr -d com.apple.quarantine "$(command -v flydive)"`) after checking `SHA256SUMS`, then grant Screen Recording and Accessibility. See [docs/macos.md](docs/macos.md).
+- **macOS**: Clear quarantine (`xattr -d com.apple.quarantine "$(command -v flydive)"`) after checking `SHA256SUMS`, then grant Screen Recording, Accessibility and Input Monitoring. See [docs/macos.md](docs/macos.md).
 - **Linux X11 / Wayland**: Release archives include `--features wayland` and target `GLIBC 2.39` (Ubuntu 24.04). KDE Plasma users should run `flydive register` once. See [docs/wayland.md](docs/wayland.md).
 
 </details>
@@ -99,7 +99,7 @@ FlyDive is split into four layers: entry points (`ui`, `cli`, `mcp`, `uplink`, n
 
 ## Safety and data boundary
 
-- **Physical takeover**: Moving your mouse past deadband or pressing any key pauses automation immediately and releases held inputs.
+- **Physical takeover**: Moving your mouse past deadband or pressing any key pauses automation immediately and releases held inputs. On Windows, FlyDive has [a pointer of its own](docs/windows.md#pointer-of-its-own), so moving yours pauses it only while it holds a button or borrows your pointer.
 - **Instant stop**: Double `Escape` or clicking HUD `Stop` halts the session right away.
 - **Local `Confirm` gate**: Risky actions pause until you click `Confirm` on the local desktop overlay. MCP callers and synthetic events cannot approve it. When a Wayland pointer backend cannot verify physical input origin, confirmation cards return `Unavailable`.
 - **HUD exclusion**: FlyDive omits its own floating overlay from screenshot frames.

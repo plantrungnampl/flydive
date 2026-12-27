@@ -52,13 +52,13 @@ fn is_window_cloaked(hwnd: HWND) -> bool {
     hr == 0 && cloaked != 0
 }
 
-fn process_id(hwnd: HWND) -> Option<u32> {
+pub(super) fn process_id(hwnd: HWND) -> Option<u32> {
     let mut pid = 0;
     let thread = unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
     (thread != 0 && pid != 0).then_some(pid)
 }
 
-fn process_name(pid: u32) -> Option<String> {
+pub(super) fn process_name(pid: u32) -> Option<String> {
     let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
     if handle.is_null() {
         return None;

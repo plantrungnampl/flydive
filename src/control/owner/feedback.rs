@@ -270,6 +270,22 @@ impl DesktopBackend for ActionFeedback {
         self.desktop.label_at(point)
     }
 
+    fn shares_mouse(&self) -> bool {
+        self.desktop.shares_mouse()
+    }
+
+    fn user_pointer(&self) -> Option<(i32, i32)> {
+        self.desktop.user_pointer()
+    }
+
+    fn system_prompt(&self) -> Option<bool> {
+        self.desktop.system_prompt()
+    }
+
+    fn refuses_input(&self, point: Option<(i32, i32)>) -> bool {
+        self.desktop.refuses_input(point)
+    }
+
     fn binding(&self) -> SurfaceBinding {
         self.desktop.binding()
     }

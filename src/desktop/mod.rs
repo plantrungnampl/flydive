@@ -114,7 +114,7 @@ pub fn platform_desktop_with_settings(
     }
     #[cfg(target_os = "windows")]
     {
-        Ok(Arc::new(Win32Desktop::new()?))
+        Ok(Arc::new(Win32Desktop::with_settings(_settings)?))
     }
     #[cfg(target_os = "macos")]
     {
@@ -313,6 +313,27 @@ pub trait DesktopBackend: Send + Sync {
     /// Where the focused text field is, never what it holds. None when unknown.
     fn focused_input(&self) -> BoxFuture<'_, Option<FocusedInput>> {
         Box::pin(async { None })
+    }
+    /// Whether the user moving the mouse would disturb our pointer now. False
+    /// while we have one of our own and hold no button with it.
+    fn shares_mouse(&self) -> bool {
+        true
+    }
+    /// The user's own pointer, when `Observation::pointer` may be ours.
+    fn user_pointer(&self) -> Option<(i32, i32)> {
+        None
+    }
+    /// Whether the system waits for the user on a prompt that nothing else can
+    /// see or answer, such as a request for an administrator password. None
+    /// when the platform cannot tell.
+    fn system_prompt(&self) -> Option<bool> {
+        None
+    }
+    /// Whether the system drops our input to the window at a physical pixel, or
+    /// to the foreground window for the keyboard. A Windows program that runs
+    /// as administrator does.
+    fn refuses_input(&self, _point: Option<(i32, i32)>) -> bool {
+        false
     }
     fn release_all_inputs(&self) -> BoxFuture<'_, Result<(), DesktopError>>;
     fn capabilities(&self) -> Capabilities;

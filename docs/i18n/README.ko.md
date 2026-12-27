@@ -70,7 +70,7 @@ FlyDive는 아직 사전 빌드 릴리스가 없습니다. [GitHub Releases](htt
 | Linux ARM64 | [`flydive-aarch64-unknown-linux-gnu.tar.gz`](https://github.com/plantrungnampl/flydive/releases/latest/download/flydive-aarch64-unknown-linux-gnu.tar.gz) | `aarch64-unknown-linux-gnu` |
 
 - **Windows**: Authenticode 서명 전이므로 [`SHA256SUMS`](https://github.com/plantrungnampl/flydive/releases/latest/download/SHA256SUMS)를 확인하고 SmartScreen이 표시되면 **추가 정보 -> 실행**을 선택하세요.
-- **macOS**: 검증 후 `xattr -d com.apple.quarantine "$(command -v flydive)"`를 실행하고 화면 기록 및 손쉬운 사용 권한을 허용하세요. 자세한 내용은 [docs/macos.md](../macos.md).
+- **macOS**: 검증 후 `xattr -d com.apple.quarantine "$(command -v flydive)"`를 실행하고 화면 기록, 손쉬운 사용 및 입력 모니터링 권한을 허용하세요. 자세한 내용은 [docs/macos.md](../macos.md).
 - **Linux X11 / Wayland**: `--features wayland`가 포함되며 `GLIBC 2.39`(Ubuntu 24.04) 기준입니다. KDE Plasma 사용자는 `flydive register`를 한 번 실행하세요. 자세한 내용은 [docs/wayland.md](../wayland.md).
 
 </details>

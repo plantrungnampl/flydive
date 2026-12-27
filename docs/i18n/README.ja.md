@@ -70,7 +70,7 @@ FlyDive のビルド済みバイナリはまだ公開されていません。[Gi
 | Linux ARM64 | [`flydive-aarch64-unknown-linux-gnu.tar.gz`](https://github.com/plantrungnampl/flydive/releases/latest/download/flydive-aarch64-unknown-linux-gnu.tar.gz) | `aarch64-unknown-linux-gnu` |
 
 - **Windows**: Authenticode 署名前のため、[`SHA256SUMS`](https://github.com/plantrungnampl/flydive/releases/latest/download/SHA256SUMS) を確認のうえ SmartScreen が表示された場合は「詳細情報 -> 実行」を選択してください。
-- **macOS**: 検証後に `xattr -d com.apple.quarantine "$(command -v flydive)"` を実行し、画面収録とアクセシビリティを許可してください。詳細は [docs/macos.md](../macos.md)。
+- **macOS**: 検証後に `xattr -d com.apple.quarantine "$(command -v flydive)"` を実行し、画面収録、アクセシビリティ、入力監視を許可してください。詳細は [docs/macos.md](../macos.md)。
 - **Linux X11 / Wayland**: `--features wayland` を含み、Ubuntu 24.04（`GLIBC 2.39`）基準です。KDE Plasma は初回に `flydive register` を実行してください。詳細は [docs/wayland.md](../wayland.md)。
 
 </details>

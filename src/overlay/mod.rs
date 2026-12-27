@@ -243,8 +243,8 @@ impl HudContext {
     pub(crate) fn pause_notice(&self) -> Option<crate::i18n::MsgKey> {
         self.notice
             .filter(|key| {
-                use crate::i18n::MsgKey::{PauseAutoResume, PauseResumable};
-                matches!(key, PauseAutoResume | PauseResumable)
+                use crate::i18n::MsgKey::{PauseAutoResume, PauseResumable, PauseSystemPrompt};
+                matches!(key, PauseAutoResume | PauseResumable | PauseSystemPrompt)
             })
             .or_else(|| {
                 self.pause_cause
@@ -392,7 +392,7 @@ struct DrawUpdate<'a> {
 }
 
 /// A selectable label. Its text and button rectangles are local pixels.
-#[allow(dead_code)] // Only Windows has native text boxes.
+#[allow(dead_code)] // Linux draws the answer on the canvas.
 struct AnswerLabel<'a> {
     pub bounds: Rect,
     pub scale: f32,
@@ -535,6 +535,8 @@ trait Surfaces {
     ) -> ResultOf<()>;
     fn set_visible(&mut self, visible: bool) -> ResultOf<()>;
     fn set_editing(&mut self, editing: bool) -> ResultOf<()>;
+    /// Our own pointer stays on screen while a request runs or waits on a card.
+    fn keep_pointer(&mut self, _keep: bool) {}
     fn poll(&mut self) -> ResultOf<Vec<UiInput>>;
 }
 

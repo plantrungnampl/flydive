@@ -393,6 +393,9 @@ pub struct ControlSettings {
     #[serde(skip_serializing_if = "auto_resume_off")]
     pub auto_resume_secs: u16,
     pub interrupt_on_external_input: bool,
+    /// Windows only.
+    #[serde(skip_serializing_if = "PointerMode::is_default")]
+    pub pointer: PointerMode,
     pub unknown_text_focus: UnknownTextFocus,
     pub conversational_pointing: bool,
     pub wayland_monitor: bool,
@@ -415,6 +418,23 @@ pub struct ControlSettings {
     pub speech_eot: Option<SpeechEotConfig>,
 }
 
+/// Which pointer FlyDive clicks with.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PointerMode {
+    /// One of its own. The user's pointer stays put wherever that is possible.
+    #[default]
+    Virtual,
+    /// The user's pointer.
+    System,
+}
+
+impl PointerMode {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 pub const DEFAULT_MAX_HOLD_MS: u16 = 250;
 pub const HARD_MAX_HOLD_MS: u16 = 1_000;
 pub const MAX_AUTO_RESUME_SECS: u16 = 60;
@@ -433,6 +453,7 @@ impl Default for ControlSettings {
             max_hold_ms: DEFAULT_MAX_HOLD_MS,
             auto_resume_secs: 0,
             interrupt_on_external_input: false,
+            pointer: PointerMode::default(),
             unknown_text_focus: UnknownTextFocus::Block,
             conversational_pointing: false,
             wayland_monitor: false,

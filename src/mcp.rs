@@ -1267,10 +1267,16 @@ impl ClientSession<'_> {
                 data["state"] = json!(state);
                 Ok(tool_result(data, true))
             }
-            state => Ok(tool_result(
-                json!({"request_id":request_id,"state":state}),
-                matches!(state, RequestState::Refused(_)),
-            )),
+            state => {
+                let mut data = json!({"request_id":request_id,"state":state});
+                let refused = matches!(state, RequestState::Refused(_));
+                if let RequestState::Refused(code) = state
+                    && let Some(advice) = code.advice()
+                {
+                    data["advice"] = advice.into();
+                }
+                Ok(tool_result(data, refused))
+            }
         }
     }
 }

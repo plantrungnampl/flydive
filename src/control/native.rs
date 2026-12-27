@@ -123,6 +123,40 @@ pub(super) async fn reconcile_foreground(
     }
 }
 
+/// `open` returns before the app shows its window. A screenshot taken at once
+/// still has the old window in front, so wait briefly for the change. A page
+/// that opens in the window already in front changes nothing here.
+pub(super) async fn settle_foreground(
+    work: &work::Work,
+    before: &Observation,
+    limit: Duration,
+) -> Result<(), ControlError> {
+    const POLL: Duration = Duration::from_millis(100);
+    let target = work.target(before, None).await?;
+    let started = Instant::now();
+    let mut changed = false;
+    while !changed && started.elapsed() < limit {
+        work.wait(async {
+            tokio::time::sleep(POLL).await;
+            Ok::<_, DesktopError>(())
+        })
+        .await?;
+        changed = work
+            .wait(async { Ok::<_, DesktopError>(work.desktop.preflight(&target).await) })
+            .await?
+            != crate::desktop::CheckResult::Matched;
+    }
+    if changed {
+        // Let the new window finish opening.
+        work.wait(async {
+            tokio::time::sleep(3 * POLL).await;
+            Ok::<_, DesktopError>(())
+        })
+        .await?;
+    }
+    Ok(())
+}
+
 pub(super) async fn dispatch(
     work: &work::Work,
     intent: &str,

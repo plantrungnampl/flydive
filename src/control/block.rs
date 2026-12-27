@@ -228,7 +228,7 @@ impl BlockRun {
             Ok(ResultMsg::Failed(reason) | ResultMsg::Nack { reason, .. }) => {
                 return ControlFlow::Break(self.abort(state, reason));
             }
-            Err(error) => return ControlFlow::Break(self.abort(state, error.to_string())),
+            Err(error) => return ControlFlow::Break(self.abort(state, error.step_reason())),
             Ok(ResultMsg::Block(_) | ResultMsg::StillExported { .. }) => {
                 unreachable!("invalid elementary result")
             }

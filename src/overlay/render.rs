@@ -1609,10 +1609,63 @@ impl Renderer {
     }
 }
 
+/// Empty space left of and above the tip of our pointer.
+#[cfg(any(windows, test))]
+pub(super) fn pointer_tip(scale: f32) -> i32 {
+    (4. * scale).round() as i32
+}
+
+/// Our own pointer: a dark arrow with round corners, unlike the system one,
+/// and a light edge so that it also shows on a dark window.
+#[cfg(any(windows, test))]
+pub(super) fn pointer(scale: f32) -> Pixmap {
+    let side = (32. * scale).ceil().max(1.) as u32;
+    let mut pixels = Pixmap::new(side, side).unwrap();
+    let mut path = tiny_skia::PathBuilder::new();
+    path.move_to(5.5, 5.5);
+    path.line_to(25.5, 12.5);
+    path.line_to(16., 16.);
+    path.line_to(12.5, 25.5);
+    path.close();
+    let path = path.finish().unwrap();
+    let at = Transform::from_scale(scale, scale);
+    // The stroke rounds the corners. The light one below it is the edge.
+    for (color, width) in [((255, 255, 255), 6.), ((17, 17, 19), 3.)] {
+        let mut ink = tiny_skia::Paint::default();
+        ink.set_color_rgba8(color.0, color.1, color.2, 255);
+        let stroke = tiny_skia::Stroke {
+            width,
+            line_join: tiny_skia::LineJoin::Round,
+            ..Default::default()
+        };
+        pixels.stroke_path(&path, &ink, &stroke, at, None);
+        pixels.fill_path(&path, &ink, tiny_skia::FillRule::Winding, at, None);
+    }
+    pixels
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::daemon::{AgentPermissionRequest, JobRef};
+
+    #[test]
+    fn the_tip_of_our_pointer_is_where_it_clicks() {
+        for scale in [1., 1.25, 1.5, 2., 3.] {
+            let image = pointer(scale);
+            let solid = |x: i32, y: i32| {
+                image
+                    .pixel(x as u32, y as u32)
+                    .is_some_and(|p| p.alpha() == 255)
+            };
+            let (tip, step) = (pointer_tip(scale), (2. * scale) as i32);
+            assert!(solid(tip + step, tip + step), "{scale}");
+            assert!(!solid(tip - step, tip - step), "{scale}");
+            // Nothing is cut off at the edge.
+            let last = image.width() as i32 - 1;
+            assert!((0..=last).all(|i| !solid(i, last) && !solid(last, i)));
+        }
+    }
 
     fn cards(summary: &str) -> [(PillState, HudPresentation); 2] {
         let prompt = ReviewPrompt {

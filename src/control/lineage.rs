@@ -113,11 +113,15 @@ pub enum RefusalCode {
     InterventionUnavailable,
     ProtectedEntry,
     EntryEvidenceRequired,
+    /// The window runs as administrator, so the system drops our input to it.
+    ElevatedWindow,
     StaleTarget,
     StaleContext,
     ObservationExpired,
     StreamStalled,
     PreflightUnavailable,
+    /// The point is on the desktop behind all windows, so nothing was sent.
+    OutsideWindow,
     PolicyDenied,
     PolicyUnavailable,
     SurfaceRevoked,

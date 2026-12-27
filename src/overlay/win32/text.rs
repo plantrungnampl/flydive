@@ -732,7 +732,7 @@ fn draw_placeholder(window: HWND) {
 mod tests {
     use super::super::{PENDING, Windows};
     use super::*;
-    use crate::overlay::{EditorField, Surfaces};
+    use crate::overlay::{EditorField, Surfaces, win32::ONE_HUD};
     use tiny_skia::Pixmap;
     use windows_sys::Win32::UI::Controls::EM_GETSEL;
 
@@ -767,7 +767,9 @@ mod tests {
         (start, end)
     }
 
-    fn editor() -> Windows {
+    /// The guard comes first, so that it goes last.
+    fn editor() -> (tokio::sync::MutexGuard<'static, ()>, Windows) {
+        let alone = ONE_HUD.blocking_lock();
         let mut windows = Windows::new().unwrap();
         windows
             .show_editor(Some(EditorField {
@@ -781,12 +783,12 @@ mod tests {
                 placeholder: "Nhập lệnh",
             }))
             .unwrap();
-        windows
+        (alone, windows)
     }
 
     #[test]
     fn typing_replaces_the_selection_and_survives_unikey_corrections() {
-        let windows = editor();
+        let (_alone, windows) = editor();
         let text = windows.editor.text;
         // UniKey types "dd", then one Backspace per old letter, then "đ".
         keys(text, "d");
@@ -810,7 +812,7 @@ mod tests {
 
     #[test]
     fn a_paste_replaces_the_selection_with_one_line() {
-        let windows = editor();
+        let (_alone, windows) = editor();
         let text = windows.editor.text;
         keys(text, "gửi  nhé");
         unsafe { SendMessageW(text, EM_SETSEL, 4, 4) };
@@ -826,7 +828,7 @@ mod tests {
 
     #[test]
     fn enter_and_escape_leave_the_draft_and_caret_in_place() {
-        let mut windows = editor();
+        let (_alone, mut windows) = editor();
         let text = windows.editor.text;
         keys(text, "open mail");
         unsafe { SendMessageW(text, EM_SETSEL, 2, 5) };
@@ -885,6 +887,7 @@ mod tests {
 
     #[test]
     fn the_label_is_read_only_and_a_running_command_clicks_through_it() {
+        let _alone = ONE_HUD.blocking_lock();
         let mut windows = Windows::new().unwrap();
         label(&mut windows, true);
         let (popup, text) = (windows.label.hwnd, windows.label.text);
@@ -908,6 +911,7 @@ mod tests {
 
     #[test]
     fn a_plain_click_presses_the_two_buttons_and_nothing_else() {
+        let _alone = ONE_HUD.blocking_lock();
         let mut windows = Windows::new().unwrap();
         let bounds = label(&mut windows, true);
         let (_, copy, close) = crate::overlay::answer::parts((bounds.width, bounds.height), 1.);
@@ -940,7 +944,7 @@ mod tests {
     #[test]
     #[ignore = "uses the real clipboard"]
     fn copy_and_paste_round_trip_through_the_real_clipboard() {
-        let mut windows = editor();
+        let (_alone, mut windows) = editor();
         let owner = windows.canvas.hwnd;
         let saved = clipboard_units(owner).expect("a clipboard that holds text");
         let saved = &saved[..saved.iter().position(|u| *u == 0).unwrap_or(saved.len())];

@@ -3199,9 +3199,12 @@ async fn gate_16_delayed_frame_ordering(path: Path) {
         }
         let mut saw_image = false;
         let mut saw_trigger = is_gemini;
-        while !saw_image || !saw_trigger {
+        // The injected audio can also arrive last. Do not leave it for later reads.
+        let mut saw_audio = dialect != Dialect::Qwen;
+        while !saw_image || !saw_trigger || !saw_audio {
             let packet = read(&mut ws).await;
             saw_image |= image(&packet);
+            saw_audio |= audio(&packet);
             saw_trigger |= packet["type"] == "response.create";
         }
         until(|| tap.events().iter().any(|e| matches!(e, BrainEvent::FrameReceipt { delivery, .. } if delivery.view == FrameView::Clean))).await;

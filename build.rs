@@ -25,7 +25,13 @@ fn main() {
         build.clone().file(recorder).compile("flydive_recorder");
         let input = "src/overlay/macos/input.m";
         println!("cargo:rerun-if-changed={input}");
-        build.clone().file(input).compile("flydive_input");
+        let answer = "src/overlay/macos/answer.m";
+        println!("cargo:rerun-if-changed={answer}");
+        build
+            .clone()
+            .file(input)
+            .file(answer)
+            .compile("flydive_input");
         build.file(file).compile("flydive_capture");
         for framework in [
             "AVFoundation",

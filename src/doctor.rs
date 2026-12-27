@@ -239,6 +239,17 @@ const DISPLAY_FIX: &str = "xvfb-run -a flydive doctor";
 #[cfg(not(target_os = "linux"))]
 const DISPLAY_FIX: &str = "flydive run --headless --text-only";
 
+/// macOS grants input permissions to the app that starts FlyDive.
+fn input_fix(setting: &str) -> String {
+    if cfg!(target_os = "macos") {
+        format!(
+            "Enable {setting} for the app running FlyDive in System Settings > Privacy & Security, then reopen the app"
+        )
+    } else {
+        DISPLAY_FIX.into()
+    }
+}
+
 #[cfg(target_os = "linux")]
 fn extensions(report: &mut Report) {
     use x11rb::protocol::xproto::ConnectionExt;
@@ -584,7 +595,7 @@ async fn display(
         } else {
             DoctorDetailUnavailable
         },
-        DISPLAY_FIX,
+        input_fix("Input Monitoring"),
     );
     report.check(
         DoctorCheckInputInjection,
@@ -599,9 +610,9 @@ async fn display(
             CheckText::from(DoctorDetailUnavailable)
         },
         if xwayland {
-            "flydive doctor --session wayland (or sign in on Xorg)"
+            "flydive doctor --session wayland (or sign in on Xorg)".into()
         } else {
-            DISPLAY_FIX
+            input_fix("Accessibility")
         },
     );
     let obs = desktop.observe(request.clone()).await?;
@@ -976,7 +987,7 @@ pub async fn run(
 
 #[cfg(test)]
 mod tests {
-    use super::{DISPLAY_FIX, Path, Url, desktop_error_fix, local, worker_python};
+    use super::{DISPLAY_FIX, Path, Url, desktop_error_fix, input_fix, local, worker_python};
 
     #[test]
     fn worker_python_uses_windows_scripts_and_unix_bin() {
@@ -1131,5 +1142,17 @@ mod tests {
         assert!(!masked.contains("xvfb-run"));
         assert!(masked.contains("--session wayland"));
         assert_eq!(desktop_error_fix("display vanished"), DISPLAY_FIX);
+    }
+
+    #[test]
+    fn input_checks_name_the_missing_macos_permission() {
+        for setting in ["Input Monitoring", "Accessibility"] {
+            let fix = input_fix(setting);
+            if cfg!(target_os = "macos") {
+                assert!(fix.contains(setting) && fix.contains("reopen the app"));
+            } else {
+                assert_eq!(fix, DISPLAY_FIX);
+            }
+        }
     }
 }

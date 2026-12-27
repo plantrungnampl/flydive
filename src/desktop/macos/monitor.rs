@@ -24,7 +24,9 @@ fn button_on_overlay(
     if state.show_pending || !hud.ids_complete {
         return false;
     }
-    let hit = if hud.panel.is_some_and(|rect| rect.contains(&point)) {
+    let hit = if hud.label.is_some_and(|rect| rect.contains(&point)) {
+        Hit::Label
+    } else if hud.panel.is_some_and(|rect| rect.contains(&point)) {
         Hit::Panel
     } else if hud.pill.is_some_and(|rect| rect.contains(&point)) {
         if hud.trusted_pill {
@@ -35,7 +37,12 @@ fn button_on_overlay(
     } else {
         Hit::Outside
     };
-    filter::button_on_overlay(source, hud.ids, target, recipient, hit)
+    let mut ids = hud.ids;
+    if hud.label_ignoring {
+        // The label lets this click through, so it belongs to the app below.
+        ids[3] = 0;
+    }
+    filter::button_on_overlay(source, ids, target, recipient, hit)
 }
 
 fn classify(
@@ -214,13 +221,14 @@ mod tests {
         let mut state = HudState::default();
         let area = CGRect::new(&CGPoint::new(-800., 60.), &CGSize::new(300., 100.));
         let hud = Hud {
-            ids: [1, 2, 0],
+            ids: [1, 2, 0, 0],
             ids_complete: true,
             pill: Some(area),
             pill_surface: Some(area),
             pill_ignoring: false,
             trusted_pill: true,
             panel: None,
+            ..Default::default()
         };
         let hit = |state: &HudState, x| {
             button_on_overlay(
@@ -243,6 +251,31 @@ mod tests {
         assert!(!hit(&state, -580.));
         state.publish(None);
         assert!(!hit(&state, -580.));
+    }
+
+    #[test]
+    fn a_click_through_label_never_exempts_a_click_from_takeover() {
+        let label = CGRect::new(
+            &CGPoint::new(10., 10.),
+            &core_graphics::display::CGSize::new(300., 100.),
+        );
+        for (ignoring, exempt) in [(true, false), (false, true)] {
+            let mut state = HudState::default();
+            state.publish(Some(Hud {
+                ids: [1, 0, 0, 4],
+                ids_complete: true,
+                label: Some(label),
+                label_ignoring: ignoring,
+                ..Default::default()
+            }));
+            for target in [0, 4] {
+                let point = CGPoint::new(50., 50.);
+                assert_eq!(
+                    button_on_overlay(&state, InputSource::Physical, target, 0, point),
+                    exempt
+                );
+            }
+        }
     }
 
     #[test]

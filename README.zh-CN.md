@@ -70,7 +70,7 @@ FlyDive 尚未发布预编译包。在 [GitHub Releases](https://github.com/plan
 | Linux ARM64 | [`flydive-aarch64-unknown-linux-gnu.tar.gz`](https://github.com/plantrungnampl/flydive/releases/latest/download/flydive-aarch64-unknown-linux-gnu.tar.gz) | `aarch64-unknown-linux-gnu` |
 
 - **Windows**：二进制尚未做 Authenticode 签名。校验 [`SHA256SUMS`](https://github.com/plantrungnampl/flydive/releases/latest/download/SHA256SUMS) 后，如出现 SmartScreen 提示，可点击「更多信息 -> 仍要运行」。
-- **macOS**：校验后执行 `xattr -d com.apple.quarantine "$(command -v flydive)"`，再授予「录屏」和「辅助功能」权限。详见 [docs/macos.md](docs/macos.md)。
+- **macOS**：校验后执行 `xattr -d com.apple.quarantine "$(command -v flydive)"`，再授予「录屏」、「辅助功能」和「输入监控」权限。详见 [docs/macos.md](docs/macos.md)。
 - **Linux X11 / Wayland**：发行包已启用 `--features wayland`，构建基线为 `GLIBC 2.39`（Ubuntu 24.04）。KDE Plasma 用户需先执行一次 `flydive register`。详见 [docs/wayland.md](docs/wayland.md)。
 
 </details>

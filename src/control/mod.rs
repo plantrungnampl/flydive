@@ -548,7 +548,15 @@ impl ResultMsg {
                 "status":"failed","code":"confirmation_unavailable","review_required":true,"executed":false,
                 "retryable":false,"completed_steps":completed_steps,"outcome":outcome
             }),
-            Self::Block(outcome) => json!({"status":"block", "outcome":outcome}),
+            Self::Block(outcome) => {
+                let mut payload = json!({"status":"block", "outcome":outcome});
+                if let BlockOutcome::Aborted { reason, .. } = outcome
+                    && let Some(advice) = RefusalCode::advice_for(reason)
+                {
+                    payload["advice"] = advice.into();
+                }
+                payload
+            }
             Self::Planned { observation_id, .. } => json!({
                 "status":"planned", "observation_id":observation_id
             }),
@@ -569,7 +577,13 @@ impl ResultMsg {
                 "status":"failed", "reason":reason, "code":"confirmation_unavailable",
                 "review_required":true, "executed":false, "retryable":false
             }),
-            Self::Failed(reason) => json!({"status":"failed", "reason":reason}),
+            Self::Failed(reason) => {
+                let mut payload = json!({"status":"failed", "reason":reason});
+                if let Some(advice) = RefusalCode::advice_for(reason) {
+                    payload["advice"] = advice.into();
+                }
+                payload
+            }
             Self::Nack {
                 reason,
                 current_generation,
@@ -626,6 +640,8 @@ pub enum PauseCause {
     ExternalInput,
     MonitorLost,
     NoProgress,
+    /// The system asks for something only the user can give, such as a password.
+    SystemPrompt,
     Review(ReviewRejection),
 }
 
@@ -673,6 +689,7 @@ impl PauseCause {
             Self::ExternalInput => "external_input",
             Self::MonitorLost => "monitor_lost",
             Self::NoProgress => "no_progress",
+            Self::SystemPrompt => "system_prompt",
             Self::Review(reason) => reason.code(),
         }
     }
@@ -686,6 +703,7 @@ impl PauseCause {
             Self::ExternalInput => PauseExternalInput,
             Self::MonitorLost => PauseMonitorLost,
             Self::NoProgress => PauseNoProgress,
+            Self::SystemPrompt => PauseSystemPrompt,
             Self::Review(reason) => match reason {
                 FocusChanged => ReviewFocusChanged,
                 DisplayChanged => ReviewDisplayChanged,

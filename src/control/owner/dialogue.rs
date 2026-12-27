@@ -45,6 +45,8 @@ pub(super) struct Destination {
     pub grant: Option<GrantLease>,
     pub command_reply: Option<Reply<()>>,
     pub queued: Duration,
+    /// The answer already waited for one new baseline.
+    pub refreshed: bool,
 }
 
 impl Destination {
@@ -62,6 +64,7 @@ impl Destination {
             grant: None,
             command_reply: None,
             queued: Duration::ZERO,
+            refreshed: false,
         }
     }
 

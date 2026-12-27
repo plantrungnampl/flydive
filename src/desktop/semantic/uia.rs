@@ -31,6 +31,8 @@ use crate::{
 const HELPER_ARG: &str = "--flydive-uia-helper";
 const MAX_REQUEST: usize = 64 * 1024;
 const MAX_REPLY: usize = 2 * 1024 * 1024;
+/// Long enough for a slow helper start and a program that handles the press.
+const PRESS_TIMEOUT: Duration = Duration::from_millis(1500);
 
 // A host embedding the library might not dispatch the private helper switch.
 // Only advertise UIA when the executable installed the pre-CLI handler.
@@ -50,6 +52,10 @@ enum Query {
     FocusedEntry,
     FocusedInput,
     LabelAt(i32, i32),
+    PressAt {
+        point: (i32, i32),
+        window: usize,
+    },
     Snapshot {
         binding: SurfaceBindingRef,
         topology_revision: u64,
@@ -67,6 +73,8 @@ enum Reply {
     },
     Input(Option<FocusedInput>),
     Label(Option<String>),
+    /// None when the control may or may not have acted.
+    Pressed(Option<bool>),
     Snapshot(SemanticSnapshot),
     Unavailable(EntryReason),
 }
@@ -121,7 +129,11 @@ fn transport_error(error: HelperError) -> DesktopError {
 }
 
 impl Client {
-    async fn query(&self, mut query: Query) -> Result<(u64, Reply), DesktopError> {
+    async fn query(&self, query: Query) -> Result<(u64, Reply), DesktopError> {
+        self.exchange(query).await.map_err(transport_error)
+    }
+
+    async fn exchange(&self, mut query: Query) -> Result<(u64, Reply), HelperError> {
         let started = Instant::now();
         let (kind, timeout) = match &query {
             Query::FocusedEntry => (HelperKind::SemanticEntry, STATELESS_TIMEOUT),
@@ -129,28 +141,26 @@ impl Client {
             Query::FocusedInput | Query::LabelAt(..) => {
                 (HelperKind::SemanticEntry, 2 * STATELESS_TIMEOUT)
             }
+            Query::PressAt { .. } => (HelperKind::SemanticEntry, PRESS_TIMEOUT),
             Query::Snapshot { limits, .. } => (HelperKind::SemanticSnapshot, limits.timeout),
         };
         let mut config = HelperConfig::new(kind, self.executable.clone(), MAX_REQUEST, MAX_REPLY);
         config.args.push(HELPER_ARG.into());
         config.timeout = timeout;
-        let helper = OsSupervisor
-            .spawn(config, CancellationToken::new())
-            .await
-            .map_err(transport_error)?;
+        let helper = OsSupervisor.spawn(config, CancellationToken::new()).await?;
         if let Query::Snapshot { limits, .. } = &mut query {
             // Leave room for the bounded reply before the supervisor's hard stop.
             let remaining = timeout.saturating_sub(started.elapsed());
             limits.timeout = remaining - remaining / 10;
         }
-        let request = serde_json::to_vec(&query).map_err(|_| transport_error(HelperError::Io))?;
+        let request = serde_json::to_vec(&query).map_err(|_| HelperError::Io)?;
         // A conservative local sampling epoch just before handoff. The child
         // measures only its own elapsed time. Never compare process Instants.
         let base_us = self.clock_origin.elapsed().as_micros() as u64;
-        helper.send(request).await.map_err(transport_error)?;
-        let bytes = helper.receive().await.map_err(transport_error)?;
+        helper.send(request).await?;
+        let bytes = helper.receive().await?;
         let (offset_us, reply): (u64, Reply) =
-            serde_json::from_slice(&bytes).map_err(|_| transport_error(HelperError::Io))?;
+            serde_json::from_slice(&bytes).map_err(|_| HelperError::Io)?;
         Ok((base_us.saturating_add(offset_us), reply))
     }
 }
@@ -211,6 +221,26 @@ impl SemanticProvider for Client {
                     Err(DesktopError::Unavailable(format!("UIA label: {reason:?}")))
                 }
                 _ => Err(transport_error(HelperError::Io)),
+            }
+        })
+    }
+
+    fn press_at(
+        &self,
+        point: (i32, i32),
+        window: usize,
+    ) -> BoxFuture<'_, Result<bool, DesktopError>> {
+        Box::pin(async move {
+            match self.exchange(Query::PressAt { point, window }).await {
+                Ok((_, Reply::Pressed(Some(pressed)))) => Ok(pressed),
+                Ok((_, Reply::Unavailable(_))) => Ok(false),
+                // Nothing ran yet.
+                Err(HelperError::ContainmentUnavailable) => Ok(false),
+                // Pressing again could be worse than a press that got lost, so
+                // the step fails and the Brain looks at the screen first.
+                Ok(_) | Err(_) => Err(DesktopError::Backend(
+                    "The control did not confirm the press. It may have worked".into(),
+                )),
             }
         })
     }
@@ -291,11 +321,18 @@ mod native {
             Variant::{VARIANT, VT_BOOL},
         },
         UI::Accessibility::{
-            CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationTreeWalker,
-            UIA_ButtonControlTypeId, UIA_ComboBoxControlTypeId, UIA_DocumentControlTypeId,
-            UIA_E_NOTSUPPORTED, UIA_EditControlTypeId, UIA_HasKeyboardFocusPropertyId,
-            UIA_HyperlinkControlTypeId, UIA_IsPasswordPropertyId, UIA_MenuItemControlTypeId,
-            UIA_PROPERTY_ID, UIA_SplitButtonControlTypeId,
+            CUIAutomation, ExpandCollapseState_Collapsed, IUIAutomation, IUIAutomationElement,
+            IUIAutomationExpandCollapsePattern, IUIAutomationInvokePattern,
+            IUIAutomationSelectionItemPattern, IUIAutomationTogglePattern, IUIAutomationTreeWalker,
+            UIA_ButtonControlTypeId, UIA_CONTROLTYPE_ID, UIA_CheckBoxControlTypeId,
+            UIA_ComboBoxControlTypeId, UIA_DocumentControlTypeId, UIA_E_ELEMENTNOTENABLED,
+            UIA_E_INVALIDOPERATION, UIA_E_NOTSUPPORTED, UIA_EditControlTypeId,
+            UIA_ExpandCollapsePatternId, UIA_HasKeyboardFocusPropertyId,
+            UIA_HyperlinkControlTypeId, UIA_InvokePatternId, UIA_IsPasswordPropertyId,
+            UIA_ListControlTypeId, UIA_ListItemControlTypeId, UIA_MenuItemControlTypeId,
+            UIA_PATTERN_ID, UIA_PROPERTY_ID, UIA_PaneControlTypeId, UIA_RadioButtonControlTypeId,
+            UIA_SelectionItemPatternId, UIA_SliderControlTypeId, UIA_SplitButtonControlTypeId,
+            UIA_TabItemControlTypeId, UIA_TogglePatternId, UIA_WindowControlTypeId,
         },
     };
 
@@ -331,6 +368,10 @@ mod native {
             Query::FocusedEntry => focused_entry(&uia),
             Query::FocusedInput => focused_input(&uia),
             Query::LabelAt(x, y) => label_at(&uia, POINT { x, y }),
+            Query::PressAt {
+                point: (x, y),
+                window,
+            } => press_at(&uia, POINT { x, y }, window),
             Query::Snapshot {
                 binding,
                 topology_revision,
@@ -501,6 +542,113 @@ mod native {
             }
         }
         Ok(Reply::Label((!names.is_empty()).then(|| names.join("\n"))))
+    }
+
+    /// Do what a left click on a simple control does. Anything where the exact
+    /// point matters, or where a click could mean something else, is left alone.
+    fn press_at(uia: &IUIAutomation, point: POINT, window: usize) -> Result<Reply, EntryReason> {
+        const PARENTS: usize = 4;
+        let _pixels = win32::gdi::PhysicalPixels::enter().map_err(|_| EntryReason::QueryFailed)?;
+        let hit = unsafe {
+            use windows_sys::Win32::{Foundation::POINT, UI::WindowsAndMessaging::*};
+            let (x, y) = (point.x, point.y);
+            GetAncestor(WindowFromPoint(POINT { x, y }), GA_ROOT)
+        };
+        if hit as usize != window {
+            return Err(EntryReason::FocusChanged);
+        }
+        let mut element = unsafe { uia.ElementFromPoint(point) }.map_err(reason)?;
+        let walker = unsafe { uia.RawViewWalker() }.map_err(reason)?;
+        for _ in 0..=PARENTS {
+            let kind = unsafe { element.CurrentControlType() }.map_err(reason)?;
+            if let Some(press) = press_of(&element, kind) {
+                let enabled = unsafe { element.CurrentIsEnabled() }.map_err(reason)?;
+                if !enabled.as_bool() {
+                    return Ok(Reply::Pressed(Some(false)));
+                }
+                // Only these say that nothing happened. A press that closes its
+                // own window can report another error.
+                let refused = [
+                    UIA_E_ELEMENTNOTENABLED,
+                    UIA_E_INVALIDOPERATION,
+                    UIA_E_NOTSUPPORTED,
+                ];
+                let pressed = match press() {
+                    Ok(()) => Some(true),
+                    Err(error) if refused.contains(&(error.code().0 as u32)) => Some(false),
+                    Err(_) => None,
+                };
+                return Ok(Reply::Pressed(pressed));
+            }
+            // These hold other controls, so a click there is not for a parent.
+            if [
+                UIA_WindowControlTypeId,
+                UIA_PaneControlTypeId,
+                UIA_ListControlTypeId,
+                UIA_DocumentControlTypeId,
+                UIA_EditControlTypeId,
+                UIA_ListItemControlTypeId,
+                UIA_SliderControlTypeId,
+            ]
+            .contains(&kind)
+            {
+                break;
+            }
+            match unsafe { walker.GetParentElement(&element) } {
+                Ok(parent) => element = parent,
+                Err(_) => break,
+            }
+        }
+        Ok(Reply::Pressed(Some(false)))
+    }
+
+    type Press = Box<dyn FnOnce() -> windows::core::Result<()>>;
+
+    #[allow(non_upper_case_globals)] // The names of the Windows SDK.
+    fn press_of(element: &IUIAutomationElement, kind: UIA_CONTROLTYPE_ID) -> Option<Press> {
+        fn pattern<T: windows::core::Interface>(
+            element: &IUIAutomationElement,
+            id: UIA_PATTERN_ID,
+        ) -> Option<T> {
+            unsafe { element.GetCurrentPatternAs(id) }.ok()
+        }
+        let invoke = || {
+            pattern::<IUIAutomationInvokePattern>(element, UIA_InvokePatternId)
+                .map(|p| Box::new(move || unsafe { p.Invoke() }) as Press)
+        };
+        let toggle = || {
+            pattern::<IUIAutomationTogglePattern>(element, UIA_TogglePatternId)
+                .map(|p| Box::new(move || unsafe { p.Toggle() }) as Press)
+        };
+        let select = || {
+            pattern::<IUIAutomationSelectionItemPattern>(element, UIA_SelectionItemPatternId)
+                .map(|p| Box::new(move || unsafe { p.Select() }) as Press)
+        };
+        let expand = || {
+            pattern::<IUIAutomationExpandCollapsePattern>(element, UIA_ExpandCollapsePatternId).map(
+                |p| {
+                    Box::new(move || unsafe {
+                        if p.CurrentExpandCollapseState()? == ExpandCollapseState_Collapsed {
+                            p.Expand()
+                        } else {
+                            p.Collapse()
+                        }
+                    }) as Press
+                },
+            )
+        };
+        match kind {
+            UIA_ButtonControlTypeId | UIA_HyperlinkControlTypeId => {
+                invoke().or_else(toggle).or_else(expand)
+            }
+            UIA_MenuItemControlTypeId => expand().or_else(toggle).or_else(invoke),
+            UIA_CheckBoxControlTypeId => toggle(),
+            UIA_RadioButtonControlTypeId | UIA_TabItemControlTypeId => select(),
+            UIA_ComboBoxControlTypeId => expand(),
+            // With an invoke pattern as well, opening may take a double click.
+            UIA_ListItemControlTypeId if invoke().is_none() => select(),
+            _ => None,
+        }
     }
 
     fn focused_entry(uia: &IUIAutomation) -> Result<Reply, EntryReason> {

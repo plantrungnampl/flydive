@@ -67,12 +67,17 @@ enum Completion {
         Result<ResultMsg, ControlError>,
     ),
     Observed(Reply<Observation>, Result<Observation, ControlError>),
+    /// A settled model step, held back until its new baseline was captured.
+    Refreshed(Destination, Result<ResultMsg, ControlError>),
     Annotated(
         Destination,
         Result<Option<Arc<AnnotationLayer>>, ControlError>,
         Option<ResultMsg>,
     ),
 }
+
+/// An earlier input was not confirmed, and no screenshot was taken since.
+const AWAITING_OBSERVATION: &str = "awaiting_observation";
 
 #[derive(PartialEq)]
 enum MonitorState {
@@ -433,6 +438,9 @@ impl Owner {
         let mut watch_tray = self.runtime.tray.is_some();
         self.overlay.set_motion_trail(self.config.motion_trail);
         let mut state = self.status.state;
+        let sees_prompts = self.desktop.system_prompt().is_some();
+        let mut prompt_check = tokio::time::interval(intervention::PROMPT_POLL);
+        prompt_check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             // Arm before testing idle so the last read cannot fall between
             // the idle check and registration of the receiver wakeup.
@@ -462,6 +470,7 @@ impl Owner {
             let has_pending = self.pending.is_some();
             let can_request = self.job.is_none() && self.browser_check.is_none();
             let has_work = self.has_work();
+            let watch_prompt = sees_prompts && self.watches_prompt();
             let entry_watch = self.pending.as_mut().and_then(|p| p.entry_watch.as_mut());
             tokio::select! {
                 biased;
@@ -574,6 +583,7 @@ impl Owner {
                     Ok(()) => self.overlay.set_tray_availability(*tray_avail.borrow_and_update()),
                     Err(_) => watch_tray = false,
                 },
+                _ = prompt_check.tick(), if watch_prompt => self.check_prompt().await,
                 // Queued input and controls are read first, so the user always wins.
                 _ = async { tokio::time::sleep_until(auto_resume.unwrap()).await }, if auto_resume.is_some() => {
                     self.resume_after_stillness().await;
@@ -1103,8 +1113,8 @@ impl Owner {
                 .then_some(crate::i18n::MsgKey::PointingActive)
                 .or_else(|| {
                     self.auto_resume
-                        .is_some()
-                        .then_some(crate::i18n::MsgKey::PauseAutoResume)
+                        .as_ref()
+                        .map(intervention::AutoResume::notice)
                 })
                 .or_else(|| {
                     (self.status.state == Paused && self.suspended.is_some())
@@ -1265,10 +1275,13 @@ impl Owner {
                 Err(error) => self.finish_step(reply, None, Err(error)),
             },
             Completion::Proposed(reply, result) => {
-                if self.reconfirmed > 0
-                    && let Err(error) = &result
-                    && (matches!(error, ControlError::InvalidRequest(_))
-                        || matches!(error, ControlError::ReviewRejected(r) if r.screen_changed()))
+                let gone = |error: &ControlError| {
+                    matches!(error, ControlError::InvalidRequest(_))
+                        || matches!(error, ControlError::ReviewRejected(r) if r.screen_changed())
+                };
+                if let Err(error) = &result
+                    && ((self.reconfirmed > 0 && gone(error))
+                        || (self.elevated_target() && self.reviews_model_step()))
                 {
                     let mut pending = self.pending.take().expect("active proposal");
                     let reply = pending.destination();
@@ -1376,6 +1389,7 @@ impl Owner {
             Completion::Observed(reply, result) => {
                 let _ = reply.send(result);
             }
+            Completion::Refreshed(reply, result) => self.respond(reply, result),
             Completion::Annotated(reply, result, receipt) => {
                 let result = result.map(|annotations| {
                     if let Some(layer) = &annotations {
@@ -1560,6 +1574,32 @@ impl Owner {
         None
     }
 
+    /// Why input cannot go out now, as a fixed code for the log.
+    fn input_block(&self, update: &Update, can_recapture: bool) -> Option<&'static str> {
+        if self.desktop.binding() != self.binding {
+            Some("binding_changed")
+        } else if self.holding.is_some() || !self.held.clear() {
+            Some("input_held")
+        } else if self.reconcile_after.is_some() && !can_recapture {
+            Some(AWAITING_OBSERVATION)
+        } else if self.binding.kind == SurfaceKind::ExternalCapture
+            || (self.binding.kind != SurfaceKind::Native
+                && matches!(update, Update::Ready(Action::Text(_)))
+                && !self
+                    .config
+                    .surface
+                    .external
+                    .as_ref()
+                    .is_some_and(|s| s.allow_text))
+            || (self.binding.kind != SurfaceKind::Native
+                && matches!(update, Update::SemanticAction { .. }))
+        {
+            Some("surface_unsupported")
+        } else {
+            None
+        }
+    }
+
     fn input_error(&self, update: &Update, can_recapture: bool) -> Option<ControlError> {
         if self
             .config
@@ -1572,22 +1612,11 @@ impl Owner {
             return None;
         }
         let caps = self.desktop.capabilities();
-        if self.desktop.binding() != self.binding
-            || self.holding.is_some()
-            || !self.held.clear()
-            || (self.reconcile_after.is_some() && !can_recapture)
-            || self.binding.kind == SurfaceKind::ExternalCapture
-            || (self.binding.kind != SurfaceKind::Native
-                && matches!(update, Update::Ready(Action::Text(_)))
-                && !self
-                    .config
-                    .surface
-                    .external
-                    .as_ref()
-                    .is_some_and(|s| s.allow_text))
-            || (self.binding.kind != SurfaceKind::Native
-                && matches!(update, Update::SemanticAction { .. }))
-        {
+        if let Some(cause) = self.input_block(update, can_recapture) {
+            if !self.protected_input {
+                tracing::warn!(target: "flydive::control", cause,
+                    session_tag = self.session_tag.as_str(), turn = self.turn_id, "input_blocked");
+            }
             return Some(DesktopError::Unavailable("input_unavailable".into()).into());
         }
         if !caps.input_injection {
@@ -1707,7 +1736,18 @@ impl Owner {
         // so no route to the desktop is left open, semantic actions included.
         let can_recapture = !reply.local() && !admission::uses_frame_coordinates(&update);
         if let Some(error) = self.input_error(&update, can_recapture) {
-            self.refuse(&update, reply, Err(error));
+            // Only a newer screenshot is missing. `respond` captures one, so tell
+            // the model to aim again instead of reporting that input is broken.
+            let expired = self.model_step(&reply)
+                && self.input_block(&update, can_recapture) == Some(AWAITING_OBSERVATION);
+            let result = if expired {
+                Ok(ResultMsg::Failed(
+                    RefusalCode::ObservationExpired.label().into(),
+                ))
+            } else {
+                Err(error)
+            };
+            self.refuse(&update, reply, result);
             return;
         }
         if reply.local()
@@ -1877,6 +1917,9 @@ impl Owner {
                 result = Ok(AdmissionDecision::Review {
                     review_id: admission.review_id,
                 });
+            }
+            if reply.tool.is_some() && !matches!(result, Ok(AdmissionDecision::Allow)) {
+                work.refresh_after_refusal().await;
             }
             // Settle the previous deferred comparison against this action's
             // pre-frame. Its post-frame must count only toward the current input.
@@ -2071,6 +2114,9 @@ impl Owner {
                 Ok(result)
             }
             .await;
+            if result.is_err() && reply.tool.is_some() {
+                work.refresh_after_refusal().await;
+            }
             if reply.external
                 && let Some(frame) = reply.post_frame.take()
             {

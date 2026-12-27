@@ -1,4 +1,4 @@
-//! The application, three panels and their views stay on the main run loop.
+//! The application, four panels and their views stay on the main run loop.
 use super::*;
 use crate::desktop::macos::{
     HUD, Hud, capture_capabilities, marker,
@@ -64,6 +64,66 @@ unsafe extern "C" {
     );
     fn flydive_input_anchor(window: Id, local: CGRect);
     fn flydive_input_focus(window: Id, editing: bool, discard: bool) -> bool;
+}
+
+type AnswerCallback = unsafe extern "C" fn(*const c_void, u32);
+unsafe extern "C" {
+    fn flydive_answer_install(window: Id, context: *const c_void, send: AnswerCallback);
+    fn flydive_answer_measure(
+        bytes: *const u8,
+        length: usize,
+        width: f64,
+        used_width: *mut f64,
+        used_height: *mut f64,
+    );
+    fn flydive_answer_set(
+        window: Id,
+        face: Id,
+        bytes: *const u8,
+        length: usize,
+        body: CGRect,
+        copy: CGRect,
+        close: CGRect,
+    );
+    fn flydive_answer_copy(bytes: *const u8, length: usize) -> bool;
+}
+
+unsafe extern "C" fn answer_event(context: *const c_void, button: u32) {
+    // Matches the button codes in answer.m. Windows owns the context for as
+    // long as the label's view exists.
+    let clicks = unsafe { &*context.cast::<RefCell<Vec<UiInput>>>() };
+    clicks.borrow_mut().push(match button {
+        1 => UiInput::AnswerCopy,
+        _ => UiInput::AnswerClose,
+    });
+}
+
+/// Size in pixels of text wrapped the way the label shows it.
+pub(super) fn answer_size(text: &str, scale: f32, width: u32) -> (u32, u32) {
+    let scale = f64::from(scale);
+    let (mut w, mut h) = (0., 0.);
+    unsafe {
+        flydive_answer_measure(
+            text.as_ptr(),
+            text.len(),
+            f64::from(width) / scale,
+            &mut w,
+            &mut h,
+        );
+    }
+    // One spare point keeps rounding from wrapping the widest line again.
+    (
+        (((w + 1.) * scale).ceil() as u32).min(width),
+        (h * scale).ceil() as u32,
+    )
+}
+
+pub(super) fn copy_text(text: &str) -> ResultOf<()> {
+    if unsafe { flydive_answer_copy(text.as_ptr(), text.len()) } {
+        Ok(())
+    } else {
+        Err(OverlayError::Backend("NSPasteboard".into()))
+    }
 }
 
 fn sync_document(window: Id, editor: &Editor) {
@@ -264,6 +324,7 @@ impl Application {
             }
             if let Some(w) = windows {
                 w.events.append(&mut w.editor.borrow_mut().events);
+                w.events.append(&mut w.label.clicks.borrow_mut());
                 w.sync_hover(crate::desktop::macos::current_pointer());
                 if w.visible && w.editing && msg!(w.pill.window.0, c"isKeyWindow", ObjcBool) == NO {
                     w.blur(false);
@@ -667,7 +728,103 @@ impl Panel {
         u32::try_from(unsafe { msg!(self.0, c"windowNumber", isize) }).unwrap_or_default()
     }
 }
+/// The answer in its own small window, so its text is real text and only its
+/// own area takes the mouse.
+struct Label {
+    window: Panel,
+    clicks: Rc<RefCell<Vec<UiInput>>>,
+    /// Where it is in Quartz points. None while there is no answer to show.
+    bounds: Option<CGRect>,
+    ordered: bool,
+    interactive: bool,
+}
+
+impl Label {
+    fn new() -> Result<Self, OverlayError> {
+        // Selecting text needs a panel that can take the keyboard.
+        let window = Panel::new(false, true)?;
+        let clicks = Rc::new(RefCell::new(vec![]));
+        unsafe {
+            flydive_answer_install(window.0, Rc::as_ptr(&clicks).cast(), answer_event);
+        }
+        Ok(Self {
+            window,
+            clicks,
+            bounds: None,
+            ordered: false,
+            interactive: false,
+        })
+    }
+
+    fn place(&mut self, label: &AnswerFrame) -> Result<(), OverlayError> {
+        let Display {
+            screen,
+            full,
+            scale,
+            ..
+        } = label.display;
+        let b = label.bounds;
+        let points = |r: Rect| {
+            rect(
+                f64::from(r.x) / scale,
+                f64::from(r.y) / scale,
+                f64::from(r.width) / scale,
+                f64::from(r.height) / scale,
+            )
+        };
+        let local = Rect { x: 0, y: 0, ..b };
+        let size = points(local).size;
+        let frame = rect(
+            full.origin.x + f64::from(b.x - screen.pixels.x) / scale,
+            full.origin.y + full.size.height
+                - f64::from(b.y - screen.pixels.y) / scale
+                - size.height,
+            size.width,
+            size.height,
+        );
+        let face = Bitmap::new(local, points(local))?;
+        face.upload(local, &label.face)?;
+        let [body, copy, close] = label.parts.map(points);
+        unsafe {
+            msg!(self.window.0, c"setFrame:display:", (), CGRect => frame, ObjcBool => NO);
+            flydive_answer_set(
+                self.window.0,
+                face.view,
+                label.text.as_ptr(),
+                label.text.len(),
+                body,
+                copy,
+                close,
+            );
+            msg!(self.window.0, c"setIgnoresMouseEvents:", (),
+                ObjcBool => if label.interactive { NO } else { YES });
+            msg!(self.window.0, c"display", ());
+        }
+        self.interactive = label.interactive;
+        self.bounds = Some(rect(
+            frame.origin.x,
+            appkit_geometry::flip_y(label.primary_height, frame.origin.y, frame.size.height),
+            frame.size.width,
+            frame.size.height,
+        ));
+        Ok(())
+    }
+
+    fn has_keyboard(&self) -> bool {
+        unsafe { msg!(self.window.0, c"isKeyWindow", ObjcBool) != NO }
+    }
+
+    fn order(&mut self, show: bool) {
+        let show = show && self.bounds.is_some();
+        if self.ordered != show {
+            self.window.order(show);
+            self.ordered = show;
+        }
+    }
+}
+
 pub(super) struct Windows {
+    label: Label,
     canvas: Panel,
     tiles: Vec<Bitmap>,
     pill: Surface,
@@ -692,6 +849,7 @@ impl Windows {
             flydive_input_install(pill.window.0, Rc::as_ptr(&editor).cast(), input_event);
         }
         Ok(Self {
+            label: Label::new()?,
             canvas: Panel::new(true, false)?,
             tiles: vec![],
             pill,
@@ -856,10 +1014,20 @@ impl Windows {
             } else {
                 0
             },
+            if self.label.ordered {
+                self.label.window.id()
+            } else {
+                0
+            },
         ];
         HUD.lock().unwrap().publish(Some(Hud {
             ids,
-            ids_complete: valid_hud(ids, self.pill.ordered, self.panel.ordered),
+            ids_complete: valid_hud(
+                ids,
+                self.pill.ordered,
+                self.panel.ordered,
+                self.label.ordered,
+            ),
             pill: self.pill.interactive_cg(self.pointer.region),
             trusted_pill: self.face == FaceKind::Trusted
                 && self.pill.ordered
@@ -874,8 +1042,38 @@ impl Windows {
             },
             pill_ignoring: self.pill.ignoring && !(self.panel.ordered && self.panel.ignoring),
             panel: self.panel.interactive_cg(self.panel.input.map(|s| s.rect)),
+            label: self
+                .label
+                .bounds
+                .filter(|_| self.label.ordered && self.label.interactive),
+            label_ignoring: !self.label.interactive,
         }));
     }
+    pub(super) fn show_answer(&mut self, label: &AnswerFrame) -> ResultOf<()> {
+        // Keys that FlyDive sends must reach the program in front, so the
+        // label gives up the keyboard before a command runs.
+        if !label.interactive && self.label.has_keyboard() {
+            self.label.order(false);
+        }
+        self.label.place(label)?;
+        if self.visible {
+            if !self.label.ordered {
+                HUD.lock().unwrap().begin_show();
+                self.label.order(true);
+            }
+            self.publish();
+        }
+        Ok(())
+    }
+
+    pub(super) fn hide_answer(&mut self) {
+        self.label.bounds = None;
+        self.label.order(false);
+        if self.visible {
+            self.publish();
+        }
+    }
+
     pub(super) fn confirm_pill_visible(&mut self) -> ResultOf<()> {
         unsafe {
             let window = self.pill.window.0;
@@ -898,6 +1096,7 @@ impl Windows {
         self.canvas.order(visible);
         self.pill.order(visible);
         self.panel.order(visible);
+        self.label.order(visible);
         if visible {
             self.publish();
             if self.editing {

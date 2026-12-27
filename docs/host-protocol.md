@@ -45,10 +45,12 @@ Mutations (`BeginTurn`, `TakeCommand`, `Annotate`, `Act`, `Release`, `Finish`) c
 
 ## 4. `RefusalCode` and `PolicyDecision`
 
+A failed or aborted `act` result carries the code as `reason`. For codes a model can respond to, `advice` adds a few sentences on what to do next. Match on `reason`; the wording of `advice` may change. Two results carry the code elsewhere: `confirmation_unavailable` is in `code`, beside a readable `reason`, and an MCP request refused before it ran has it in `state.refused`.
+
 Exact `RefusalCode` values (`snake_case`):
 
-- Admission & review: `confirmation_unavailable`, `input_unavailable`, `intervention_unavailable`, `protected_entry`, `entry_evidence_required`
-- Freshness & preflight: `stale_target`, `stale_context`, `observation_expired`, `stream_stalled`, `preflight_unavailable`
+- Admission & review: `confirmation_unavailable`, `input_unavailable`, `intervention_unavailable`, `protected_entry`, `entry_evidence_required`, `elevated_window`
+- Freshness & preflight: `stale_target`, `stale_context`, `observation_expired`, `stream_stalled`, `preflight_unavailable`, `outside_window`
 - Policy & adapters: `policy_denied`, `policy_unavailable`, `surface_revoked`, `adapter_unavailable`, `helper_containment_unavailable`
 - Protocol & delivery: `idempotency_conflict`, `result_unavailable`, `frame_delivery_unavailable`, `frame_delivery_timeout`
 
