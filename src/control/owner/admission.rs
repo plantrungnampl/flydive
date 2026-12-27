@@ -264,17 +264,14 @@ impl SafetyAdmission {
         }
         let mut accepts_loss = false;
         if gate::protected_entry(update) {
-            // Together, so that typing waits for one lookup only.
-            let (entry, dialog) =
-                tokio::join!(work.wait(work.desktop.text_entry_evidence()), async {
-                    if gate::typed(update).is_some() {
-                        work.loss_dialog().await
-                    } else {
-                        Ok(None)
-                    }
-                });
-            work.entry = Some(entry?);
-            accepts_loss = dialog?.is_some_and(|dialog| gate::typing_accepts(update, &dialog));
+            // One after the other: the program must answer the password check
+            // within its short limit, and a second lookup would slow it down.
+            work.entry = Some(work.wait(work.desktop.text_entry_evidence()).await?);
+            accepts_loss = gate::typed(update).is_some()
+                && work
+                    .loss_dialog()
+                    .await?
+                    .is_some_and(|dialog| gate::typing_accepts(update, &dialog));
         } else if gate::accepting_query(update) {
             accepts_loss = work.loss_dialog().await?.is_some();
         }
