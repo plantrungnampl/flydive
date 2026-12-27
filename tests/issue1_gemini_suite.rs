@@ -715,6 +715,14 @@ async fn duplex_with_adapter(
     listener: &TcpListener,
     brain: Arc<dyn Brain>,
 ) -> (Arc<support::Harness>, ControlHandle, Socket) {
+    duplex_with_verify(listener, brain, None).await
+}
+
+async fn duplex_with_verify(
+    listener: &TcpListener,
+    brain: Arc<dyn Brain>,
+    verify: Option<Arc<dyn flydive::models::Verify>>,
+) -> (Arc<support::Harness>, ControlHandle, Socket) {
     let io = Arc::new(support::Harness::default());
     let passthrough = ProfileConfig {
         adapter: "passthrough".into(),
@@ -738,7 +746,7 @@ async fn duplex_with_adapter(
             brain,
             speech: speech::build(&passthrough, None).unwrap(),
             motor: io.clone(),
-            verify: io.clone(),
+            verify: verify.unwrap_or_else(|| io.clone()),
             capabilities: ModelCapabilities {
                 speech_input: true,
                 brain_audio_input: true,
@@ -953,6 +961,48 @@ async fn live_tool_response_waits_for_the_clean_post_action_image() {
             .await
             .is_err()
     );
+}
+
+struct Unsure;
+impl flydive::models::Verify for Unsure {
+    fn assess(
+        &self,
+        _: Ctx,
+        _: flydive::models::Check,
+    ) -> futures::future::BoxFuture<'static, Result<flydive::models::Verdict, ModelError>> {
+        Box::pin(async {
+            Ok(flydive::models::Verdict::Uncertain {
+                reason: "no visible change".into(),
+            })
+        })
+    }
+}
+
+/// An unconfirmed step makes the owner capture once more before it answers.
+/// The model must get that screen, not wait for the frame it replaced, and its
+/// next click must not be refused as based on an older screenshot.
+#[tokio::test]
+async fn an_unconfirmed_step_leaves_gemini_with_the_current_screen() {
+    let (listener, brain) = adapter().await;
+    let (_io, owner, mut ws) = duplex_with_verify(&listener, brain, Some(Arc::new(Unsure))).await;
+    for id in ["first", "second"] {
+        send(
+            &mut ws,
+            json!({"toolCall":{"functionCalls":[{
+                "id":id,"name":"click","args":{"target":{"point":{"x":0.2,"y":0.4}},"count":1}
+            }]}}),
+        )
+        .await;
+        // The screen did not change, so no second upload is due.
+        let packet = receive(&mut ws).await;
+        let tool = &packet["toolResponse"]["functionResponses"][0];
+        assert_eq!(tool["id"], id, "{packet}");
+        let result = &tool["response"]["result"];
+        assert_eq!(result["status"], "verified", "{result}");
+        assert!(result["verdict"]["uncertain"].is_object(), "{result}");
+        assert!(result.get("frame_delivery").is_none(), "{result}");
+    }
+    owner.stop().await.unwrap();
 }
 
 #[tokio::test]

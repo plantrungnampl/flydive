@@ -373,7 +373,9 @@ impl PostAction {
 
     fn accepts(&self, observation: &Observation) -> bool {
         match *self {
-            Self::Verified(id) => observation.observation_id == id,
+            // After an unconfirmed step the owner captures once more, and only
+            // that newer frame arrives.
+            Self::Verified(id) => observation.observation_id >= id,
             Self::After { before, completed } => {
                 Some(observation.observation_id) != before
                     && completed.is_none_or(|at| observation.captured_at >= at)
