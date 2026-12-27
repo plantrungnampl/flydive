@@ -7,12 +7,12 @@ Latest release manifest: https://plantrungnampl.github.io/flydive/latest.json (n
 Toolchain: Rust 1.89+, edition 2024, 389 packages in Cargo.lock (zero analytics or telemetry SDKs).
 
 ## Summary
-FlyDive is a single-binary native Rust desktop control engine for Linux (X11 and Wayland), macOS (Apple Silicon and Intel), and Windows x64. Stripped fat-LTO release builds measure 13.486 MiB (macOS ARM64), 14.410 MiB (Windows x64 gnu), 15.343 MiB (Linux x86_64 no-default-features), 16.350 MiB (Linux default), and 17.041 MiB (Linux wayland), all under a 21 MiB (22,020,096 B) ceiling.
+FlyDive is a single-binary native Rust desktop control engine for Linux (X11 and Wayland), macOS (Apple Silicon and Intel), and Windows x64. The Windows x64 (MSVC) release build measures 17.87 MiB; the release workflow rejects binaries over 21 MiB (22,020,096 B).
 
 ## Native Rust Daemon vs Electron / Script Shells
-- Binary footprint: 13.5-17.0 MiB stripped native Rust binary vs 150-300+ MiB bundled browser runtimes.
-- Cold CLI overhead: 1.05 ms wall time / 6.2 MiB peak RSS vs multi-process Chromium startup.
-- Capture and takeover path: direct OS APIs (5.74 ms X11 capture, 5.57-10.63 ms macOS M4 takeover, 2.57 ms Win10 QMP Esc).
+- Binary footprint: 17.87 MiB native Rust binary on Windows x64 vs a bundled browser and runtime.
+- CLI startup: 13.86 ms median for `flydive --version` on Windows CI vs multi-process Chromium startup.
+- Capture and takeover path: direct OS APIs, no browser layer in between.
 - Local confirmation boundary: OS overlay gate unreachable from any MCP tool or model call.
 - Coding agent workflow: non-destructive `flydive connect` / `disconnect` across 6 hosts without replacing existing chat or editor tools.
 
@@ -32,22 +32,11 @@ Or install directly:
 ## Routing and Models
 5 independent roles with ordinary defaults: `speech = disabled`, `brain = disabled`, `decide = local`, `motor = direct`, `verify = os`. Zero CUDA required by default. Supported providers include DeepSeek, Google Gemini (`gemini-http`, `gemini-live`), Qwen Omni Realtime, Anthropic, OpenAI-compatible HTTP/Responses/Realtime/Decisions/Transcribe, Ollama, vLLM, SGLang, Seppia, Strata, llama.cpp, opencode SystemOne, local Whisper, optional CUDA workers (`Dexter-1-0.8B`, `VLX-Decide-1.0-2B`, `strands-decider-E2B`), and aggregate gateway.
 
-## Measured Benchmarks
-- Linux X11 focus check (`verify_os`): 2.3 us p50 (0.0023 ms, 0 VRAM, 0 tokens).
-- Linux X11 1080p MIT-SHM capture (i9-14900KF + RTX 4090): 5.74 ms p50 / 8.71 ms p95.
-- Isolated 20-step GUI loop (`os_gui_20`): 49.32 ms / step (~20 actions/sec).
-- Linux X11 Stop / Cancel acknowledgement (Chrome + Excalidraw 1440x900): 10.74 ms Stop / 15.89 ms Cancel.
-- Linux X11 XKB layout-switch hold release: 48.15 us.
-- macOS Apple M4 hardware takeover release (5 cases): 5.57-10.63 ms p50.
-- macOS Apple M4 (27.0) QuartzEventTap release during permanent AX hang: 5.613708 ms (synthetic tap).
-- Windows 10 LTSC KVM QMP HID Escape release: 2.56667 ms.
-- Windows 10 LTSC KVM UIA helper: 69.09 ms FocusedEntry / 72.53 ms Snapshot (11.57 MiB peak WS).
-- Windows 10 cold daemon start from TUI: ~872 ms.
-- Linux Wayland KWin ScreenShot2 capture reference: 21.24 ms median (Sway live scale 1.0 <-> 1.5).
-- Dexter-1-0.8B (RTX 4090, 3,082 MiB peak VRAM): 40.97 ms cold, 24.83 ms cached (-39.4%, ~40 steps/s).
-- VLX-Decide-1.0-2B (RTX 4090, 5,700 MiB peak VRAM): 403.71 ms p50 (12/12 verdict accuracy).
-- Decider 46-case fixture (RTX 4090): LiquidAI/d1-2B 41/46 (9.5 ms text / 111.3 ms vision), StrandsAgents/strands-decider-E2B 40/46 (48.7 / 135.0 ms), omlab/VLX-Decide-1.0-2B 38/46 (36.6 / 171.7 ms).
-- Cloud baselines: deepseek-chat 1,358.83 ms p50 TTFT (fast) / 1,489.22 ms (thinking=true, low); models/gemini-4-live 1,622.71 ms setup / 2,426.12 ms first audio (text), 1,281.46 ms / 2,983.55 ms (speech).
+## Measurements on FlyDive
+- Windows x64 (MSVC) release binary, Windows CI: 17.87 MiB (18,742,272 bytes).
+- `flydive --version`, 20 fresh processes, warm filesystem, Windows CI: 13.86 ms median / 16.14 ms p95, no failures.
+- Source run: https://github.com/plantrungnampl/flydive/actions/runs/51971509721
+- Not measured yet: screen capture, takeover release, daemon start, Linux and macOS builds, model latency, and any comparison with OpenAI Skydive.
 
 ## Privacy and Security Boundaries
 Three separate statements:

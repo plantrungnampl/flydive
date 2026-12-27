@@ -3,24 +3,24 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Inside FlyDive | Architecture and 4-Platform Benchmarks</title>
-  <meta name="description" content="Single-binary Rust design, 4 OS backends, execution pipeline, binary sizes (13.5-17.0 MiB), and measured X11, Wayland, macOS M4, and Windows timings.">
+  <title>Inside FlyDive | Architecture and Measurements</title>
+  <meta name="description" content="Single-binary Rust design, 4 OS backends, execution pipeline, and what has been measured on FlyDive builds so far.">
   <link rel="canonical" href="https://plantrungnampl.github.io/flydive/inside-flydive/">
   <link rel="icon" type="image/png" href="../assets/favicon.png">
   <link rel="alternate" type="text/plain" href="https://plantrungnampl.github.io/flydive/llms.txt" title="FlyDive LLM Context">
   <link rel="alternate" type="text/plain" href="https://plantrungnampl.github.io/flydive/llms-full.txt" title="FlyDive Full LLM Context">
   <link rel="stylesheet" href="../assets/fonts/fonts.css">
   <link rel="stylesheet" href="../styles.css">
-  <meta property="og:title" content="Inside FlyDive | Architecture and 4-Platform Benchmarks">
-  <meta property="og:description" content="Single-binary Rust design, 4 OS backends, execution pipeline, binary sizes (13.5-17.0 MiB), and measured X11, Wayland, macOS M4, and Windows timings.">
+  <meta property="og:title" content="Inside FlyDive | Architecture and Measurements">
+  <meta property="og:description" content="Single-binary Rust design, 4 OS backends, execution pipeline, and what has been measured on FlyDive builds so far.">
   <meta property="og:type" content="article">
   <meta property="og:url" content="https://plantrungnampl.github.io/flydive/inside-flydive/">
   <meta property="og:image" content="https://plantrungnampl.github.io/flydive/assets/og.png">
   <meta property="og:image:width" content="1280">
   <meta property="og:image:height" content="640">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="Inside FlyDive | Architecture and 4-Platform Benchmarks">
-  <meta name="twitter:description" content="Single-binary Rust design, 4 OS backends, execution pipeline, binary sizes (13.5-17.0 MiB), and measured X11, Wayland, macOS M4, and Windows timings.">
+  <meta name="twitter:title" content="Inside FlyDive | Architecture and Measurements">
+  <meta name="twitter:description" content="Single-binary Rust design, 4 OS backends, execution pipeline, and what has been measured on FlyDive builds so far.">
   <meta name="twitter:image" content="https://plantrungnampl.github.io/flydive/assets/og.png">
   <script type="application/ld+json">
 {
@@ -28,7 +28,7 @@
   "@graph": [
     {
       "@type": "Article",
-      "headline": "Inside FlyDive: Architecture and Measured Latency",
+      "headline": "Inside FlyDive: Architecture and Measurements",
       "description": "How FlyDive executes desktop observation, routing, confirmation, and hold release in a single native Rust binary.",
       "datePublished": "2026-12-23",
       "dateModified": "2026-12-23",
@@ -56,7 +56,7 @@
         {
           "@type": "ListItem",
           "position": 2,
-          "name": "Inside FlyDive: Architecture and Measured Latency",
+          "name": "Inside FlyDive: Architecture and Measurements",
           "item": "https://plantrungnampl.github.io/flydive/inside-flydive/"
         }
       ]
@@ -80,12 +80,11 @@
   </header>
 
   <main>
-    <aside class="wrap callout" role="note"><strong>Benchmark provenance:</strong> Numeric measurements on this page are historical DeskDive upstream reference data, not independently measured FlyDive results.</aside>
     <section class="page-hero">
       <div class="wrap">
         <div class="breadcrumb"><a href="../">FlyDive</a> / Inside FlyDive</div>
-        <h1 class="page-title">Inside FlyDive: where every millisecond goes</h1>
-        <p class="page-lead">How a single 13.5-17.0 MiB Rust binary keeps observation, policy gating, and hold release fast across Linux X11, Wayland, macOS, and Windows without bundled runtimes or mandatory CUDA.</p>
+        <h1 class="page-title">Inside FlyDive: architecture and measurements</h1>
+        <p class="page-lead">How a single native Rust binary keeps observation, policy gating, and hold release fast across Linux X11, Wayland, macOS, and Windows without bundled runtimes or mandatory CUDA.</p>
       </div>
     </section>
 
@@ -122,9 +121,9 @@
                 <tr><th>Engineering dimension</th><th>Native single Rust binary (FlyDive)</th><th>Electron / script desktop shells</th></tr>
               </thead>
               <tbody>
-                <tr><td><strong>Binary footprint</strong></td><td><strong>13.5-17.0 MiB</strong> stripped (&lt;= 21 MiB ceiling)</td><td>150-300+ MiB bundled browser and runtime</td></tr>
-                <tr><td><strong>Cold CLI overhead</strong></td><td><strong>1.05 ms</strong> wall time, <strong>6.2 MiB</strong> peak RSS</td><td>Multi-process Chromium startup and idle RAM</td></tr>
-                <tr><td><strong>Capture and takeover path</strong></td><td>Direct OS APIs (<code>5.74 ms</code> X11 capture, <code>&lt;10 ms</code> takeover release)</td><td>Layered IPC bridges and garbage-collected timers</td></tr>
+                <tr><td><strong>Binary footprint</strong></td><td><strong>17.87 MiB</strong> on Windows x64 (release limit 21 MiB)</td><td>Bundled browser and runtime</td></tr>
+                <tr><td><strong>CLI startup</strong></td><td><strong>13.86 ms</strong> median for <code>flydive --version</code> on Windows CI</td><td>Multi-process Chromium startup and idle RAM</td></tr>
+                <tr><td><strong>Capture and takeover path</strong></td><td>Direct OS APIs, no browser layer in between</td><td>Layered IPC bridges and garbage-collected timers</td></tr>
                 <tr><td><strong>Local confirmation boundary</strong></td><td>OS overlay gate unreachable from any MCP tool or model call</td><td>Often shares process or renderer context with automation loop</td></tr>
                 <tr><td><strong>Coding agent workflow</strong></td><td>Non-destructive <code>flydive connect</code> / <code>disconnect</code> for 6 hosts</td><td>Replaces your existing chat or editor interface</td></tr>
               </tbody>
@@ -133,69 +132,25 @@
         </div>
 
         <div class="article-section">
-          <h2>Binary sizes (v0.5.0 fat-LTO stripped, &lt;= 21 MiB ceiling)</h2>
+          <h2>What has been measured on FlyDive</h2>
           <div class="table-wrap">
             <table>
               <thead>
-                <tr><th>Target</th><th>Bytes</th><th>MiB</th><th>Notes</th></tr>
+                <tr><th>Measurement</th><th>Platform</th><th>Result</th><th>Scope</th></tr>
               </thead>
               <tbody>
-                <tr><td><strong>macOS Apple Silicon</strong> (<code>aarch64-apple-darwin</code>)</td><td>14,140,840</td><td>13.486</td><td>7.514 MiB headroom below ceiling</td></tr>
-                <tr><td><strong>Windows x64</strong> (<code>x86_64-pc-windows-gnu</code>)</td><td>15,110,144</td><td>14.410</td><td>MSVC CI target shares 22,020,096 B ceiling</td></tr>
-                <tr><td><strong>Linux x86_64</strong> (<code>--no-default-features</code>)</td><td>16,088,144</td><td>15.343</td><td>Zero D-Bus crates</td></tr>
-                <tr><td><strong>Linux x86_64</strong> (<code>default</code>)</td><td>17,144,432</td><td>16.350</td><td>X11 + AT-SPI2</td></tr>
-                <tr><td><strong>Linux x86_64</strong> (<code>--features wayland</code>)</td><td>17,868,840</td><td>17.041</td><td>Official Linux release archive configuration</td></tr>
+                <tr><td>Release binary size</td><td>Windows x64 (MSVC), Windows CI</td><td><strong>17.87 MiB</strong> (18,742,272 bytes)</td><td>Fat LTO, stripped; release limit 22,020,096 bytes</td></tr>
+                <tr><td><code>flydive --version</code></td><td>Windows CI, 4 logical CPUs</td><td><strong>13.86 ms</strong> median / <strong>16.14 ms</strong> p95</td><td>20 fresh processes, warm filesystem, no failures</td></tr>
               </tbody>
             </table>
           </div>
-        </div>
-
-        <div class="article-section">
-          <h2>Measured runtime latency vs startup overhead</h2>
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr><th>Operation</th><th>Platform</th><th>Result</th><th>Scope</th></tr>
-              </thead>
-              <tbody>
-                <tr><td>OS focus check (<code>FocusChanged</code>)</td><td>Linux X11</td><td><strong>2.3 us p50</strong> (0.0023 ms)</td><td>Zero VRAM, zero tokens</td></tr>
-                <tr><td>1080p capture (<code>MIT-SHM</code>)</td><td>Linux X11, i9-14900KF + RTX 4090</td><td><strong>5.74 ms p50</strong> / 8.71 ms p95</td><td>Live desktop (n=20)</td></tr>
-                <tr><td>Isolated 20-step GUI loop (<code>os_gui_20</code>)</td><td>Linux X11</td><td><strong>49.32 ms / step</strong> (~20 actions/sec)</td><td>Capture + OS action + verify cycle</td></tr>
-                <tr><td>X11 Stop / Cancel acknowledgement</td><td>Linux X11, Chrome + Excalidraw</td><td><strong>10.74 ms</strong> Stop / <strong>15.89 ms</strong> Cancel</td><td>1440x900 live session (284 frames)</td></tr>
-                <tr><td>XKB layout-switch hold release</td><td>Linux X11</td><td><strong>48.15 us</strong></td><td><code>native_linux_suite --features wayland</code></td></tr>
-                <tr><td>Hardware takeover release (5 cases)</td><td>Apple M4 macOS</td><td><strong>5.57-10.63 ms p50</strong></td><td>Reference baseline</td></tr>
-                <tr><td><code>QuartzEventTap</code> release</td><td>macOS 27.0, Apple M4</td><td><strong>5.61 ms</strong></td><td>Synthetic tap during permanent AX hang</td></tr>
-                <tr><td>QMP HID Escape release</td><td>Windows 10 LTSC KVM</td><td><strong>2.57 ms</strong></td><td>During drag, modifier, and wait</td></tr>
-                <tr><td>KWin <code>ScreenShot2</code> capture</td><td>Virtual KWin Wayland</td><td><strong>21.24 ms median</strong></td><td>Sway live scale <code>1.0 &lt;-&gt; 1.5</code></td></tr>
-                <tr><td><code>flydive --version</code></td><td>Linux (<code>wayland</code>)</td><td><strong>1.05 ms</strong> / 6,236 KB RSS</td><td>Cold CLI start</td></tr>
-                <tr><td>UIA helper (<code>FocusedEntry</code> / <code>Snapshot</code>)</td><td>Windows 10 LTSC KVM</td><td><strong>69.09 / 72.53 ms</strong></td><td>27-node Notepad, 11.57 MiB peak WS</td></tr>
-                <tr><td>Windows 10 daemon start from TUI</td><td>Windows 10</td><td><strong>~872 ms</strong></td><td>Cold daemon startup</td></tr>
-                <tr><td><code>Dexter-1-0.8B</code> pointer step</td><td>RTX 4090 (3,082 MiB peak VRAM)</td><td><strong>24.83 ms</strong> cached (~40 steps/s)</td><td>Cold 40.97 ms (-39.4% cached)</td></tr>
-                <tr><td><code>VLX-Decide-1.0-2B</code> verifier</td><td>RTX 4090 (5,700 MiB peak VRAM)</td><td><strong>403.71 ms p50</strong></td><td>12/12 verdict accuracy, fallback only</td></tr>
-                <tr><td>Cloud planner (<code>deepseek-chat</code>, n=5)</td><td>API sessions</td><td><strong>1,358.83 ms p50</strong> TTFT (fast)</td><td>1,489.22 ms (thinking=true, low)</td></tr>
-                <tr><td>Cloud live voice (<code>gemini-4-live</code>)</td><td>16 kHz in / 24 kHz out WS</td><td><strong>1,622.71 ms</strong> setup / 2,426.12 ms audio</td><td>Speech: 1,281.46 ms / 2,983.55 ms</td></tr>
-              </tbody>
-            </table>
-          </div>
-          <h3>Decider comparison (RTX 4090, 46-case fixture)</h3>
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr><th>Model</th><th>Accuracy</th><th>Text latency</th><th>Vision latency</th></tr>
-              </thead>
-              <tbody>
-                <tr><td><code>LiquidAI/d1-2B</code></td><td><strong>41/46</strong></td><td>9.5 ms</td><td>111.3 ms</td></tr>
-                <tr><td><code>StrandsAgents/strands-decider-E2B</code></td><td><strong>40/46</strong></td><td>48.7 ms</td><td>135.0 ms</td></tr>
-                <tr><td><code>omlab/VLX-Decide-1.0-2B</code></td><td><strong>38/46</strong></td><td>36.6 ms</td><td>171.7 ms</td></tr>
-              </tbody>
-            </table>
-          </div>
+          <p>These figures cover the command line only. Screen capture, takeover release, daemon start, Linux and macOS builds, and model latency have not been measured on FlyDive yet. See the <a href="https://github.com/plantrungnampl/flydive/blob/main/docs/demo-and-benchmarks.md">raw data and method</a> and the <a href="https://github.com/plantrungnampl/flydive/actions/runs/51971509721">source run</a>.</p>
           <div class="callout">
             <strong>Still hardware-gated</strong>
             <p>Wayland native input actuation, trusted Wayland confirmation, physical <code>evdev</code> takeover measurements, macOS physical USB HID (<code>pid == 0</code>), and positive Windows <code>WDA_EXCLUDEFROMCAPTURE</code> readback on non-virtual GPUs remain open for hardware verification.</p>
           </div>
           <div class="cta-strip">
-            <a class="btn btn-primary" href="https://github.com/plantrungnampl/flydive/blob/main/docs/benchmarks.md">Read docs/benchmarks.md</a>
+            <a class="btn btn-primary" href="https://github.com/plantrungnampl/flydive/blob/main/docs/demo-and-benchmarks.md">Read the measurement plan</a>
             <a class="btn btn-secondary" href="../what-leaves-your-computer/">Privacy &amp; Security guide</a>
           </div>
         </div>

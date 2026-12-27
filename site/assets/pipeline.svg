@@ -13,7 +13,7 @@
     <!-- Node 1: Capture -->
     <rect x="36" y="42" width="184" height="66" rx="8" fill="#11141B" stroke="#5BA4CF" stroke-width="1.5"/>
     <text x="128" y="69" text-anchor="middle" fill="#F3F5F8" font-size="14" font-weight="500">Capture</text>
-    <text x="128" y="92" text-anchor="middle" fill="#5BA4CF" font-size="12">5.74 ms p50 (X11)</text>
+    <text x="128" y="92" text-anchor="middle" fill="#5BA4CF" font-size="12">Direct OS APIs</text>
 
     <!-- Connector 1-2 -->
     <line x1="220" y1="75" x2="262" y2="75" stroke="#6E778B" stroke-width="1.5" marker-end="url(#arrow-muted)"/>
@@ -42,9 +42,9 @@
     <!-- Interrupt cutoff branch from Policy & Confirm -->
     <path d="M 552 108 L 552 156 L 578 156" stroke="#E05A33" stroke-width="1.5" stroke-dasharray="4 4" marker-end="url(#arrow-ember)"/>
     <rect x="584" y="134" width="340" height="44" rx="7" fill="#2A1713" stroke="#E05A33" stroke-width="1.25"/>
-    <text x="754" y="161" text-anchor="middle" fill="#FFD5C9" font-size="12" font-weight="500">Physical input / Esc x2 -&gt; &lt;100 ms release</text>
+    <text x="754" y="161" text-anchor="middle" fill="#FFD5C9" font-size="12" font-weight="500">Physical input / Esc x2 -&gt; release input</text>
 
     <!-- Side note under Capture -->
-    <text x="36" y="161" fill="#9AA3B5" font-size="11.5">OS focus check: 2.3 us p50 (0 VRAM, 0 tokens)</text>
+    <text x="36" y="161" fill="#9AA3B5" font-size="11.5">OS focus check: local, 0 VRAM, 0 tokens</text>
   </g>
 </svg>
