@@ -240,19 +240,17 @@ pub enum MouseInput {
     Messages,
     /// It ignores them, but UI Automation can press its controls.
     Automation,
-    /// The same for the taskbar and Start, which are never the active window.
-    Shell,
     /// Only the system pointer works.
     System,
 }
 
 /// Decide by window class. An unknown class is an ordinary Win32 window.
 pub fn mouse_input(hit: &str, root: &str) -> MouseInput {
-    if matches!(root, "Shell_TrayWnd" | "Shell_SecondaryTrayWnd") {
-        return MouseInput::Shell;
-    }
-    // Game engines read the device or the system pointer.
-    if matches!(hit, "UnityWndClass" | "UnrealWindow" | "SDL_app") {
+    // The Windows 11 taskbar ignores messages, and it left every UI Automation
+    // press unconfirmed. Game engines read the device or the system pointer.
+    if matches!(root, "Shell_TrayWnd" | "Shell_SecondaryTrayWnd")
+        || matches!(hit, "UnityWndClass" | "UnrealWindow" | "SDL_app")
+    {
         return MouseInput::System;
     }
     let automation = [

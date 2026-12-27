@@ -32,8 +32,8 @@ With `[control] pointer = "virtual"` (the default), FlyDive clicks without movin
 How a click reaches a program depends on the class of the window under it:
 
 - **Most programs** (Chrome, Edge, Firefox, Electron, Win32 and Windows Forms programs, File Explorer's file list, menus) get mouse messages in their queue.
-- **WPF, WinUI, UWP, the taskbar and Start** ignore such messages. A single left click on a button, link, menu item, check box, radio button, tab, combo box or list item goes through UI Automation in the supervised helper instead.
-- **Everything else borrows your pointer** for one press and puts it back about `80 ms` later: other clicks and scrolling in the programs of the second group, drags outside browsers, Electron and plain text fields, title bar drags, scroll bars, disabled windows, and Unity, Unreal and SDL games. If you move the mouse meanwhile, it stays where you moved it.
+- **WPF, WinUI, UWP and Start** ignore such messages. A single left click on a button, link, menu item, check box, radio button, tab, combo box or list item goes through UI Automation in the supervised helper instead.
+- **Everything else borrows your pointer** for one press and puts it back about `80 ms` later: other clicks and scrolling in the programs of the second group, every click on the taskbar, drags outside browsers, Electron and plain text fields, title bar drags, scroll bars, disabled windows, and Unity, Unreal and SDL games. If you move the mouse meanwhile, it stays where you moved it.
 
 Limits:
 

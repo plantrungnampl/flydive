@@ -1578,6 +1578,7 @@ fn failed_actions_are_explained_without_their_content() {
             ("text", "desktop_error"),
             ("click", "not_confirmed"),
             ("semantic_action", "invalid_request"),
+            ("key", "press_unconfirmed"),
             ("click", "stale_observation"),
         ]
         .map(|(a, r)| (a.to_owned(), r.to_owned()));
@@ -1600,12 +1601,18 @@ fn failed_actions_are_explained_without_their_content() {
                 target: PRIVATE.into(),
                 expected_effect: PRIVATE.into(),
             },
+            Update::Ready(Action::Key {
+                chord: vec!["Tab".into()],
+            }),
         ] {
             let io = Arc::new(support::Harness::default());
-            if matches!(update, Update::Ready(Action::Text(_))) {
-                *io.fail_apply.lock().unwrap() =
-                    Some(DesktopError::Backend(format!("{PRIVATE} device")));
-            }
+            *io.fail_apply.lock().unwrap() = match update {
+                Update::Ready(Action::Text(_)) => {
+                    Some(DesktopError::Backend(format!("{PRIVATE} device")))
+                }
+                Update::Ready(Action::Key { .. }) => Some(DesktopError::Unconfirmed),
+                _ => None,
+            };
             let owner = ControlHandle::start_with_runtime(
                 support::config(),
                 io.clone(),
@@ -1665,14 +1672,14 @@ fn failed_actions_are_explained_without_their_content() {
         owner.stop().await.unwrap();
         // The ledger writes from a blocking task.
         for _ in 0..200 {
-            if history.0.lock().unwrap().len() >= 3 {
+            if history.0.lock().unwrap().len() >= 4 {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         let saved = history.0.lock().unwrap().join("\n");
         assert!(!saved.contains(PRIVATE), "{saved}");
-        for reason in ["desktop_error", "not_confirmed"] {
+        for reason in ["desktop_error", "not_confirmed", "press_unconfirmed"] {
             assert!(
                 saved.contains(&format!("\"failure\":\"{reason}\"")),
                 "{saved}"

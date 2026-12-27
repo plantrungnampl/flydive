@@ -758,6 +758,8 @@ pub enum DesktopError {
     Preflight(crate::control::RefusalCode),
     #[error("Desktop operation cancelled")]
     Cancelled,
+    #[error("The control did not confirm the press. It may have worked")]
+    Unconfirmed,
     #[error("Desktop operation failed: {0}")]
     Backend(String),
 }

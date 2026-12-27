@@ -970,7 +970,12 @@ fn replay_is_versioned_normalized_geometry_with_a_closed_schema() {
     // Records written before the failure reason existed still read back as is.
     let parsed: HistoryStep = serde_json::from_value(step.clone()).unwrap();
     assert_eq!(serde_json::to_value(parsed).unwrap(), step);
-    for reason in ["stale_target", "not_confirmed", "desktop_error"] {
+    for reason in [
+        "stale_target",
+        "not_confirmed",
+        "press_unconfirmed",
+        "desktop_error",
+    ] {
         let mut failed = step.clone();
         failed["failure"] = json!(reason);
         let parsed: HistoryStep = serde_json::from_value(failed.clone()).unwrap();
