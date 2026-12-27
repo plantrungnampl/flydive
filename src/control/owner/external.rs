@@ -613,9 +613,11 @@ impl Owner {
                     Update::Ready(Action::Drag {
                         from: Target::Point(p),
                         to: Target::Point(q),
+                        via,
                     }) => {
                         point(p)?;
                         point(q)?;
+                        via.iter_mut().try_for_each(&mut point)?;
                     }
                     Update::Ready(Action::Key { .. } | Action::Text(_)) => {}
                     _ if self.binding.kind != SurfaceKind::Native

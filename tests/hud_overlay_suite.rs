@@ -868,6 +868,7 @@ async fn sample_edges_preserve_trajectory_timing_and_only_clicks_ripple() {
             Update::Ready(Action::Drag {
                 from: Target::Query("start".into()),
                 to: Target::Query("end".into()),
+                via: vec![],
             })
         } else {
             click("inbox")

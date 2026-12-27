@@ -2495,7 +2495,11 @@ async fn flat_targets_accept_normalized_edges_and_drag_endpoints() {
             brain::MotorMode::Direct,
             "drag",
             r#"{"from":{"x":0.0,"y":1.0},"to":{"x":1.0,"y":0.0}}"#,
-            Action::Drag { from, to },
+            Action::Drag {
+                from,
+                to,
+                via: vec![],
+            },
         ),
     ] {
         let listener = bind().await;

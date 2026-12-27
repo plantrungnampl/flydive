@@ -219,6 +219,7 @@ fn typed_actions_and_blocks_share_argument_limits() {
         let drag = Action::Drag {
             from: target.clone(),
             to: invalid,
+            via: vec![],
         };
         assert!(ControlValidation::action(&drag).is_err());
     }
@@ -804,6 +805,7 @@ fn a_plan_exposes_only_the_pinned_physical_preview() {
                 point: to,
                 bounds: None,
             },
+            via: vec![],
         },
     };
     let plan = AdmissionDecision::Plan(action.clone());
@@ -1473,10 +1475,12 @@ async fn model_coordinates_need_an_explicit_visible_frame_but_queries_can_start_
         Update::Ready(Action::Drag {
             from: target.clone(),
             to: query.clone(),
+            via: vec![],
         }),
         Update::Ready(Action::Drag {
             from: query.clone(),
             to: target.clone(),
+            via: vec![],
         }),
         Update::Ready(Action::Inspect {
             target: Some(target),
@@ -1530,10 +1534,12 @@ async fn explicit_bounds_queries_without_an_observation_are_stale() {
         Action::Drag {
             from: bounds.clone(),
             to: query.clone(),
+            via: vec![],
         },
         Action::Drag {
             from: query,
             to: bounds,
+            via: vec![],
         },
     ] {
         let result = frame_update(&io, &brain, header.clone(), Update::Ready(action)).await;

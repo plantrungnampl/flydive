@@ -38,7 +38,7 @@ impl Update {
                     target: Some(target),
                 },
             ) => [Some(target), None],
-            Self::Ready(Action::Drag { from, to }) => [Some(from), Some(to)],
+            Self::Ready(Action::Drag { from, to, .. }) => [Some(from), Some(to)],
             _ => [None, None],
         };
         targets.into_iter().filter_map(|target| match target {
@@ -454,9 +454,13 @@ impl Work {
                     button: *button,
                     count: *count,
                 },
-                Primitive::Drag { from, to, .. } => ResolvedStep::Drag {
+                Primitive::Drag { from, to, via, .. } => ResolvedStep::Drag {
                     from: target(*from)?,
                     to: target(*to)?,
+                    via: via
+                        .iter()
+                        .map(|point| point.to_pixel(frame.bounds))
+                        .collect::<Result<_, _>>()?,
                 },
                 Primitive::Scroll { target: p, delta } => ResolvedStep::Scroll {
                     target: target(*p)?,
@@ -581,9 +585,13 @@ impl Work {
                 target: self.locate(frame, source, target).await?,
                 delta: *delta,
             },
-            Update::Ready(Action::Drag { from, to }) => ResolvedStep::Drag {
+            Update::Ready(Action::Drag { from, to, via }) => ResolvedStep::Drag {
                 from: self.locate(frame, source, from).await?,
                 to: self.locate(frame, source, to).await?,
+                via: via
+                    .iter()
+                    .map(|point| point.to_pixel(source))
+                    .collect::<Result<_, _>>()?,
             },
             Update::Ready(Action::Key { chord }) => ResolvedStep::Key {
                 chord: chord.clone(),
@@ -665,11 +673,12 @@ impl Work {
         &mut self,
         before: &mut Observation,
         goal: MotorGoal,
+        via: Vec<NormPoint>,
         pin: Option<&ResolvedAction>,
     ) -> Result<(Receipt, Option<Rect>), ControlError> {
         if let Some(pin) = pin {
             let point = |(x, y)| NormPoint::from_pixel(before.bounds, x, y);
-            let primitive = match pin.step {
+            let primitive = match &pin.step {
                 ResolvedStep::Move(target) => Primitive::Move {
                     point: point(target.point)?,
                 },
@@ -679,17 +688,18 @@ impl Work {
                     count,
                 } => Primitive::Click {
                     point: point(target.point)?,
-                    button,
-                    count,
+                    button: *button,
+                    count: *count,
                 },
                 ResolvedStep::Scroll { target, delta } => Primitive::Scroll {
                     target: point(target.point)?,
-                    delta,
+                    delta: *delta,
                 },
-                ResolvedStep::Drag { from, to } => Primitive::Drag {
+                ResolvedStep::Drag { from, to, via } => Primitive::Drag {
                     from: point(from.point)?,
                     to: point(to.point)?,
                     button: MouseButton::Left,
+                    via: via.iter().copied().map(point).collect::<Result<_, _>>()?,
                 },
                 _ => {
                     return Err(ControlError::ReviewRejected(
@@ -697,25 +707,28 @@ impl Work {
                     ));
                 }
             };
-            let roi = match pin.step {
+            let roi = match &pin.step {
                 ResolvedStep::Click { target, .. } | ResolvedStep::Scroll { target, .. } => {
-                    motion::target_roi(before.bounds, target, None)
+                    motion::target_roi(before.bounds, *target, None)
                 }
-                ResolvedStep::Drag { from, to } => {
-                    motion::target_roi(before.bounds, from, Some(to))
-                }
+                ResolvedStep::Drag { from, to, via } => motion::cover(
+                    motion::target_roi(before.bounds, *from, Some(*to)),
+                    before.bounds,
+                    via,
+                ),
                 _ => None,
             };
             let receipt = self.apply(before, primitive).await?;
             return Ok((receipt, roi));
         }
         if self.continuous
+            && via.is_empty()
             && motion::needs_continuous_samples(&goal)
             && before.captured_at.elapsed() >= motion::FRAME_PERIOD
         {
             *before = self.capture(self.capture_request.clone()).await?;
         }
-        self.drive(before, goal).await
+        self.drive(before, goal, via).await
     }
 
     /// Refresh the live foreground observation whenever `before` appears to
@@ -1215,7 +1228,7 @@ impl Work {
                             count: 1,
                         })?;
                         grounded = true;
-                        self.drive_fresh(&mut before, goal, pin).await?
+                        self.drive_fresh(&mut before, goal, vec![], pin).await?
                     }
                     _ => return Ok(ResultMsg::Failed("Unsupported semantic action".into())),
                 }
@@ -1237,13 +1250,20 @@ impl Work {
             Update::Ready(action) => {
                 effect = match &action {
                     Action::Click { .. } => "The requested target was clicked.",
+                    Action::Drag { via, .. } if !via.is_empty() => {
+                        "The drag along the path took effect, for example as a drawn line."
+                    }
                     Action::Drag { .. } => "The item moved to its destination.",
                     Action::Scroll { .. } => "The target scrolled.",
                     _ => "",
                 }
                 .into();
                 grounded = true;
-                self.drive_fresh(&mut before, motion::goal(action)?, pin)
+                let via = match &action {
+                    Action::Drag { via, .. } => via.clone(),
+                    _ => vec![],
+                };
+                self.drive_fresh(&mut before, motion::goal(action)?, via, pin)
                     .await?
             }
             Update::Block(_) => {

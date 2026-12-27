@@ -370,6 +370,7 @@ async fn cropped_mixed_dpi_actions_land_on_the_observed_monitor_after_sendinput_
                     from: start,
                     to: center,
                     button,
+                    via: vec![],
                 },
                 vec![first, mid],
             ),
@@ -3962,32 +3963,35 @@ mod own_pointer {
                 WindowsAndMessaging::*,
             },
         },
-        core::w,
+        core::{PCWSTR, w},
     };
 
     const LEFT: i32 = 260;
     const TOP: i32 = 180;
-    static SEEN: Mutex<Vec<(u32, usize, i32, i32)>> = Mutex::new(Vec::new());
+    /// Window, message, keys and point.
+    type Seen = (usize, u32, usize, i32, i32);
+    static SEEN: Mutex<Vec<Seen>> = Mutex::new(Vec::new());
 
     unsafe extern "system" fn record(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         if (WM_MOUSEMOVE..=WM_MOUSEWHEEL).contains(&msg) {
             let (x, y) = (i32::from(lp as i16), i32::from((lp >> 16) as i16));
-            SEEN.lock().unwrap().push((msg, wp, x, y));
+            SEEN.lock().unwrap().push((hwnd as usize, msg, wp, x, y));
         }
         unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
     }
 
-    #[tokio::test(flavor = "multi_thread")]
-    async fn clicks_and_scrolling_arrive_while_the_real_pointer_stays() {
+    /// A small window that keeps every mouse message. Its class is named like
+    /// a window that takes drags by message.
+    fn fixture(class: PCWSTR, top: i32) -> usize {
         unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
         let (send, receive) = mpsc::channel();
+        let class = class as usize;
         std::thread::spawn(move || unsafe {
             SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
             let class = WNDCLASSW {
                 style: CS_DBLCLKS,
                 lpfnWndProc: Some(record),
-                // Named like a window that takes drags by message.
-                lpszClassName: w!("Chrome_FlyDiveFixture"),
+                lpszClassName: class as PCWSTR,
                 ..Default::default()
             };
             assert_ne!(RegisterClassW(&class), 0);
@@ -3997,7 +4001,7 @@ mod own_pointer {
                 null(),
                 WS_POPUP | WS_VISIBLE,
                 LEFT,
-                TOP,
+                top,
                 200,
                 120,
                 null_mut(),
@@ -4011,9 +4015,14 @@ mod own_pointer {
                 DispatchMessageW(&msg);
             }
         });
-        let window = receive.recv().unwrap() as HWND;
-        assert!(!window.is_null());
-        let window = window as usize;
+        let window = receive.recv().unwrap();
+        assert_ne!(window, 0);
+        window
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn clicks_and_scrolling_arrive_while_the_real_pointer_stays() {
+        let window = fixture(w!("Chrome_FlyDiveFixture"), TOP);
         let cursor = || {
             let mut point = POINT::default();
             assert_ne!(unsafe { GetCursorPos(&mut point) }, 0);
@@ -4071,26 +4080,71 @@ mod own_pointer {
         assert!(!desktop.shares_mouse());
         assert_eq!((cursor(), foreground()), before);
         unsafe { PostMessageW(window as HWND, WM_CLOSE, 0, 0) };
-        let seen = std::mem::take(&mut *SEEN.lock().unwrap());
-        let presses: Vec<_> = seen.iter().filter(|m| m.0 != WM_MOUSEMOVE).collect();
+        let seen = SEEN.lock().unwrap();
+        let presses: Vec<_> = seen
+            .iter()
+            .filter(|m| m.0 == window && m.1 != WM_MOUSEMOVE)
+            .map(|m| (m.1, m.2, m.3, m.4))
+            .collect();
         let turn = 120usize.wrapping_neg() << 16;
         let screen = (LEFT + 90, TOP + 60);
         assert_eq!(
             presses,
             [
-                &(WM_LBUTTONDOWN, 1, 40, 30),
-                &(WM_LBUTTONUP, 0, 40, 30),
-                &(WM_LBUTTONDBLCLK, 1, 40, 30),
-                &(WM_LBUTTONUP, 0, 40, 30),
-                &(WM_RBUTTONDOWN, 2, 90, 60),
-                &(WM_RBUTTONUP, 0, 90, 60),
-                &(WM_MOUSEWHEEL, turn, screen.0, screen.1),
-                &(WM_MOUSEWHEEL, turn, screen.0, screen.1),
-                &(WM_LBUTTONDOWN, 1, 90, 60),
-                &(WM_RBUTTONDOWN, 3, 90, 60),
-                &(WM_LBUTTONUP, 2, 90, 60),
-                &(WM_RBUTTONUP, 0, 90, 60),
+                (WM_LBUTTONDOWN, 1, 40, 30),
+                (WM_LBUTTONUP, 0, 40, 30),
+                (WM_LBUTTONDBLCLK, 1, 40, 30),
+                (WM_LBUTTONUP, 0, 40, 30),
+                (WM_RBUTTONDOWN, 2, 90, 60),
+                (WM_RBUTTONUP, 0, 90, 60),
+                (WM_MOUSEWHEEL, turn, screen.0, screen.1),
+                (WM_MOUSEWHEEL, turn, screen.0, screen.1),
+                (WM_LBUTTONDOWN, 1, 90, 60),
+                (WM_RBUTTONDOWN, 3, 90, 60),
+                (WM_LBUTTONUP, 2, 90, 60),
+                (WM_RBUTTONUP, 0, 90, 60),
             ]
         );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_curved_drag_reaches_the_window_point_by_point() {
+        let window = fixture(w!("Chrome_FlyDiveCurve"), 300);
+        let desktop = Win32Desktop::with_settings(&ControlSettings::default()).unwrap();
+        let frame = desktop.observe(CaptureRequest::default()).await.unwrap();
+        let at = |x: i32, y: i32| NormPoint::from_pixel(frame.bounds, LEFT + x, 300 + y).unwrap();
+        let drag = Primitive::Drag {
+            from: at(20, 60),
+            to: at(180, 60),
+            button: MouseButton::Left,
+            via: vec![at(60, 20), at(100, 60), at(140, 100)],
+        };
+        desktop
+            .apply(frame.observation_id, drag, CancellationToken::new())
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        unsafe { PostMessageW(window as HWND, WM_CLOSE, 0, 0) };
+        let seen: Vec<_> = SEEN
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|m| m.0 == window)
+            .map(|m| (m.1, m.2, m.3, m.4))
+            .collect();
+        let down = seen.iter().position(|m| m.0 == WM_LBUTTONDOWN).unwrap();
+        let up = seen.iter().position(|m| m.0 == WM_LBUTTONUP).unwrap();
+        assert_eq!((seen[down].2, seen[down].3), (20, 60));
+        assert_eq!((seen[up].2, seen[up].3), (180, 60));
+        let way = &seen[down + 1..up];
+        println!("{} samples", way.len());
+        // Every sample says that the button is down.
+        assert!(way.iter().all(|m| m.0 == WM_MOUSEMOVE && m.1 == 1));
+        // 280 ms at 60 a second. A coarse timer would give half of that.
+        assert!(way.len() >= 13, "{way:?}");
+        for (x, y) in [(60, 20), (100, 60), (140, 100)] {
+            let near = |m: &&(u32, usize, i32, i32)| (m.2 - x).abs().max((m.3 - y).abs()) <= 12;
+            assert!(way.iter().any(|m| near(&m)), "({x}, {y}): {way:?}");
+        }
     }
 }

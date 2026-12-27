@@ -355,6 +355,9 @@ pub enum Action {
     Drag {
         from: Target,
         to: Target,
+        /// Points that the pointer meets on the way, in order.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        via: Vec<NormPoint>,
     },
     Scroll {
         target: Target,
@@ -440,6 +443,7 @@ pub enum ResolvedStep {
     Drag {
         from: ResolvedTarget,
         to: ResolvedTarget,
+        via: Vec<(i32, i32)>,
     },
     Scroll {
         target: ResolvedTarget,
@@ -485,7 +489,7 @@ impl ResolvedAction {
             ResolvedStep::Move(target)
             | ResolvedStep::Click { target, .. }
             | ResolvedStep::Scroll { target, .. } => Some(ConfirmPreview::target(target)),
-            ResolvedStep::Drag { from, to } => Some(ConfirmPreview::drag(from.point, to.point)),
+            ResolvedStep::Drag { from, to, .. } => Some(ConfirmPreview::drag(from.point, to.point)),
             _ => None,
         }
     }

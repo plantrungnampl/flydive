@@ -560,7 +560,10 @@ impl ResolvedAction {
                 target: norm(*target)?,
                 delta: *delta,
             },
-            ResolvedStep::Drag { from, to } => SurfaceGesture::Drag {
+            // The wire has no field for the way, and a straight line instead
+            // would be another action.
+            ResolvedStep::Drag { via, .. } if !via.is_empty() => return None,
+            ResolvedStep::Drag { from, to, .. } => SurfaceGesture::Drag {
                 from: norm(*from)?,
                 to: norm(*to)?,
                 button: MouseButton::Left,
@@ -597,6 +600,30 @@ mod tests {
             });
             assert_eq!(block.wire_payload()["advice"], advice);
         }
+    }
+
+    #[test]
+    fn an_external_surface_never_gets_a_curved_drag_as_a_straight_one() {
+        let target = |point| ResolvedTarget {
+            point,
+            bounds: None,
+        };
+        let drag = |via| ResolvedAction {
+            observation_id: 1,
+            bounds: Rect {
+                x: 0,
+                y: 0,
+                width: 100,
+                height: 100,
+            },
+            step: ResolvedStep::Drag {
+                from: target((10, 10)),
+                to: target((90, 10)),
+                via,
+            },
+        };
+        assert!(drag(vec![]).gesture(None).is_some());
+        assert!(drag(vec![(50, 50)]).gesture(None).is_none());
     }
 
     #[test]

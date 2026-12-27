@@ -30,7 +30,7 @@ Short-lived IPC requests do not define client identity. External hosts register 
 
 - `surface`: `SurfaceCapabilities { kind, binding_generation, gestures, max_hold_ms, frame_formats, regions }`.
   - `kind`: `native`, `external_capture`, or `external_control`.
-  - `gestures`: `{ move, click, drag, scroll, key, hold, text }`.
+  - `gestures`: `{ move, click, drag, scroll, key, hold, text }`. A drag here is a straight line. FlyDive refuses a drag with `via` points on an external surface with `input_unavailable`.
   - `max_hold_ms`: capped at `1000` (`0` when Hold or priority `Release` is unavailable).
 - `operations` (`HostOperations`): `observe`, `semantic_only`, `crop`, `annotate`, `act`, `release`, `wait`, `verify`, `get_result`, `external_turn`, `take_command`, `companion`, `read_session_events`.
   - `semantic_only` is enabled only when `observe` is true and `kind == native`.

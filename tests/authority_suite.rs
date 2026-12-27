@@ -1258,6 +1258,7 @@ async fn external_turn_settles_ready_or_listening_and_records_monitor_local_geom
                 Update::Ready(Action::Drag {
                     from: Target::Point(NormPoint { x: 0., y: 0. }),
                     to: Target::Query("Folder".into()),
+                    via: vec![],
                 }),
             ),
         ] {
