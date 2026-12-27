@@ -10480,6 +10480,7 @@ fn dialog(text: &str, focus: &str, field: bool) -> Option<FocusedDialog> {
         text: text.into(),
         focus: (!field).then(|| focus.into()),
         field,
+        menu: vec![],
     })
 }
 
@@ -10606,6 +10607,89 @@ async fn closing_without_saving_asks() {
     }
 }
 
+/// The Win+X menu shut the PC down after one letter, without a card.
+#[tokio::test]
+async fn a_letter_that_chooses_a_risky_menu_item_asks() {
+    let menu = |items: &[(&str, Option<char>)]| {
+        Some(FocusedDialog {
+            menu: items
+                .iter()
+                .map(|&(name, key)| flydive::desktop::MenuItem {
+                    name: name.into(),
+                    key,
+                })
+                .collect(),
+            ..Default::default()
+        })
+    };
+    let power = menu(&[
+        ("Sign out", Some('i')),
+        ("Sleep", Some('s')),
+        ("Shut down", Some('u')),
+        ("Restart", Some('r')),
+    ]);
+    for (keys, expected) in [
+        (&["u"][..], true),
+        (&["U"], true),
+        (&["shift", "r"], true),
+        (&["i"], true),
+        (&["space"], true),
+        (&["s"], false),
+        (&["escape"], false),
+        (&["down"], false),
+    ] {
+        assert_eq!(
+            asks("", power.clone(), press(keys)).await,
+            expected,
+            "{keys:?}"
+        );
+    }
+    let text = |text: &str| Update::Ready(Action::Text(text.into()));
+    assert!(asks("", power.clone(), text("u")).await);
+    assert!(asks("", power, text("su")).await);
+    // Without access keys any letter can choose the item.
+    let unknown = menu(&[("Close other tabs", None), ("New tab", None)]);
+    assert!(asks("", unknown, press(&["o"])).await);
+    // A menu that is open and cannot be read.
+    assert!(asks("", menu(&[("", None)]), press(&["s"])).await);
+    assert!(!asks("", menu(&[("Copy", None), ("Paste", None)]), press(&["c"])).await);
+}
+
+#[tokio::test]
+async fn each_step_of_a_block_sees_the_menu_that_the_step_before_opened() {
+    let io = Arc::new(Harness::default());
+    *io.next_dialog.lock().unwrap() = Some(FocusedDialog {
+        menu: vec![flydive::desktop::MenuItem {
+            name: "Shut down".into(),
+            key: Some('u'),
+        }],
+        ..Default::default()
+    });
+    let control = io
+        .start_with_config(ControlConfig {
+            action_block_enabled: true,
+            ..config()
+        })
+        .await;
+    control.observe(CaptureRequest::default()).await.unwrap();
+    let envelope = envelope(&control.status().await.unwrap());
+    let key = |key: &str| ActionBlockStep::PressKey {
+        chord: vec![key.into()],
+    };
+    let block = ActionBlock::new(vec![key("down"), key("u")]).unwrap();
+    let handle = control.clone();
+    let running = tokio::spawn(async move { handle.submit(envelope, Update::Block(block)).await });
+    timeout(Duration::from_secs(5), async {
+        while control.status().await.unwrap().state != SessionState::Reviewing {
+            assert!(!running.is_finished());
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(io.applied.lock().unwrap().len(), 1);
+}
+
 /// Edge closed every tab of the user from its tab menu, without a card.
 #[tokio::test]
 async fn closing_a_tab_or_a_window_asks_and_a_popup_does_not() {
@@ -10629,6 +10713,14 @@ async fn closing_a_tab_or_a_window_asks_and_a_popup_does_not() {
         ("Tab schließen", true),
         ("Close\nclose window", true),
         ("Đóng\nclose window", true),
+        ("Shut down", true),
+        ("Update and restart", true),
+        ("Restart now", true),
+        ("更新并关机", true),
+        ("Sign out", true),
+        ("Tắt máy", true),
+        ("Sleep", false),
+        ("How to restart Windows", false),
         ("Close", false),
         ("Đóng", false),
         ("How to close all tabs in Edge", false),
@@ -10642,6 +10734,162 @@ async fn closing_a_tab_or_a_window_asks_and_a_popup_does_not() {
     assert!(!asks("A link", None, click(MouseButton::Middle)).await);
     assert!(asks("", None, query_click("Close other tabs")).await);
     assert!(asks("", None, press(&["ctrl", "f4"])).await);
+}
+
+fn window(id: u64, title: &'static str, process: u32, visible: bool) -> FakeWindow {
+    FakeWindow {
+        id,
+        title,
+        process,
+        visible,
+    }
+}
+
+/// Window 0 is in front and belongs to the user.
+async fn with_windows(windows: Vec<FakeWindow>) -> (Arc<Harness>, ControlHandle) {
+    let io = Arc::new(Harness::default());
+    *io.windows.lock().unwrap() = Some(windows);
+    let control = io.start().await;
+    (io, control)
+}
+
+#[tokio::test]
+async fn closing_a_window_of_the_user_asks_and_names_it() {
+    let (io, control) = with_windows(vec![
+        window(0, "Draft", 1, true),
+        window(5, "Report - Word", 2, true),
+    ])
+    .await;
+    let id = review(&control, semantic("close_window", "Report - Word")).await;
+    let details = io.last_review().details;
+    assert_eq!(details.action, flydive::overlay::ReviewAction::CloseWindow);
+    assert_eq!(details.target.as_deref(), Some("Report - Word"));
+    assert_eq!(details.application.as_deref(), Some("app.exe"));
+    assert!(io.closes.lock().unwrap().is_empty());
+    io.confirm(id);
+    until_logged(&io, "close").await;
+    assert_eq!(*io.closes.lock().unwrap(), ["5"]);
+}
+
+/// Windows can give the number of a closed window to another program.
+#[tokio::test]
+async fn an_approval_does_not_cover_another_window_with_the_same_id() {
+    let (io, control) = with_windows(vec![
+        window(0, "Draft", 1, true),
+        window(5, "Report", 2, true),
+    ])
+    .await;
+    let id = review(&control, semantic("close_window", "Report")).await;
+    io.windows.lock().unwrap().as_mut().unwrap()[1].process = 3;
+    io.confirm(id);
+    until_logged(&io, "close").await;
+    assert!(io.closes.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn close_window_reports_what_it_cannot_do() {
+    let (io, control) = with_windows(vec![
+        window(5, "Report", 2, true),
+        window(6, "Report", 2, true),
+    ])
+    .await;
+    for (target, expected) in [("Report", "close_window"), ("Missing", "no window matches")] {
+        let error = submit(&control, semantic("close_window", target))
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains(expected), "{error}");
+    }
+    assert!(io.closes.lock().unwrap().is_empty());
+}
+
+/// Only on Windows does `open_url` go through the backend.
+#[cfg(windows)]
+mod opened {
+    use super::*;
+
+    async fn open(windows: Vec<FakeWindow>, brings: FakeWindow) -> (Arc<Harness>, ControlHandle) {
+        let (io, control) = with_windows(windows).await;
+        *io.brings.lock().unwrap() = Some(brings);
+        let result = submit(&control, semantic("open_url", "https://example.com/"))
+            .await
+            .unwrap();
+        let text = result.wire_payload().to_string();
+        assert!(text.contains("ew window"), "{text}");
+        (io, control)
+    }
+
+    #[tokio::test]
+    async fn a_window_that_flydive_opened_closes_without_a_card() {
+        let (io, control) = open(
+            vec![window(0, "Draft", 1, true)],
+            window(5, "Example", 2, true),
+        )
+        .await;
+        let result = submit(&control, semantic("close_window", "Example"))
+            .await
+            .unwrap();
+        assert!(
+            matches!(&result, ResultMsg::Verified(e) if matches!(e.verdict, Verdict::Confirmed { .. })),
+            "{result:?}"
+        );
+        assert_eq!(*io.closes.lock().unwrap(), ["5"]);
+    }
+
+    #[tokio::test]
+    async fn a_window_that_stays_open_is_left_to_the_user() {
+        let (io, control) = open(
+            vec![window(0, "Draft", 1, true)],
+            window(5, "Example", 2, true),
+        )
+        .await;
+        io.stays_open.store(true, Ordering::Relaxed);
+        let result = submit(&control, semantic("close_window", "Example"))
+            .await
+            .unwrap();
+        assert!(
+            matches!(&result, ResultMsg::Verified(e) if matches!(e.verdict, Verdict::Uncertain { .. })),
+            "{result:?}"
+        );
+        assert_eq!(*io.closes.lock().unwrap(), ["5"]);
+    }
+
+    #[tokio::test]
+    async fn a_window_that_was_only_hidden_before_asks() {
+        let (io, control) = open(
+            vec![window(0, "Draft", 1, true), window(5, "Example", 2, false)],
+            window(5, "Example", 2, true),
+        )
+        .await;
+        review(&control, semantic("close_window", "Example")).await;
+        assert!(io.closes.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_window_that_the_user_has_used_asks() {
+        for external in [false, true] {
+            let (io, control) = open(
+                vec![window(0, "Draft", 1, true)],
+                window(5, "Example", 2, true),
+            )
+            .await;
+            let click = InputKind::Button {
+                button: MouseButton::Left,
+                pressed: true,
+                on_overlay: false,
+            };
+            if external {
+                io.external(click);
+            } else {
+                io.physical(click);
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            if control.status().await.unwrap().state != SessionState::Ready {
+                control.resume().await.unwrap();
+            }
+            review(&control, semantic("close_window", "Example")).await;
+            assert!(io.closes.lock().unwrap().is_empty());
+        }
+    }
 }
 
 /// The card has to say what it is about to close.

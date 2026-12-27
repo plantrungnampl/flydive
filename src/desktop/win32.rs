@@ -33,7 +33,9 @@ use windows_sys::{
 };
 
 use super::*;
-pub(super) use focus::{close_corner, excluded_class, foreground_identity};
+pub(super) use focus::{
+    close_corner, excluded_class, foreground_identity, is_classic_menu, is_visible, menu_windows,
+};
 use gdi::{Dib, PhysicalPixels};
 pub(crate) use input::{ReviewScrollHit, is_own_input, take_overlay_press, take_overlay_wheel};
 pub(crate) use pointer::DRAW_POINTER;
@@ -491,7 +493,17 @@ impl Driver for Win32Desktop {
     async fn focused_dialog(&self) -> Result<Option<FocusedDialog>, DesktopError> {
         use semantic::SemanticProvider;
         match &self.semantics {
-            Some(provider) => provider.focused_dialog().await,
+            Some(provider) => match provider.focused_dialog().await {
+                // The helper gave no answer in time. It handles the errors of a
+                // single window itself.
+                Err(DesktopError::Backend(_)) if !menu_windows().is_empty() => {
+                    Ok(Some(FocusedDialog {
+                        menu: vec![MenuItem::default()],
+                        ..Default::default()
+                    }))
+                }
+                result => result,
+            },
             None => Ok(None),
         }
     }
@@ -619,5 +631,13 @@ impl Driver for Win32Desktop {
 
     async fn focus_window_by_id(&self, id: &str) -> Result<bool, DesktopError> {
         focus::focus_window_by_id(id).await
+    }
+
+    async fn window_identities(&self) -> Result<Option<Vec<WindowIdentity>>, DesktopError> {
+        focus::window_identities().await.map(Some)
+    }
+
+    async fn close_window(&self, window: &WindowIdentity) -> Result<bool, DesktopError> {
+        focus::close_window(window.clone()).await
     }
 }

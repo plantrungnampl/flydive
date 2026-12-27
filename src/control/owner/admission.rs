@@ -107,9 +107,13 @@ impl SafetyAdmission {
         let Some(attempt) = work.attempt.clone() else {
             return Ok(base);
         };
+        // The card has to name the window that will close.
+        let closes = matches!(update, Update::SemanticAction { intent, .. }
+            if intent.eq_ignore_ascii_case("close_window"));
         // Unrestricted native trajectories resolve at their actual motor edge.
         // A configured policy must see the resolved proposal before review.
         if !nodes
+            && !closes
             && work.policy.gate.settings == Default::default()
             && work.entry.is_none()
             && attempt.hold.is_none()
@@ -123,14 +127,20 @@ impl SafetyAdmission {
         let frame = work.before().await?;
         let pin = work.resolve(update, &frame, frame.bounds).await?;
         if matches!(base, AdmissionDecision::Allow)
-            && matches!(
-                &pin.step,
-                super::ResolvedStep::LaunchApp(id) if gate::shell(id) || gate::destructive(id)
-            )
+            && match &pin.step {
+                super::ResolvedStep::LaunchApp(id) => gate::shell(id) || gate::destructive(id),
+                super::ResolvedStep::CloseWindow { window, .. } => {
+                    !work.opened.lock().unwrap().owns(window)
+                }
+                _ => false,
+            }
         {
             base = AdmissionDecision::Review {
                 review_id: self.review_id,
             };
+        }
+        if let super::ResolvedStep::CloseWindow { title, .. } = &pin.step {
+            let _ = attempt.control.set(title.clone());
         }
         let decision = match work.evaluate(&frame, &pin).await {
             Ok(decision) => decision,
@@ -213,7 +223,10 @@ impl SafetyAdmission {
             return Ok(false);
         }
         let code = match work.wait(work.desktop.focus_kind()).await {
-            Ok(FocusKind::Page) => return Ok(true),
+            // The menu of a browser takes the key before the page does.
+            Ok(FocusKind::Page) => {
+                return Ok(work.dialog().await?.is_none_or(|open| open.menu.is_empty()));
+            }
             Ok(kind) => kind.code(),
             Err(ControlError::Desktop(DesktopError::Cancelled)) => {
                 return Err(DesktopError::Cancelled.into());

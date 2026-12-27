@@ -152,6 +152,7 @@ fn review_text(
         LaunchApp => c.text(ReviewLaunchApp).into(),
         OpenUrl => c.text(ReviewOpenUrl).into(),
         FocusWindow => c.text(ReviewFocusWindow).into(),
+        CloseWindow => c.text(ReviewCloseWindow).into(),
         Block { steps } => c.text(ReviewBlock).replace("{count}", &steps.to_string()),
     };
     if let Some(target) = d.target.as_deref().map(line).filter(|s| !s.is_empty()) {
@@ -164,7 +165,7 @@ fn review_text(
     }
     let mut context = Vec::new();
     if let Some(app) = d.application.as_deref().map(line).filter(|s| !s.is_empty()) {
-        if matches!(d.action, LaunchApp) {
+        if matches!(d.action, LaunchApp | CloseWindow) {
             context.push(app);
         } else {
             context.push(c.text(ReviewUnknownFocus).replace("{application}", &app));

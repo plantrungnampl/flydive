@@ -19,6 +19,7 @@ mod instant;
 mod lineage;
 mod motion;
 mod native;
+mod opened;
 mod owner;
 pub mod policy;
 pub mod validation;
@@ -452,6 +453,11 @@ pub enum ResolvedStep {
     LaunchApp(String),
     OpenUrl(String),
     FocusWindow(String),
+    /// Pinned, so that the approval covers exactly the window on the card.
+    CloseWindow {
+        window: crate::desktop::WindowIdentity,
+        title: String,
+    },
 }
 
 impl std::fmt::Debug for ResolvedStep {
@@ -468,6 +474,7 @@ impl std::fmt::Debug for ResolvedStep {
             Self::LaunchApp { .. } => "ResolvedStep::LaunchApp",
             Self::OpenUrl { .. } => "ResolvedStep::OpenUrl",
             Self::FocusWindow { .. } => "ResolvedStep::FocusWindow",
+            Self::CloseWindow { .. } => "ResolvedStep::CloseWindow",
         })
     }
 }

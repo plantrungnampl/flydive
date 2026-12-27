@@ -186,7 +186,11 @@ fn failed_window_enumeration_discards_partial_results() {
     assert!(
         matches!(result, Err(DesktopError::Backend(message)) if message.contains("EnumWindows"))
     );
-    assert!(win32_plan::enumerate_windows(|_| 1).unwrap().is_empty());
+    assert!(
+        win32_plan::enumerate_windows::<focus::FocusCandidate>(|_| 1)
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[test]

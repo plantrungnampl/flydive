@@ -195,6 +195,7 @@ impl Owner {
         self.session_tag = crate::logging::session_tag();
         self.protected_input = false;
         self.context.reset();
+        *self.opened.lock().unwrap() = Default::default();
         self.replacement_summary = None;
         self.remote = external::Remote::new(
             &self.status.session_id,
@@ -1286,6 +1287,7 @@ impl Step {
             Update::SemanticAction { intent, .. } => match intent.to_ascii_lowercase().as_str() {
                 "open_url" | "launch_app" => A::Launch,
                 "focus_window" => A::Focus,
+                "close_window" => A::Close,
                 "clipboard_paste" => A::Text,
                 name if name == "click" || gate::destructive(name) => A::Click,
                 _ => return None,
@@ -1378,12 +1380,16 @@ fn action_name(update: &Update) -> &'static str {
             | Action::Label { .. } => "annotate",
         },
         // The model chooses the intent, so only known names are written.
-        Update::SemanticAction { intent, .. } => {
-            ["open_url", "launch_app", "focus_window", "clipboard_paste"]
-                .into_iter()
-                .find(|name| intent.eq_ignore_ascii_case(name))
-                .unwrap_or("semantic_action")
-        }
+        Update::SemanticAction { intent, .. } => [
+            "open_url",
+            "launch_app",
+            "focus_window",
+            "close_window",
+            "clipboard_paste",
+        ]
+        .into_iter()
+        .find(|name| intent.eq_ignore_ascii_case(name))
+        .unwrap_or("semantic_action"),
         Update::Block(_) => "action_block",
         Update::SceneDelta { .. } => "annotate",
         Update::StillExport => "save_screenshot",

@@ -1136,6 +1136,7 @@ impl Console {
                     Inspect => K::ActivityInspect,
                     Launch => K::ActivityLaunch,
                     Focus => K::ReviewFocusWindow,
+                    Close => K::ReviewCloseWindow,
                 };
                 let mut label = format!(
                     "{}. {}   {}   +{} ms",

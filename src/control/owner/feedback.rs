@@ -433,6 +433,19 @@ impl DesktopBackend for ActionFeedback {
     fn focus_window_by_id(&self, id: &str) -> BoxFuture<'_, Result<bool, DesktopError>> {
         self.desktop.focus_window_by_id(id)
     }
+
+    fn window_identities(
+        &self,
+    ) -> BoxFuture<'_, Result<Option<Vec<crate::desktop::WindowIdentity>>, DesktopError>> {
+        self.desktop.window_identities()
+    }
+
+    fn close_window<'a>(
+        &'a self,
+        window: &'a crate::desktop::WindowIdentity,
+    ) -> BoxFuture<'a, Result<bool, DesktopError>> {
+        self.desktop.close_window(window)
+    }
 }
 
 // Never echo a run of printable keys, even if it was submitted as a chord.

@@ -347,8 +347,8 @@ pub trait DesktopBackend: Send + Sync {
     fn focus_kind(&self) -> BoxFuture<'_, Result<FocusKind, DesktopError>> {
         Box::pin(async { Ok(FocusKind::Unknown) })
     }
-    /// The dialog that has the keyboard focus. None when there is none, or when
-    /// the platform cannot tell. Never log it.
+    /// The dialog that has the keyboard focus, and any open menu. None when
+    /// there is neither, or when the platform cannot tell. Never log it.
     fn focused_dialog(&self) -> BoxFuture<'_, Result<Option<FocusedDialog>, DesktopError>> {
         Box::pin(async { Ok(None) })
     }
@@ -397,6 +397,25 @@ pub trait DesktopBackend: Send + Sync {
     fn focus_window_by_id(&self, _id: &str) -> BoxFuture<'_, Result<bool, DesktopError>> {
         Box::pin(async { Ok(false) })
     }
+    /// Every top-level window, also hidden and untitled ones. None when the
+    /// backend cannot tell.
+    fn window_identities(
+        &self,
+    ) -> BoxFuture<'_, Result<Option<Vec<WindowIdentity>>, DesktopError>> {
+        Box::pin(async { Ok(None) })
+    }
+    /// Ask exactly this window to close, as its X button does. It may refuse or
+    /// ask the user something. False when the window no longer exists.
+    fn close_window<'a>(
+        &'a self,
+        _window: &'a WindowIdentity,
+    ) -> BoxFuture<'a, Result<bool, DesktopError>> {
+        Box::pin(async {
+            Err(DesktopError::Unavailable(
+                "Closing windows unavailable".into(),
+            ))
+        })
+    }
     /// The caller validates HTTP(S). Keep the full URL intact and recheck
     /// cancellation on the STA worker immediately before ShellExecuteExW.
     /// Cancellation across the OS call must return Uncertain.
@@ -422,7 +441,7 @@ pub struct CaptureRequest {
 }
 
 /// It has no `Debug`, because it holds text from the screen.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FocusedDialog {
     /// What the dialog says, without the content of its text fields.
     pub text: String,
@@ -430,6 +449,16 @@ pub struct FocusedDialog {
     pub focus: Option<String>,
     /// A text field has the focus, so letters are only typed into it.
     pub field: bool,
+    /// The items of the open menus, which take the keys before any window does.
+    pub menu: Vec<MenuItem>,
+}
+
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MenuItem {
+    /// Empty when a menu is open but cannot be read.
+    pub name: String,
+    /// The letter that chooses it, in lower case. None when unknown.
+    pub key: Option<char>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

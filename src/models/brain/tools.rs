@@ -209,7 +209,7 @@ pub(in crate::models) fn declarations(motor: super::MotorMode) -> Vec<Value> {
         function("clear", &drawing("Clear the annotations."), json!({}), &[]),
         function(
             "semantic_action",
-            "Request a native action such as focus_window, launch_app, open_url or clipboard_paste. Always open a web address with open_url and the full http(s) URL as target. launch_app opens an app by its name. focus_window brings an open window to the front by its title or app name. Use click or key to minimize or close a window.",
+            "Request a native action such as focus_window, close_window, launch_app, open_url or clipboard_paste. Always open a web address with open_url and the full http(s) URL as target. launch_app opens an app by its name. focus_window brings an open window to the front by its title or app name. close_window works on Windows. It asks one open window to close, as its X button does, by its title, app name or ID. A window that you opened yourself and the user has not used since closes at once. Any other window needs the user's confirmation. If the window asks about unsaved work, that answer is the user's. Use click or key to minimize a window.",
             json!({
                 "intent":string,
                 "target":{"type":"string","description":"Plain text such as a window title, application name, URL or paste content."},

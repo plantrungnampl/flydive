@@ -2086,7 +2086,7 @@ mod w34_native_settlement {
             *io.dialog.lock().unwrap() = Some(flydive::desktop::FocusedDialog {
                 text: says.into(),
                 focus: Some(name.into()),
-                field: false,
+                ..Default::default()
             });
             let control = io.start().await;
             let host = LocalHost::new(control.clone())

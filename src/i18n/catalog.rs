@@ -1136,6 +1136,16 @@ pub fn lookup(locale: Locale, key: MsgKey) -> &'static str {
             "Активировать окно",
             "Fenster fokussieren",
         ],
+        ReviewCloseWindow => [
+            "Close window",
+            "关闭窗口",
+            "ウィンドウを閉じる",
+            "창 닫기",
+            "Cerrar ventana",
+            "Fechar janela",
+            "Закрыть окно",
+            "Fenster schließen",
+        ],
         ReviewBlock => [
             "Run {count} steps",
             "连续执行 {count} 步",
@@ -5464,6 +5474,16 @@ pub fn lookup_ascii(locale: Locale, key: MsgKey) -> &'static str {
             "Focar janela",
             "Aktivirovat okno",
             "Fenster fokussieren",
+        ],
+        ReviewCloseWindow => [
+            "Close window",
+            "Guanbi chuangkou",
+            "Windou o tojiru",
+            "Chang datgi",
+            "Cerrar ventana",
+            "Fechar janela",
+            "Zakryt okno",
+            "Fenster schliessen",
         ],
         ReviewBlock => [
             "Run {count} steps",

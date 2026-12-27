@@ -903,6 +903,7 @@ pub enum ReviewAction {
     LaunchApp,
     OpenUrl,
     FocusWindow,
+    CloseWindow,
     Block {
         steps: usize,
     },
@@ -963,6 +964,7 @@ impl ReviewDetails {
             ReviewAction::LaunchApp => "Launch application".into(),
             ReviewAction::OpenUrl => "Open URL".into(),
             ReviewAction::FocusWindow => "Focus window".into(),
+            ReviewAction::CloseWindow => "Close window".into(),
             ReviewAction::Block { steps } => format!("Action block ({steps} steps)"),
         }
     }

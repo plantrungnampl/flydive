@@ -86,6 +86,8 @@ pub struct Harness {
     /// What has the keyboard focus. None makes the lookup fail.
     pub focus: Mutex<Option<FocusKind>>,
     pub dialog: Mutex<Option<FocusedDialog>>,
+    /// Appears with the next action, such as a menu.
+    pub next_dialog: Mutex<Option<FocusedDialog>>,
     pub fail_capture: AtomicBool,
     /// The app that the next click brings to the front, and the one there now.
     pub opens: Mutex<Option<String>>,
@@ -113,6 +115,33 @@ pub struct Harness {
     pub applied: Mutex<Vec<(u64, Primitive)>>,
     pub scenes: Mutex<Vec<Scene>>,
     pub trace: Mutex<Vec<&'static str>>,
+    /// Every top-level window. None when the backend cannot list them.
+    pub windows: Mutex<Option<Vec<FakeWindow>>>,
+    /// Comes to the front with the next `open_url`.
+    pub brings: Mutex<Option<FakeWindow>>,
+    /// Windows that were asked to close.
+    pub closes: Mutex<Vec<String>>,
+    /// A window that is asked to close stays open, as with unsaved work.
+    pub stays_open: AtomicBool,
+}
+
+#[derive(Clone)]
+pub struct FakeWindow {
+    pub id: u64,
+    pub title: &'static str,
+    pub process: u32,
+    pub visible: bool,
+}
+
+impl FakeWindow {
+    fn identity(&self) -> WindowIdentity {
+        WindowIdentity {
+            id: self.id.to_string(),
+            app: Some("app.exe".into()),
+            process_id: Some(self.process),
+            lifetime: Some("start".into()),
+        }
+    }
 }
 
 pub fn config() -> ControlConfig {
@@ -252,7 +281,57 @@ impl DesktopBackend for Harness {
         _: &'a str,
         _: CancellationToken,
     ) -> BoxFuture<'a, Result<flydive::control::DispatchDisposition, DesktopError>> {
+        if let Some(window) = self.brings.lock().unwrap().take() {
+            self.window.store(window.id, Ordering::Relaxed);
+            let mut windows = self.windows.lock().unwrap();
+            let windows = windows.get_or_insert_default();
+            windows.retain(|w| w.id != window.id);
+            windows.push(window);
+        }
         Box::pin(async { Ok(flydive::control::DispatchDisposition::Dispatched) })
+    }
+
+    fn list_windows(&self) -> BoxFuture<'_, Result<Option<Vec<FocusCandidate>>, DesktopError>> {
+        let windows = self.windows.lock().unwrap().as_ref().map(|windows| {
+            windows
+                .iter()
+                .filter(|w| w.visible)
+                .map(|w| FocusCandidate {
+                    id: w.id.to_string(),
+                    title: w.title.into(),
+                    app: w.identity().app,
+                    class: None,
+                })
+                .collect()
+        });
+        Box::pin(async { Ok(windows) })
+    }
+
+    fn window_identities(
+        &self,
+    ) -> BoxFuture<'_, Result<Option<Vec<WindowIdentity>>, DesktopError>> {
+        let windows = self.windows.lock().unwrap();
+        let all = windows
+            .as_ref()
+            .map(|windows| windows.iter().map(FakeWindow::identity).collect());
+        Box::pin(async { Ok(all) })
+    }
+
+    fn close_window<'a>(
+        &'a self,
+        window: &'a WindowIdentity,
+    ) -> BoxFuture<'a, Result<bool, DesktopError>> {
+        self.log("close");
+        let mut windows = self.windows.lock().unwrap();
+        let windows = windows.as_mut().unwrap();
+        let found = windows.iter().any(|w| w.identity() == *window);
+        if found {
+            self.closes.lock().unwrap().push(window.id.clone());
+            if !self.stays_open.load(Ordering::Relaxed) {
+                windows.retain(|w| w.identity() != *window);
+            }
+        }
+        Box::pin(async move { Ok(found) })
     }
 
     fn preflight<'a>(&'a self, pin: &'a TargetBinding) -> BoxFuture<'a, CheckResult> {
@@ -337,6 +416,9 @@ impl DesktopBackend for Harness {
                 return Err(error);
             }
             self.log("apply");
+            if let Some(dialog) = self.next_dialog.lock().unwrap().take() {
+                *self.dialog.lock().unwrap() = Some(dialog);
+            }
             if matches!(
                 primitive,
                 Primitive::Click { .. } | Primitive::Release { .. }

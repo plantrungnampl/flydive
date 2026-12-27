@@ -202,6 +202,7 @@ pub(super) struct Owner {
     unresolved: Vec<ledger::PendingReceipt>,
     reconcile_after: Option<Instant>,
     policy: Arc<Policy>,
+    opened: Arc<Mutex<super::opened::OpenedWindows>>,
     holding: Option<Arc<Attempt>>,
     release_retry_finished: bool,
     held: HeldInputs,
@@ -310,6 +311,7 @@ impl Owner {
             held: HeldInputs::default(),
             held_step: None,
             policy: Arc::new(Policy::new(&config, desktop.as_ref())),
+            opened: Default::default(),
             outcomes: broadcast::channel(16).0,
             budget,
             monitor: MonitorState::Healthy,
@@ -407,6 +409,10 @@ impl Owner {
 
     fn set_monitor(&mut self, state: MonitorState) {
         self.motion.clear();
+        if state != MonitorState::Healthy {
+            // What the user does now goes unseen.
+            self.opened.lock().unwrap().user_input();
+        }
         self.monitor = state;
     }
 
@@ -1466,6 +1472,7 @@ impl Owner {
                 None => self.remote.semantic.clone(),
             },
             policy: self.policy.clone(),
+            opened: self.opened.clone(),
             pacing: self.config.pacing,
             post_action: PostAction::Automatic,
             entry: None,

@@ -1,6 +1,7 @@
 //! Win32 visible-window enumeration and exact-HWND activation.
 
 use std::{
+    collections::HashMap,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -9,20 +10,25 @@ use std::{
 };
 
 use windows_sys::Win32::{
-    Foundation::{CloseHandle, FILETIME, HWND, LPARAM, POINT, RECT},
+    Foundation::{
+        CloseHandle, ERROR_ACCESS_DENIED, ERROR_INVALID_WINDOW_HANDLE, FILETIME, HWND, LPARAM,
+        POINT, RECT,
+    },
     Graphics::Dwm::{DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute},
     System::Threading::{
         GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
     },
+    UI::Input::KeyboardAndMouse::IsWindowEnabled,
     UI::WindowsAndMessaging::{
         EnumWindows, GA_ROOT, GW_OWNER, GetAncestor, GetForegroundWindow, GetPropW, GetWindow,
         GetWindowRect, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic,
-        IsWindow, IsWindowVisible, SW_RESTORE, SetForegroundWindow, ShowWindowAsync,
-        WindowFromPoint,
+        IsWindow, IsWindowVisible, PostMessageW, SW_RESTORE, SetForegroundWindow, ShowWindowAsync,
+        WM_CLOSE, WindowFromPoint,
     },
 };
 
 use super::{DesktopError, PILL_PROPERTY, PhysicalPixels, rect, win32_plan, window_class};
+use crate::control::RefusalCode;
 use crate::desktop::{
     AppCoverage, CheckResult, Rect, SurfaceEvidence, TargetBinding, WindowGeometry, WindowIdentity,
     focus::{FocusCandidate, executable_basename},
@@ -120,6 +126,51 @@ pub(crate) fn close_corner((x, y): (i32, i32)) -> bool {
     let (right, top) = (frame.x.saturating_add_unsigned(frame.width), frame.y);
     (0..=(WIDTH * scale) as i32).contains(&(right - x))
         && (0..=(HEIGHT * scale) as i32).contains(&(y - top))
+}
+
+const MENU: &str = "#32768";
+/// Also tooltips, lists and other small windows of a XAML app. The Win+X menu
+/// is one of these.
+const XAML_POPUP: &str = "Xaml_WindowedPopupClass";
+
+/// Visible windows that can be an open menu, and whether Windows has a class for
+/// it. A browser draws its menus in ordinary windows in front of its main window.
+pub(crate) fn menu_windows() -> Vec<(HWND, bool)> {
+    struct Probe {
+        foreground: HWND,
+        in_front: bool,
+        found: Vec<(HWND, bool)>,
+    }
+    // From the top window down.
+    unsafe extern "system" fn collect(hwnd: HWND, data: LPARAM) -> i32 {
+        let probe = unsafe { &mut *(data as *mut Probe) };
+        if hwnd == probe.foreground {
+            probe.in_front = false;
+        }
+        if unsafe { IsWindowVisible(hwnd) } == 0 || is_window_cloaked(hwnd) {
+            return 1;
+        }
+        let known = matches!(window_class(hwnd).as_deref(), Some(MENU | XAML_POPUP));
+        if known || (probe.in_front && process_id(hwnd) == process_id(probe.foreground)) {
+            probe.found.push((hwnd, known));
+        }
+        1
+    }
+    let mut probe = Probe {
+        foreground: unsafe { GetForegroundWindow() },
+        in_front: true,
+        found: Vec::new(),
+    };
+    unsafe { EnumWindows(Some(collect), (&raw mut probe) as LPARAM) };
+    probe.found
+}
+
+pub(crate) fn is_visible(hwnd: HWND) -> bool {
+    unsafe { IsWindowVisible(hwnd) != 0 }
+}
+
+pub(crate) fn is_classic_menu(hwnd: HWND) -> bool {
+    window_class(hwnd).as_deref() == Some(MENU)
 }
 
 pub(crate) fn excluded_class(hwnd: HWND, apps: &[String]) -> bool {
@@ -372,35 +423,104 @@ fn activate_hwnd(raw: usize, id: &str, cancelled: &AtomicBool) -> Result<bool, D
     win32_plan::activation_result(raw, accepted, foreground as usize)
 }
 
-pub(super) async fn list_windows() -> Result<Option<Vec<FocusCandidate>>, DesktopError> {
+fn enumerate_identities() -> Result<Vec<WindowIdentity>, DesktopError> {
+    unsafe extern "system" fn collect(hwnd: HWND, data: LPARAM) -> i32 {
+        unsafe { &mut *(data as *mut Vec<usize>) }.push(hwnd as usize);
+        1
+    }
+    let windows = win32_plan::enumerate_windows(|out: &mut Vec<usize>| unsafe {
+        EnumWindows(Some(collect), std::ptr::from_mut(out) as LPARAM)
+    })?;
+    // One process often has dozens of hidden windows.
+    let mut processes = HashMap::new();
+    Ok(windows
+        .into_iter()
+        .filter_map(|raw| {
+            let hwnd = raw as HWND;
+            let pid = process_id(hwnd)?;
+            let (app, lifetime) = processes
+                .entry(pid)
+                .or_insert_with(|| (process_name(pid), process_start(pid)))
+                .clone();
+            Some(WindowIdentity {
+                id: format!("{hwnd:p}"),
+                app,
+                process_id: Some(pid),
+                lifetime,
+            })
+        })
+        .collect())
+}
+
+/// Post what the X button sends. The program decides what to do with it, so
+/// unsaved work still gets its question.
+fn request_close(window: &WindowIdentity) -> Result<bool, DesktopError> {
+    let hwnd = parse_hwnd_id(&window.id)
+        .ok_or_else(|| DesktopError::InvalidInput("Invalid Windows window ID".into()))?
+        as HWND;
+    // Windows reuses window handles.
+    if identity(hwnd).as_ref() != Some(window) {
+        return Ok(false);
+    }
+    if window_class(hwnd).is_some_and(|class| {
+        matches!(
+            class.as_str(),
+            "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
+        )
+    }) {
+        return Err(DesktopError::InvalidInput(
+            "This is the desktop or the taskbar, not a window that can close".into(),
+        ));
+    }
+    if unsafe { IsWindowEnabled(hwnd) } == 0 {
+        return Err(DesktopError::Unavailable(
+            "A dialog in this window waits for an answer, so it cannot close yet".into(),
+        ));
+    }
+    if unsafe { PostMessageW(hwnd, WM_CLOSE, 0, 0) } != 0 {
+        return Ok(true);
+    }
+    let error = std::io::Error::last_os_error();
+    match error.raw_os_error().map(|code| code as u32) {
+        Some(ERROR_ACCESS_DENIED) => Err(DesktopError::Preflight(RefusalCode::ElevatedWindow)),
+        Some(ERROR_INVALID_WINDOW_HANDLE) => Ok(false),
+        _ => Err(DesktopError::Backend(format!("PostMessageW: {error}"))),
+    }
+}
+
+/// Dropping the future stops work that has not started yet.
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce(&AtomicBool) -> Result<T, DesktopError> + Send + 'static,
+) -> Result<T, DesktopError> {
     let cancelled = Arc::new(AtomicBool::new(false));
     let _guard = CancelOnDrop(cancelled.clone());
     let (tx, rx) = tokio::sync::oneshot::channel();
     tokio::task::spawn_blocking(move || {
         if !tx.is_closed() && !cancelled.load(Ordering::Acquire) {
-            let _ = tx.send(enumerate_visible_windows());
+            let _ = tx.send(work(&cancelled));
         }
     });
-    let windows = rx
-        .await
-        .map_err(|error| DesktopError::Backend(error.to_string()))??;
-    Ok(Some(windows))
+    rx.await
+        .map_err(|error| DesktopError::Backend(error.to_string()))?
+}
+
+pub(super) async fn list_windows() -> Result<Option<Vec<FocusCandidate>>, DesktopError> {
+    blocking(|_| enumerate_visible_windows()).await.map(Some)
 }
 
 pub(super) async fn focus_window_by_id(id: &str) -> Result<bool, DesktopError> {
     let raw = parse_hwnd_id(id)
         .ok_or_else(|| DesktopError::InvalidInput(format!("Invalid Windows window ID: {id}")))?;
-    let id_owned = id.to_owned();
-    let cancelled = Arc::new(AtomicBool::new(false));
-    let _guard = CancelOnDrop(cancelled.clone());
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    tokio::task::spawn_blocking(move || {
-        if !tx.is_closed() && !cancelled.load(Ordering::Acquire) {
-            let _ = tx.send(activate_hwnd(raw, &id_owned, &cancelled));
-        }
-    });
-    rx.await
-        .map_err(|error| DesktopError::Backend(error.to_string()))?
+    let id = id.to_owned();
+    blocking(move |cancelled| activate_hwnd(raw, &id, cancelled)).await
+}
+
+pub(super) async fn window_identities() -> Result<Vec<WindowIdentity>, DesktopError> {
+    blocking(|_| enumerate_identities()).await
+}
+
+pub(super) async fn close_window(window: WindowIdentity) -> Result<bool, DesktopError> {
+    blocking(move |_| request_close(&window)).await
 }
 
 #[cfg(test)]
@@ -511,6 +631,13 @@ mod tests {
         );
         assert_eq!(found.class.as_deref(), Some("Static"));
         assert!(window_title(untitled.0).is_empty());
+        let all = enumerate_identities().expect("EnumWindows should succeed");
+        let ours = |hwnd: HWND| all.iter().find(|w| w.id == format!("{hwnd:p}"));
+        assert!(ours(untitled.0).is_some());
+        // A handle that now belongs to another process is never closed.
+        let mut reused = ours(own.0).unwrap().clone();
+        reused.lifetime = Some("1".into());
+        assert!(!request_close(&reused).unwrap());
         assert_eq!(
             app_coverage(outer_bounds(untitled.0).unwrap(), &[expected_exe]),
             AppCoverage::Excluded

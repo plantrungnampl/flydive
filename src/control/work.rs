@@ -55,6 +55,7 @@ pub(super) struct Work {
     pub topology: u64,
     pub semantic: Option<Arc<SemanticBinding>>,
     pub policy: Arc<execution::Policy>,
+    pub opened: Arc<std::sync::Mutex<opened::OpenedWindows>>,
     pub pacing: ActionPacing,
     pub post_action: PostAction,
     pub entry: Option<TextEntryEvidence>,
@@ -598,6 +599,7 @@ impl Work {
                     }
                     "launch_app" => ResolvedStep::LaunchApp(target.clone()),
                     "focus_window" => ResolvedStep::FocusWindow(target.clone()),
+                    "close_window" => native::window_to_close(self, target).await?,
                     "clipboard_paste" if target.is_empty() => ResolvedStep::Key {
                         chord: self.desktop.paste_chord(),
                     },
@@ -829,6 +831,13 @@ impl Work {
         telemetry::scope_motion(self.execute_inner(update, instant, pin, before_out)).await
     }
 
+    /// What a launch brought up, for the model. Never log it: a window title
+    /// can be private.
+    async fn opened_note(&self, before: &Option<opened::Before>) -> Option<String> {
+        let front = self.last.as_ref()?.active_window.as_ref();
+        Some(native::describe_new_windows(self, before.as_ref()?, front).await)
+    }
+
     async fn before_native(
         &self,
         frame: &Observation,
@@ -964,6 +973,7 @@ impl Work {
         let started_at = Instant::now();
         let mut predicate = None;
         let mut resolved_window_id: Option<String> = None;
+        let mut windows_before = None;
         let mut grounded = false;
         let mut effect = String::new();
         let (receipt, target_roi) = match update {
@@ -1044,7 +1054,11 @@ impl Work {
                                 }
                                 FocusMatch::Ambiguous(matches) => {
                                     return Ok(ResultMsg::Failed(
-                                        crate::desktop::focus::format_ambiguous(&target, &matches),
+                                        crate::desktop::focus::format_ambiguous(
+                                            "focus_window",
+                                            &target,
+                                            &matches,
+                                        ),
                                     ));
                                 }
                                 FocusMatch::None => {
@@ -1094,6 +1108,7 @@ impl Work {
                             }
                             _ => &target,
                         };
+                        windows_before = native::windows_before(self).await;
                         self.before_native(&before, None, None).await?;
                         let dispatch = native::dispatch(self, name, resolved_target).await?;
                         self.attempt.as_ref().unwrap().mark(id, dispatch);
@@ -1119,13 +1134,23 @@ impl Work {
                                 cap.source == InterventionSource::Win32LowLevelHook
                             });
                         if name == "launch_app" && win32 {
+                            // Looking too early would find only an older
+                            // window of the same app.
+                            if let Some(before) = &windows_before {
+                                native::await_new_window(self, before).await;
+                            }
                             // Its shorter deadline must not cancel the whole step.
                             let ctx = self.ctx.clone();
                             self.ctx.cancellation_token = ctx.cancellation_token.child_token();
                             let result = native::reconcile_foreground(self, &target, receipt).await;
                             self.ctx = ctx;
                             let error = match result {
-                                Ok(evidence) => return Ok(ResultMsg::Verified(evidence)),
+                                Ok(mut evidence) => {
+                                    if let Some(note) = self.opened_note(&windows_before).await {
+                                        evidence.verdict = evidence.verdict.with_note(&note);
+                                    }
+                                    return Ok(ResultMsg::Verified(evidence));
+                                }
                                 Err(error) => error,
                             };
                             // The app may be on the screen anyway. Without a new
@@ -1133,14 +1158,50 @@ impl Work {
                             if self.capture(self.capture_request.clone()).await.is_err() {
                                 tracing::warn!(target: "flydive::control", "capture_after_launch_failed");
                             }
-                            return Ok(ResultMsg::AppliedUnverified {
-                                receipt,
-                                reason: format!(
-                                    "Launch dispatched. Foreground unverified: {error}"
-                                ),
-                            });
+                            let mut reason =
+                                format!("Launch dispatched. Foreground unverified: {error}");
+                            if let Some(note) = self.opened_note(&windows_before).await {
+                                reason = format!("{reason}. {note}");
+                            }
+                            return Ok(ResultMsg::AppliedUnverified { receipt, reason });
                         }
                         (receipt, None)
+                    }
+                    "close_window" => {
+                        let step = pin.or_else(|| self.attempt.as_ref()?.resolved.get());
+                        let Some(ResolvedStep::CloseWindow { window, .. }) =
+                            step.map(|pin| pin.step.clone())
+                        else {
+                            return Err(ControlError::Unavailable);
+                        };
+                        let attempt = self.attempt.clone().ok_or(ControlError::Unavailable)?;
+                        self.before_native(&before, Some(&window.id), None).await?;
+                        // Without a card, the user may have used it just now.
+                        if pin.is_none() && !self.opened.lock().unwrap().owns(&window) {
+                            attempt.mark(id, DispatchDisposition::NotDispatched);
+                            return Err(attempt.refuse(RefusalCode::StaleTarget));
+                        }
+                        if !self.wait(self.desktop.close_window(&window)).await? {
+                            attempt.mark(id, DispatchDisposition::NotDispatched);
+                            return Ok(ResultMsg::Failed("That window is no longer open".into()));
+                        }
+                        attempt.mark(id, DispatchDisposition::Dispatched);
+                        let receipt = Receipt {
+                            observation_id: id,
+                            started_at,
+                            completed_at: Instant::now(),
+                        };
+                        let verdict = native::await_closed(self, &window).await;
+                        let after = match self.after(receipt).await {
+                            Ok(frame) => frame,
+                            Err(failure) => return Ok(failure),
+                        };
+                        return Ok(ResultMsg::Verified(Evidence {
+                            observation_id: after.observation_id,
+                            verdict,
+                            elapsed: started_at.elapsed(),
+                            completed_at: Some(receipt.completed_at),
+                        }));
                     }
                     name if name == "click" || gate::destructive(name) => {
                         let query = if target.trim().is_empty() {
@@ -1216,6 +1277,7 @@ impl Work {
         };
         let observation_id = after.observation_id;
         let arrived = arrived_app(&before, &after);
+        let opened = self.opened_note(&windows_before).await;
         let captured = Instant::now();
         let evidence = VerifyTrace {
             action: self.trace,
@@ -1263,6 +1325,10 @@ impl Work {
         // "The region changed" is also true when the wrong app opened.
         let verdict = match arrived {
             Some(app) => verdict.with_note(&format!("The app in front is now {app:?}.")),
+            None => verdict,
+        };
+        let verdict = match opened {
+            Some(note) => verdict.with_note(&note),
             None => verdict,
         };
         Ok(ResultMsg::Verified(Evidence {

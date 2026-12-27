@@ -423,9 +423,71 @@ pub(super) fn answer_loses(label: &str, dialog: &FocusedDialog) -> bool {
     (accepts(label) && loses(&dialog.text)) || (declines(label) && asks_to_save(&dialog.text))
 }
 
-/// A control that closes a tab or a window, by its own name or because the
-/// platform says so. Anything longer that only mentions it, such as a search
-/// result, starts with another word.
+/// A control that turns the computer off or ends the session of the user, which
+/// closes everything.
+fn ends_session(name: &str) -> bool {
+    let name = name.trim();
+    let name = [
+        "update and ",
+        "cập nhật và ",
+        "更新并",
+        "更新並",
+        "更新して",
+        "업데이트 및 ",
+        "actualizar y ",
+        "atualizar e ",
+        "обновить и ",
+        "aktualisieren und ",
+    ]
+    .iter()
+    .find_map(|update| name.strip_prefix(update))
+    .unwrap_or(name);
+    matches!(
+        name,
+        "shut down"
+            | "shutdown"
+            | "power off"
+            | "turn off"
+            | "restart"
+            | "restart now"
+            | "reboot"
+            | "sign out"
+            | "log out"
+            | "log off"
+            | "tắt máy"
+            | "khởi động lại"
+            | "đăng xuất"
+            | "关机"
+            | "關機"
+            | "重启"
+            | "重新啟動"
+            | "注销"
+            | "登出"
+            | "シャットダウン"
+            | "再起動"
+            | "サインアウト"
+            | "시스템 종료"
+            | "다시 시작"
+            | "로그아웃"
+            | "apagar"
+            | "reiniciar"
+            | "cerrar sesión"
+            | "desligar"
+            | "sair"
+            | "завершение работы"
+            | "завершить работу"
+            | "перезагрузка"
+            | "перезагрузить"
+            | "выход"
+            | "herunterfahren"
+            | "neu starten"
+            | "abmelden"
+    )
+}
+
+/// A control that closes a tab or a window, or ends the whole session, by its
+/// own name or because the platform says so. Anything longer that only
+/// mentions it, such as a search result, starts with another word.
 pub(super) fn closes(label: &str) -> bool {
     const CLOSE: &[&str] = &[
         "close",
@@ -475,6 +537,7 @@ pub(super) fn closes(label: &str) -> bool {
             .any(|word| CLOSE.contains(word));
         (verb && has_phrase(&name, WHAT))
             || matches!(name.trim(), "exit" | "quit" | "thoát")
+            || ends_session(&name)
             || (["关闭", "關閉", "閉じる", "닫기"]
                 .iter()
                 .any(|word| line.contains(word))
@@ -588,6 +651,18 @@ pub(super) fn typed(update: &Update) -> Option<(&str, bool)> {
     }
 }
 
+/// A letter chooses a menu item by its access key. After more than one, a
+/// submenu can be open that nobody has looked at.
+fn menu_accepts(text: &str, menu: &[crate::desktop::MenuItem]) -> bool {
+    let mut chars = text.chars().flat_map(char::to_lowercase);
+    let first = chars.next();
+    chars.next().is_some()
+        || menu.iter().any(|item| {
+            (item.name.is_empty() || destructive(&item.name) || closes(&item.name))
+                && (first == Some(' ') || item.key.is_none() || item.key == first)
+        })
+}
+
 /// In a dialog, Space presses the focused button and a letter the button that
 /// it is underlined in. "n" says no, which loses something only where the
 /// question is whether to save.
@@ -595,6 +670,9 @@ pub(super) fn typing_accepts(update: &Update, dialog: &FocusedDialog) -> bool {
     let Some((text, alt)) = typed(update) else {
         return false;
     };
+    if !dialog.menu.is_empty() {
+        return menu_accepts(text, &dialog.menu);
+    }
     if dialog.field && !alt {
         return false;
     }
@@ -1009,13 +1087,17 @@ pub(super) fn details(
                 "launch_app" | "launch" => ReviewAction::LaunchApp,
                 "open_url" => ReviewAction::OpenUrl,
                 "focus_window" | "focus" => ReviewAction::FocusWindow,
+                "close_window" => ReviewAction::CloseWindow,
                 _ => ReviewAction::Click {
                     button: crate::desktop::MouseButton::Left,
                     count: 1,
                 },
             };
             ReviewDetails {
-                application: if action == ReviewAction::LaunchApp {
+                application: if matches!(
+                    action,
+                    ReviewAction::LaunchApp | ReviewAction::CloseWindow
+                ) {
                     application
                 } else {
                     None

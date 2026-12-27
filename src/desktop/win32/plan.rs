@@ -412,9 +412,9 @@ pub fn symbol_keys(code: i16, held: impl Fn(u16) -> bool) -> Option<Vec<u16>> {
 
 /// Only publish a complete snapshot. EnumWindows can fail after calling the
 /// collector, when a partial list could make an ambiguous target look unique.
-pub fn enumerate_windows(
-    enumerate: impl FnOnce(&mut Vec<FocusCandidate>) -> i32,
-) -> Result<Vec<FocusCandidate>, DesktopError> {
+pub fn enumerate_windows<T>(
+    enumerate: impl FnOnce(&mut Vec<T>) -> i32,
+) -> Result<Vec<T>, DesktopError> {
     let mut windows = Vec::new();
     if enumerate(&mut windows) == 0 {
         return Err(DesktopError::Backend(format!(

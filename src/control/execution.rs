@@ -408,7 +408,9 @@ impl Work {
         {
             return Err(ControlError::ReviewRejected(ReviewRejection::FocusChanged));
         }
-        let destination = if let ResolvedStep::FocusWindow(query) = &pin.step
+        let destination = if let ResolvedStep::CloseWindow { window, .. } = &pin.step {
+            Some(window.clone())
+        } else if let ResolvedStep::FocusWindow(query) = &pin.step
             && (!self.policy.gate.settings.allowed_apps.is_empty()
                 || self.policy.gate.settings.external.is_some())
             && let Some(windows) = self.wait(self.desktop.list_windows()).await?

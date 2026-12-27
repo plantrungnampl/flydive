@@ -208,6 +208,7 @@ impl Owner {
                 .and_then(|a| a.resolved.get())
                 .and_then(|pin| match &pin.step {
                     ResolvedStep::LaunchApp(id) => Some(id.clone()),
+                    ResolvedStep::CloseWindow { window, .. } => window.app.clone(),
                     _ => None,
                 })
         };

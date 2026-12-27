@@ -222,6 +222,21 @@ pub(super) trait Driver: Clone + Send + Sync + 'static {
     ) -> impl Future<Output = Result<bool, DesktopError>> + Send {
         async { Ok(false) }
     }
+    fn window_identities(
+        &self,
+    ) -> impl Future<Output = Result<Option<Vec<WindowIdentity>>, DesktopError>> + Send {
+        async { Ok(None) }
+    }
+    fn close_window(
+        &self,
+        _window: &WindowIdentity,
+    ) -> impl Future<Output = Result<bool, DesktopError>> + Send {
+        async {
+            Err(DesktopError::Unavailable(
+                "Closing windows unavailable".into(),
+            ))
+        }
+    }
     fn record(&self, _primitive: Primitive) {}
 }
 
@@ -1075,6 +1090,19 @@ impl<D: Driver> DesktopBackend for D {
     fn focus_window_by_id(&self, id: &str) -> BoxFuture<'_, Result<bool, DesktopError>> {
         let id = id.to_owned();
         Box::pin(async move { Driver::focus_window_by_id(self, &id).await })
+    }
+
+    fn window_identities(
+        &self,
+    ) -> BoxFuture<'_, Result<Option<Vec<WindowIdentity>>, DesktopError>> {
+        Box::pin(Driver::window_identities(self))
+    }
+
+    fn close_window<'a>(
+        &'a self,
+        window: &'a WindowIdentity,
+    ) -> BoxFuture<'a, Result<bool, DesktopError>> {
+        Box::pin(Driver::close_window(self, window))
     }
 }
 

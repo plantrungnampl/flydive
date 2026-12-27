@@ -152,7 +152,7 @@ pub fn pick_focus_window<'a>(candidates: &'a [FocusCandidate], target: &str) -> 
     FocusMatch::from_candidates(matches)
 }
 
-pub fn format_ambiguous(target: &str, matches: &[&FocusCandidate]) -> String {
+pub fn format_ambiguous(intent: &str, target: &str, matches: &[&FocusCandidate]) -> String {
     let listed: Vec<String> = matches
         .iter()
         .take(5)
@@ -164,7 +164,7 @@ pub fn format_ambiguous(target: &str, matches: &[&FocusCandidate]) -> String {
         String::new()
     };
     format!(
-        "Ambiguous focus_window target \"{target}\"; matching windows: {}{extra}. Pass a more exact window title or window ID.",
+        "Ambiguous {intent} target \"{target}\"; matching windows: {}{extra}. Pass a more exact window title or window ID.",
         listed.join(", ")
     )
 }
@@ -426,7 +426,7 @@ mod tests {
         match pick_focus_window(&identical_titles, "Untitled") {
             FocusMatch::Ambiguous(matches) => {
                 assert_eq!(matches.len(), 2);
-                let message = format_ambiguous("Untitled", &matches);
+                let message = format_ambiguous("focus_window", "Untitled", &matches);
                 assert!(message.contains("\"Untitled\" (id: 0x10)"), "{message}");
                 assert!(message.contains("\"Untitled\" (id: 0x20)"), "{message}");
             }

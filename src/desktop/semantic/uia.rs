@@ -19,7 +19,7 @@ use crate::{
     control::EntryEvidenceRef,
     desktop::{
         DesktopError, EntryEvidence, EntryReason, EntrySource, EntryState, FocusKind,
-        FocusedDialog, FocusedInput, LABEL_CLOSES, LABEL_TAB, Rect, SemanticSnapshot,
+        FocusedDialog, FocusedInput, LABEL_CLOSES, LABEL_TAB, MenuItem, Rect, SemanticSnapshot,
         WindowIdentity,
         semantic::{
             FOCUS_TIMEOUT, SemanticNode, SemanticProvider, SnapshotBuilder, SnapshotLimits,
@@ -351,8 +351,8 @@ mod native {
             Variant::{VARIANT, VT_BOOL},
         },
         UI::Accessibility::{
-            CUIAutomation, ExpandCollapseState_Collapsed, IUIAutomation, IUIAutomationElement,
-            IUIAutomationExpandCollapsePattern, IUIAutomationInvokePattern,
+            CUIAutomation, ExpandCollapseState_Collapsed, IUIAutomation, IUIAutomationCondition,
+            IUIAutomationElement, IUIAutomationExpandCollapsePattern, IUIAutomationInvokePattern,
             IUIAutomationSelectionItemPattern, IUIAutomationTextPattern,
             IUIAutomationTogglePattern, IUIAutomationTreeWalker, TreeScope_Subtree,
             UIA_ButtonControlTypeId, UIA_CONTROLTYPE_ID, UIA_CheckBoxControlTypeId,
@@ -361,11 +361,12 @@ mod native {
             UIA_EditControlTypeId, UIA_ExpandCollapsePatternId, UIA_GroupControlTypeId,
             UIA_HasKeyboardFocusPropertyId, UIA_HyperlinkControlTypeId, UIA_InvokePatternId,
             UIA_IsDialogPropertyId, UIA_IsPasswordPropertyId, UIA_IsReadOnlyAttributeId,
-            UIA_ListControlTypeId, UIA_ListItemControlTypeId, UIA_MenuItemControlTypeId,
-            UIA_PATTERN_ID, UIA_PROPERTY_ID, UIA_PaneControlTypeId, UIA_RadioButtonControlTypeId,
-            UIA_SelectionItemPatternId, UIA_SliderControlTypeId, UIA_SplitButtonControlTypeId,
-            UIA_TabItemControlTypeId, UIA_TextControlTypeId, UIA_TextEditPatternId,
-            UIA_TextPatternId, UIA_TogglePatternId, UIA_WindowControlTypeId,
+            UIA_ListControlTypeId, UIA_ListItemControlTypeId, UIA_MenuControlTypeId,
+            UIA_MenuItemControlTypeId, UIA_PATTERN_ID, UIA_PROPERTY_ID, UIA_PaneControlTypeId,
+            UIA_RadioButtonControlTypeId, UIA_SelectionItemPatternId, UIA_SliderControlTypeId,
+            UIA_SplitButtonControlTypeId, UIA_TabItemControlTypeId, UIA_TextControlTypeId,
+            UIA_TextEditPatternId, UIA_TextPatternId, UIA_TogglePatternId,
+            UIA_ToolTipControlTypeId, UIA_WindowControlTypeId,
         },
     };
 
@@ -401,7 +402,7 @@ mod native {
             Query::FocusedEntry => focused_entry(&uia),
             Query::FocusedInput => focused_input(&uia),
             Query::FocusKind => focus_kind(&uia),
-            Query::FocusedDialog => focused_dialog(&uia),
+            Query::FocusedDialog => dialog_or_menu(&uia),
             Query::LabelAt(x, y) => label_at(&uia, POINT { x, y }),
             Query::PressAt {
                 point: (x, y),
@@ -713,6 +714,136 @@ mod native {
         Ok(false)
     }
 
+    fn dialog_or_menu(uia: &IUIAutomation) -> Result<Reply, EntryReason> {
+        let menu = open_menus(uia);
+        let dialog = focused_dialog(uia);
+        if menu.is_empty() {
+            return dialog;
+        }
+        let dialog = match dialog {
+            Ok(Reply::Dialog(Some(dialog))) => dialog,
+            _ => FocusedDialog::default(),
+        };
+        Ok(Reply::Dialog(Some(FocusedDialog { menu, ..dialog })))
+    }
+
+    /// The items of every open menu. A menu that cannot be read counts as one
+    /// item without a name. So does any other small window that cannot be read,
+    /// unless the keys go to a text field.
+    fn open_menus(uia: &IUIAutomation) -> Vec<MenuItem> {
+        let mut items = Vec::new();
+        for (window, known) in win32::menu_windows() {
+            let window = HWND(window);
+            let read = unsafe { uia.ElementFromHandle(window) }
+                .map_err(reason)
+                .and_then(|root| {
+                    let menu = known || contains(uia, &root, UIA_MenuControlTypeId)?;
+                    let found = if menu {
+                        menu_items(uia, &root)?
+                    } else {
+                        Vec::new()
+                    };
+                    // A tooltip or a list is no menu.
+                    let clear = !menu
+                        || !found.is_empty()
+                        || contains(uia, &root, UIA_ToolTipControlTypeId)?;
+                    Ok((found, clear))
+                });
+            let unread = match read {
+                Ok((found, clear)) => {
+                    items.extend(found);
+                    !clear
+                }
+                // It can have closed in the meantime.
+                Err(_) => win32::is_visible(window.0),
+            };
+            if unread && (win32::is_classic_menu(window.0) || !typing_in_a_field(uia)) {
+                items.push(MenuItem::default());
+            }
+        }
+        if items.is_empty() {
+            items = focused_menu(uia);
+        }
+        items
+    }
+
+    /// Some apps, and web pages, draw a menu inside their main window.
+    fn focused_menu(uia: &IUIAutomation) -> Vec<MenuItem> {
+        let Ok(focus) = (unsafe { uia.GetFocusedElement() }) else {
+            return Vec::new();
+        };
+        let menu = match unsafe { focus.CurrentControlType() } {
+            Ok(kind) if kind == UIA_MenuControlTypeId => Ok(focus),
+            Ok(kind) if kind == UIA_MenuItemControlTypeId => unsafe {
+                uia.ControlViewWalker()
+                    .and_then(|walker| walker.GetParentElement(&focus))
+            },
+            _ => return Vec::new(),
+        };
+        menu.map_err(reason)
+            .and_then(|menu| menu_items(uia, &menu))
+            .ok()
+            .filter(|items| !items.is_empty())
+            .unwrap_or_else(|| vec![MenuItem::default()])
+    }
+
+    fn of_type(
+        uia: &IUIAutomation,
+        kind: UIA_CONTROLTYPE_ID,
+    ) -> Result<IUIAutomationCondition, EntryReason> {
+        unsafe { uia.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(kind.0)) }
+            .map_err(reason)
+    }
+
+    fn contains(
+        uia: &IUIAutomation,
+        root: &IUIAutomationElement,
+        kind: UIA_CONTROLTYPE_ID,
+    ) -> Result<bool, EntryReason> {
+        match unsafe { root.FindFirst(TreeScope_Subtree, &of_type(uia, kind)?) } {
+            Ok(_) => Ok(true),
+            // No match is an empty result with a success code.
+            Err(error) if error.code().is_ok() => Ok(false),
+            Err(error) => Err(reason(error)),
+        }
+    }
+
+    fn menu_items(
+        uia: &IUIAutomation,
+        root: &IUIAutomationElement,
+    ) -> Result<Vec<MenuItem>, EntryReason> {
+        const ITEMS: i32 = 128;
+        const NAME_UNITS: usize = 200;
+        let kind = of_type(uia, UIA_MenuItemControlTypeId)?;
+        let found = unsafe { root.FindAll(TreeScope_Subtree, &kind) }.map_err(reason)?;
+        let count = unsafe { found.Length() }.map_err(reason)?;
+        let mut items = Vec::new();
+        for index in 0..count.min(ITEMS) {
+            let item = unsafe { found.GetElement(index) }.map_err(reason)?;
+            let name = unsafe { item.CurrentName() }.map_err(reason)?;
+            let key = unsafe { item.CurrentAccessKey() }
+                .map(|key| key.to_string())
+                .unwrap_or_default();
+            items.push(MenuItem {
+                name: String::from_utf16_lossy(&name[..name.len().min(NAME_UNITS)]),
+                // Such as "u" or "Alt+F, S".
+                key: key.to_lowercase().chars().rfind(|c| c.is_alphanumeric()),
+            });
+        }
+        if count > ITEMS {
+            items.push(MenuItem::default());
+        }
+        Ok(items)
+    }
+
+    fn typing_in_a_field(uia: &IUIAutomation) -> bool {
+        unsafe { uia.GetFocusedElement() }.is_ok_and(|focus| {
+            unsafe { focus.CurrentControlType() }.is_ok_and(|kind| {
+                kind == UIA_EditControlTypeId || kind == UIA_ComboBoxControlTypeId
+            }) || unsafe { focus.GetCurrentPattern(UIA_TextEditPatternId) }.is_ok()
+        })
+    }
+
     /// What the dialog around the keyboard focus says. A main window is none,
     /// so a list of mails that mentions deleting something does not count.
     fn focused_dialog(uia: &IUIAutomation) -> Result<Reply, EntryReason> {
@@ -765,6 +896,7 @@ mod native {
             text: texts.join("\n"),
             focus: if field { None } else { Some(name(&focus)?) },
             field,
+            menu: Vec::new(),
         })))
     }
 
