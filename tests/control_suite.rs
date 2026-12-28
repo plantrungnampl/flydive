@@ -1694,7 +1694,7 @@ async fn timeout_does_not_execute_and_late_confirmation_cannot_revive_review() {
     let control = io.start().await;
     let id = review(
         &control,
-        Update::Ready(Action::Text("sudo rm -rf dir".into())),
+        Update::Ready(Action::Text("sudo rm -rf dir\n".into())),
     )
     .await;
     tokio::time::advance(config().review_timeout - Duration::from_millis(1)).await;
@@ -1747,9 +1747,10 @@ async fn destructive_intents_labels_shell_commands_and_chords_only_allow_locate_
         semantic("Purchase", "order"),
         semantic("delete_file", "archive"),
         semantic("grant_permission", "share"),
-        semantic("clipboard_paste", "mkfs.ext4 /dev/example"),
-        Update::Ready(Action::Text("dd if=example of=target".into())),
-        Update::Ready(Action::Text("chmod 777 file".into())),
+        semantic("clipboard_paste", "mkfs.ext4 /dev/example\n"),
+        Update::Ready(Action::Text("dd if=example of=target\n".into())),
+        semantic("launch_app", "Example Setup"),
+        semantic("open_url", "https://example.org/items/delete"),
         Update::Ready(Action::Key {
             chord: vec!["CTRL".into(), "Backspace".into()],
         }),
@@ -11037,6 +11038,96 @@ async fn enter_runs_without_a_card_when_a_web_page_itself_has_the_focus() {
         assert_eq!(control.status().await.unwrap().review_id, None);
         assert!(!io.applied.lock().unwrap().is_empty(), "{result:?}");
     }
+}
+
+async fn asks_in(focus: Option<FocusKind>, open: Option<FocusedDialog>, update: Update) -> bool {
+    let io = Arc::new(Harness::default());
+    *io.focus.lock().unwrap() = focus;
+    *io.dialog.lock().unwrap() = open;
+    let control = io.start().await;
+    control.observe(CaptureRequest::default()).await.unwrap();
+    let asked = matches!(submit(&control, update).await, Ok(ResultMsg::Nack { .. }));
+    assert_eq!(asked, control.status().await.unwrap().review_id.is_some());
+    assert_eq!(asked, io.applied.lock().unwrap().is_empty());
+    asked
+}
+
+#[tokio::test]
+async fn enter_and_delete_ask_only_where_something_can_be_sent_or_lost() {
+    use FocusKind::*;
+    let lines = || Update::Ready(Action::Text("one\ntwo\n".into()));
+    // Whether Enter, text with line breaks and Delete ask.
+    for (focus, expected) in [
+        (Some(Search), [false, false, false]),
+        (Some(Text), [false, false, false]),
+        (Some(Item), [false, true, true]),
+        (Some(Page), [false, true, true]),
+        (Some(Field), [true, true, false]),
+        (Some(Control), [true, true, true]),
+        (Some(Dialog), [true, true, true]),
+        (Some(Unknown), [true, true, true]),
+        (None, [true, true, true]),
+    ] {
+        let updates = [press(&["Enter"]), lines(), press(&["Delete"])];
+        for (update, expected) in updates.into_iter().zip(expected) {
+            let label = format!("{focus:?} {update:?}");
+            assert_eq!(asks_in(focus, None, update).await, expected, "{label}");
+        }
+    }
+    // A dialog that deletes something listens for Enter too.
+    for focus in [Search, Text, Item] {
+        let open = dialog(LOSS, "", false);
+        assert!(asks_in(Some(focus), open, press(&["Enter"])).await);
+    }
+    // The default button of a dialog can do something else than the item.
+    let plain = || dialog("Print", "", false);
+    assert!(asks_in(Some(Item), plain(), press(&["Enter"])).await);
+    assert!(!asks_in(Some(Search), plain(), press(&["Enter"])).await);
+    // Clears the data of a browser.
+    let clear = press(&["ctrl", "shift", "Delete"]);
+    assert!(asks_in(Some(Field), None, clear).await);
+}
+
+#[tokio::test]
+async fn routine_words_do_not_ask_and_risky_steps_still_do() {
+    let text = |text: &str| Update::Ready(Action::Text(text.into()));
+    for update in [
+        text("please send the format and reset the password"),
+        text("rm -rf build"),
+        semantic("open_url", "https://example.org/search?q=delete+a+file"),
+    ] {
+        assert!(!asks("", None, update.clone()).await, "{update:?}");
+    }
+    let click = || by_point()[0].clone();
+    for label in [
+        "Send",
+        "Post",
+        "Reply",
+        "Place order",
+        "Sign out",
+        "Delete",
+        "Discard draft",
+        "Buy now",
+        "Install",
+        "Shut down",
+        "Close other tabs",
+        "Gửi",
+        "Night light\nsystem setting",
+    ] {
+        assert!(asks(label, None, click()).await, "{label}");
+    }
+    for label in [
+        "Terminal",
+        "Printers",
+        "Installed apps",
+        "Search",
+        "Format cells",
+        "Blog post",
+    ] {
+        assert!(!asks(label, None, click()).await, "{label}");
+    }
+    let replace = dialog("The file already exists. Replace it?", "Yes", false);
+    assert!(asks("Yes", replace, click()).await);
 }
 
 #[tokio::test]

@@ -591,6 +591,13 @@ pub(super) fn closes(label: &str) -> bool {
     })
 }
 
+/// The point is on a switch of Windows Settings.
+pub(super) fn changes_setting(label: &str) -> bool {
+    label
+        .lines()
+        .any(|line| line == crate::desktop::LABEL_SETTING)
+}
+
 /// The point is on a tab, which the platform says in a line of its own.
 pub(super) fn on_tab(label: &str) -> bool {
     label.lines().any(|line| line == crate::desktop::LABEL_TAB)
@@ -614,8 +621,18 @@ fn loses(text: &str) -> bool {
                 "xóa",
                 "xoá",
                 "loại bỏ",
+                "overwrite",
+                "replace",
+                "already exists",
+                "ghi đè",
+                "thay thế",
             ],
         )
+}
+
+/// The dialog asks about something that can get lost.
+pub(super) fn at_risk(dialog: &FocusedDialog) -> bool {
+    loses(&dialog.text) || asks_to_save(&dialog.text) || dialog.menu.iter().any(risky_item)
 }
 
 /// A button that says yes to whatever its dialog asks, such as "Yes", "&Có" or
@@ -805,10 +822,79 @@ pub(super) fn destructive(label: &str) -> bool {
                     | "terminalexec"
                     | "exec"
                     | "execute"
-                    | "shell"
-                    | "terminal"
+                    | "install"
+                    | "uninstall"
+                    | "overwrite"
             )
         })
+        || matches!(
+            spaced(label).as_str(),
+            " post " | " tweet " | " comment " | " reply " | " order " | " bình luận "
+        )
+        || spaced(label).contains(" place order ")
+        || spaced(label).contains(" order now ")
+}
+
+/// What Enter on a focused control with this name does is routine. A list row
+/// can hold a whole message, so only a short name counts as a label.
+pub(crate) fn routine_press(name: &str, row: bool) -> bool {
+    const LABEL_CHARS: usize = 60;
+    !name.trim().is_empty()
+        && !closes(name)
+        && !accepts(name)
+        && !declines(name)
+        && ((row && name.chars().count() > LABEL_CHARS) || !destructive(name))
+}
+
+/// The name of a field starts by saying that it searches.
+pub(crate) fn names_a_search(name: &str) -> bool {
+    let name = spaced(name);
+    [
+        "search",
+        "tìm",
+        "tra cứu",
+        "buscar",
+        "rechercher",
+        "suchen",
+        "поиск",
+    ]
+    .iter()
+    .any(|word| name.starts_with(&format!(" {word} ")))
+        || ["搜索", "搜尋", "検索", "검색"]
+            .iter()
+            .any(|word| name.trim_start().starts_with(word))
+}
+
+/// Text that the Start menu could run as a command.
+pub(crate) fn runs_command(text: &str) -> bool {
+    text.contains(['/', '\\'])
+        || text.contains(" -")
+        || shell(text)
+        || spaced(text)
+            .split_whitespace()
+            .any(|word| matches!(word, "shutdown" | "logoff" | "format"))
+}
+
+/// An address whose words, apart from what is searched for, name a risk.
+fn risky_url(target: &str) -> bool {
+    const QUERIES: [&str; 7] = ["q", "query", "search", "search_query", "keyword", "k", "wd"];
+    let Ok(url) = url::Url::parse(target) else {
+        return destructive(target);
+    };
+    destructive(url.host_str().unwrap_or_default())
+        || destructive(url.path())
+        || destructive(url.fragment().unwrap_or_default())
+        || url.query_pairs().any(|(key, value)| {
+            !QUERIES.contains(&&*key) && (destructive(&key) || destructive(&value))
+        })
+}
+
+/// Starting this program installs or removes software.
+pub(super) fn installs(app: &str) -> bool {
+    let app = app.to_lowercase();
+    ["setup", "install", "unins"]
+        .iter()
+        .any(|word| app.contains(word))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -860,6 +946,37 @@ pub(super) fn effect(update: &Update) -> Effect {
         | Update::SceneDelta { .. }
         | Update::TaskList(_) => Effect::ReadOnly,
     }
+}
+
+/// Delete or Backspace, alone or with one of Ctrl and Shift. In text it only
+/// takes away text. Ctrl+Shift+Delete clears the data of a browser.
+pub(super) fn erases(update: &Update) -> bool {
+    let Update::Ready(Action::Key { chord }) = update else {
+        return false;
+    };
+    let is = |key: &str, names: &[&str]| names.iter().any(|name| key.eq_ignore_ascii_case(name));
+    match chord.as_slice() {
+        [key] => is(key, &["delete", "del", "backspace"]),
+        [modifier, key] => {
+            is(modifier, &["ctrl", "control", "shift"]) && is(key, &["delete", "del", "backspace"])
+        }
+        _ => false,
+    }
+}
+
+/// Text with line breaks, each of which presses Enter, and no other control key.
+pub(super) fn typed_lines(update: &Update) -> bool {
+    match update {
+        Update::Ready(Action::Text(text)) => breaks_lines(text),
+        Update::SemanticAction { intent, target, .. } => {
+            intent.eq_ignore_ascii_case("clipboard_paste") && breaks_lines(target)
+        }
+        _ => false,
+    }
+}
+
+fn breaks_lines(text: &str) -> bool {
+    text.contains(['\r', '\n']) && !text.contains(['\x08', '\x7f'])
 }
 
 pub(super) fn single_backspace(update: &Update) -> bool {
@@ -938,7 +1055,8 @@ pub(super) fn requires_review(update: &Update) -> bool {
                     || (keys.contains(&"alt") && *key == "f4")
             })
         }
-        Update::Ready(Action::Text(text)) => shell(text) || has_control_key(text),
+        // Words are only text until Enter runs or sends them.
+        Update::Ready(Action::Text(text)) => has_control_key(text),
         Update::Ready(
             Action::Click {
                 target: Target::Query(label),
@@ -953,20 +1071,37 @@ pub(super) fn requires_review(update: &Update) -> bool {
             intent,
             target,
             expected_effect,
-        } => {
-            destructive(intent)
-                || shell(intent)
-                || shell(target)
-                || destructive(target)
-                || destructive(expected_effect)
-                || (intent.eq_ignore_ascii_case("click") && closes(target))
-                || (intent.eq_ignore_ascii_case("clipboard_paste") && has_control_key(target))
-        }
+        } => match intent.to_ascii_lowercase().as_str() {
+            // What these do is known, whatever the model expects of them.
+            // Closing a window has a rule of its own.
+            "focus_window" | "close_window" => false,
+            "launch_app" => shell(target) || installs(target),
+            "open_url" => risky_url(target),
+            "clipboard_paste" => has_control_key(target),
+            _ => {
+                destructive(intent)
+                    || shell(intent)
+                    || shell(target)
+                    || destructive(target)
+                    || destructive(expected_effect)
+                    || (intent.eq_ignore_ascii_case("click") && closes(target))
+            }
+        },
         Update::Block(block) => block
             .steps()
             .iter()
             .any(|step| requires_review(&Update::Ready(step.clone().into()))),
         _ => false,
+    }
+}
+
+/// The part of requires_review that fits the step, as a fixed name for the log.
+pub(super) fn review_rule(update: &Update) -> &'static str {
+    match update {
+        Update::Ready(Action::Key { .. }) => "key",
+        Update::Ready(Action::Text(_)) => "text_control_key",
+        Update::Block(_) => "block",
+        _ => "risky_word",
     }
 }
 

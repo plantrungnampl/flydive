@@ -1266,6 +1266,18 @@ impl Owner {
             session_tag = self.session_tag.as_str(), turn = self.turn_id, "action_failed");
     }
 
+    /// Which rule asks the user. Never the step's own words.
+    pub(super) fn log_card(&self) {
+        if self.protected_input {
+            return;
+        }
+        let (action, step) = self.action.unwrap_or(("none", 0));
+        let rule = self.attempt.as_ref().and_then(|a| a.rule.get());
+        tracing::warn!(target: "flydive::control",
+            action, step, rule = rule.copied().unwrap_or("none"),
+            session_tag = self.session_tag.as_str(), turn = self.turn_id, "confirm_needed");
+    }
+
     /// An approval that could not be used. Codes only.
     pub(super) fn log_rejection(&self, reason: ReviewRejection) {
         if self.protected_input {

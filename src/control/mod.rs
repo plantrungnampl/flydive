@@ -34,6 +34,8 @@ pub use canvas::{AnnotationLayer, AnnotationLifecycle, AnnotationOwner};
 pub use claim::{ClaimError, DesktopClaim};
 pub use gate::Effect;
 pub(crate) use gate::vietnamese_risk;
+#[cfg(windows)]
+pub(crate) use gate::{names_a_search, routine_press, runs_command};
 pub use hold::{
     HeldGroup, HeldInput, HeldInputState, HeldInputs, HeldKeys, HoldSpec, HoldState, Modifier,
 };

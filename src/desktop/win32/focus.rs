@@ -109,6 +109,18 @@ pub(super) fn hit((x, y): (i32, i32)) -> Option<WindowIdentity> {
     identity(unsafe { GetAncestor(child, GA_ROOT) })
 }
 
+/// Whether this process is the Settings app or the security app of Windows.
+pub(crate) fn is_settings(pid: u32) -> bool {
+    process_name(pid).is_some_and(|name| {
+        let name = name.to_ascii_lowercase();
+        name.starts_with("systemsettings") || name.starts_with("sechealthui")
+    })
+}
+
+pub(crate) fn is_excel(pid: u32) -> bool {
+    process_name(pid).is_some_and(|name| name.to_ascii_lowercase().starts_with("excel"))
+}
+
 /// Whether a button at this pixel is the X of a main window: the last button in
 /// the top right corner, whoever draws it. A dialog has an owner and only
 /// disappears.
@@ -329,7 +341,7 @@ pub(super) fn preflight(target: &TargetBinding) -> CheckResult {
     if result == CheckResult::Unavailable {
         // Which part was missing, never which window it was.
         tracing::warn!(target: "flydive::control",
-            code = if original.foreground.is_none() { "no_active_window_in_screenshot" } else { "incomplete" },
+            reason = if original.foreground.is_none() { "no_active_window_in_screenshot" } else { "incomplete" },
             bounds_then = original.geometry.is_some(), bounds_now = live.geometry.is_some(),
             hit_then = original.hit.is_some(), hit_now = live.hit.is_some(),
             "target_unavailable");

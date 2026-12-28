@@ -69,6 +69,7 @@ impl Launcher {
             || DesktopError::Unavailable(format!("Cannot resolve application {target:?}"));
         let destination =
             match app_target(target)? {
+                AppTarget::Settings(link) => Destination::Url(link.into()),
                 AppTarget::Executable(path) => {
                     if !Path::new(path).is_file() {
                         return Err(missing());

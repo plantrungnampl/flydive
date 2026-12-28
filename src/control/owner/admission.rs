@@ -130,13 +130,17 @@ impl SafetyAdmission {
         let pin = work.resolve(update, &frame, frame.bounds).await?;
         if matches!(base, AdmissionDecision::Allow)
             && match &pin.step {
-                super::ResolvedStep::LaunchApp(id) => gate::shell(id) || gate::destructive(id),
+                super::ResolvedStep::LaunchApp(id) => gate::shell(id) || gate::installs(id),
                 super::ResolvedStep::CloseWindow { window, .. } => {
                     !work.opened.lock().unwrap().owns(window)
                 }
                 _ => false,
             }
         {
+            let _ = attempt.rule.set(match &pin.step {
+                super::ResolvedStep::CloseWindow { .. } => "close_window",
+                _ => "launch",
+            });
             base = AdmissionDecision::Review {
                 review_id: self.review_id,
             };
@@ -160,7 +164,11 @@ impl SafetyAdmission {
                 .supports_confirmation()
                 .then_some(self.review_id),
         ) {
-            Ok(admission) => Ok(admission),
+            Ok(admission) => {
+                // Keeps the first rule, so this names only a card of the policy's own.
+                let _ = attempt.rule.set("policy");
+                Ok(admission)
+            }
             Err(code) => {
                 attempt.refuse(code);
                 Ok(AdmissionDecision::Block(code.label().into()))
@@ -198,7 +206,9 @@ impl SafetyAdmission {
         };
         let code = match work.wait(work.desktop.label_at(pixel)).await {
             Ok(Some(label)) => {
-                let closes = gate::closes(&label) || (middle && gate::on_tab(&label));
+                let closes = gate::closes(&label)
+                    || (middle && gate::on_tab(&label))
+                    || gate::changes_setting(&label);
                 if !closes && !gate::destructive(&label) && !work.answer_loses(&label).await? {
                     return Ok(false);
                 }
@@ -221,17 +231,25 @@ impl SafetyAdmission {
             .is_some_and(|open| open.menu.iter().any(gate::risky_item)))
     }
 
-    /// Enter sends, submits or runs something from a text field, a control or a
-    /// dialog. On a web page with none of them in focus, such as a drawing
-    /// board, it has nothing to send. Anything unknown still asks.
-    async fn enter_reaches_only_the_page(&self, work: &mut Work) -> Result<bool, ControlError> {
+    /// Enter sends, submits or runs something from most text fields and dialogs.
+    /// In a search box, a document, a harmless control or on a web page itself it
+    /// does not. Anything unknown still asks.
+    async fn enter_is_routine(&self, work: &mut Work, lines: bool) -> Result<bool, ControlError> {
         if work.binding.kind != crate::surface::SurfaceKind::Native {
             return Ok(false);
         }
         let code = match work.wait(work.desktop.focus_kind()).await {
             // The menu of a browser takes the key before the page does.
             Ok(FocusKind::Page) => {
-                return Ok(work.dialog().await?.is_none_or(|open| open.menu.is_empty()));
+                return Ok(!lines && work.dialog().await?.is_none_or(|open| open.menu.is_empty()));
+            }
+            Ok(kind @ (FocusKind::Search | FocusKind::Text | FocusKind::Item)) => {
+                // Letters of the text would choose other items first. In a
+                // dialog, Enter on an item can press the default button.
+                return Ok(!(lines && kind == FocusKind::Item)
+                    && work.dialog().await?.is_none_or(|open| {
+                        !gate::at_risk(&open) && (kind != FocusKind::Item || open.text.is_empty())
+                    }));
             }
             Ok(kind) => kind.code(),
             Err(ControlError::Desktop(DesktopError::Cancelled)) => {
@@ -242,6 +260,24 @@ impl SafetyAdmission {
         };
         tracing::info!(target: "flydive::control", code, "enter_asks");
         Ok(false)
+    }
+
+    /// The keyboard writes into text, so Delete can only take away text.
+    async fn focus_is_text(&self, work: &mut Work) -> Result<bool, ControlError> {
+        if work.binding.kind != crate::surface::SurfaceKind::Native {
+            return Ok(false);
+        }
+        match work.wait(work.desktop.focus_kind()).await {
+            Ok(kind) => Ok(matches!(
+                kind,
+                FocusKind::Search | FocusKind::Text | FocusKind::Field
+            )),
+            Err(ControlError::Desktop(DesktopError::Cancelled)) => {
+                Err(DesktopError::Cancelled.into())
+            }
+            Err(ControlError::Desktop(_)) => Ok(false),
+            Err(error) => Err(error),
+        }
     }
 
     async fn safety(
@@ -314,27 +350,37 @@ impl SafetyAdmission {
             accepts_loss = work.answer_loses(name).await?;
         }
         let entry = &work.entry;
-        let floor = if node_review
-            || accepts_loss
-            || mode == ExecutionMode::StepConfirm
-            || matches!(
-                entry,
-                Some(TextEntryEvidence::UnknownFocus { .. } | TextEntryEvidence::Protected)
-            )
-            || (matches!(entry, Some(TextEntryEvidence::Unavailable))
-                && work.policy.requires_clear())
+        let floor = if node_review {
+            Some("control")
+        } else if accepts_loss {
+            Some("loses_work")
+        } else if mode == ExecutionMode::StepConfirm {
+            Some("every_step")
+        } else if matches!(
+            entry,
+            Some(TextEntryEvidence::UnknownFocus { .. } | TextEntryEvidence::Protected)
+        ) || (matches!(entry, Some(TextEntryEvidence::Unavailable))
+            && work.policy.requires_clear())
         {
-            true
-        } else if gate::single_backspace(update) {
-            !gate::editable(&work.capture(work.capture_request.clone()).await?)
+            Some("password_check")
+        } else if gate::single_backspace(update)
+            && gate::editable(&work.capture(work.capture_request.clone()).await?)
+        {
+            None
+        } else if gate::erases(update) {
+            (!self.focus_is_text(work).await?).then_some("delete")
+        } else if gate::typed_lines(update) {
+            (!self.enter_is_routine(work, true).await?).then_some("text_enter")
         } else if matches!(update, Update::Ready(Action::Key { chord }) if gate::plain_enter(chord))
         {
-            !self.enter_reaches_only_the_page(work).await?
+            (!self.enter_is_routine(work, false).await?).then_some("enter")
+        } else if gate::requires_review(update) {
+            Some(gate::review_rule(update))
         } else {
-            gate::requires_review(update) || self.risky_label(update, work).await?
+            self.risky_label(update, work).await?.then_some("control")
         };
         // A decider never receives an opportunity to waive the mandatory floor.
-        if !floor {
+        let rule = if floor.is_none() {
             let (editable, frame) = match update {
                 Update::Ready(Action::Text(_)) if mode == ExecutionMode::Standard => {
                     // Focus evidence is optional: unavailable capture stays None (fail-closed)
@@ -371,8 +417,13 @@ impl SafetyAdmission {
                 }
                 Err(error) => return Err(error.into()),
             }
+            "risk_advice"
         } else {
             work.decider_calls_saved += 1;
+            floor.unwrap_or_default()
+        };
+        if let Some(attempt) = &work.attempt {
+            let _ = attempt.rule.set(rule);
         }
 
         Ok(AdmissionDecision::Review {

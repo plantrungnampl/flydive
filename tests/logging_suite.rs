@@ -1751,6 +1751,18 @@ fn pauses_and_rejected_approvals_are_logged_as_codes() {
         ]
         .map(|codes| codes.map(str::to_owned));
         assert_eq!(seen[..2], expected, "{log}");
+        let cards: Vec<_> = records(&log)
+            .into_iter()
+            .map(|r| r["fields"].clone())
+            .filter(|f| f["message"] == "confirm_needed")
+            .collect();
+        assert_eq!(cards.len(), 2, "{log}");
+        assert!(
+            cards
+                .iter()
+                .all(|f| f["action"] == "key" && f["rule"] == "delete"),
+            "{log}"
+        );
         return;
     }
     let path = PathBuf::from(std::env::var_os("LOG_PATH").unwrap());

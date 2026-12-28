@@ -19,8 +19,8 @@ use crate::{
     control::EntryEvidenceRef,
     desktop::{
         DesktopError, EntryEvidence, EntryReason, EntrySource, EntryState, FocusKind,
-        FocusedDialog, FocusedInput, LABEL_CLOSES, LABEL_TAB, MenuItem, Rect, SemanticSnapshot,
-        WindowIdentity,
+        FocusedDialog, FocusedInput, LABEL_CLOSES, LABEL_SETTING, LABEL_TAB, MenuItem, Rect,
+        SemanticSnapshot, WindowIdentity,
         semantic::{
             ENTRY_TIMEOUT, FOCUS_TIMEOUT, SemanticNode, SemanticProvider, SnapshotBuilder,
             SnapshotLimits,
@@ -355,19 +355,20 @@ mod native {
             CUIAutomation, ExpandCollapseState_Collapsed, IUIAutomation, IUIAutomationCondition,
             IUIAutomationElement, IUIAutomationExpandCollapsePattern, IUIAutomationInvokePattern,
             IUIAutomationSelectionItemPattern, IUIAutomationTextPattern,
-            IUIAutomationTogglePattern, IUIAutomationTreeWalker, TreeScope_Subtree,
-            UIA_ButtonControlTypeId, UIA_CONTROLTYPE_ID, UIA_CheckBoxControlTypeId,
-            UIA_ComboBoxControlTypeId, UIA_ControlTypePropertyId, UIA_DocumentControlTypeId,
-            UIA_E_ELEMENTNOTENABLED, UIA_E_INVALIDOPERATION, UIA_E_NOTSUPPORTED,
-            UIA_EditControlTypeId, UIA_ExpandCollapsePatternId, UIA_GroupControlTypeId,
-            UIA_HasKeyboardFocusPropertyId, UIA_HyperlinkControlTypeId, UIA_InvokePatternId,
-            UIA_IsDialogPropertyId, UIA_IsPasswordPropertyId, UIA_IsReadOnlyAttributeId,
-            UIA_ListControlTypeId, UIA_ListItemControlTypeId, UIA_MenuControlTypeId,
-            UIA_MenuItemControlTypeId, UIA_PATTERN_ID, UIA_PROPERTY_ID, UIA_PaneControlTypeId,
-            UIA_RadioButtonControlTypeId, UIA_SelectionItemPatternId, UIA_SliderControlTypeId,
-            UIA_SplitButtonControlTypeId, UIA_TabItemControlTypeId, UIA_TextControlTypeId,
-            UIA_TextEditPatternId, UIA_TextPatternId, UIA_TogglePatternId,
-            UIA_ToolTipControlTypeId, UIA_WindowControlTypeId,
+            IUIAutomationTogglePattern, IUIAutomationTreeWalker, IUIAutomationValuePattern,
+            TreeScope_Subtree, UIA_ButtonControlTypeId, UIA_CONTROLTYPE_ID,
+            UIA_CheckBoxControlTypeId, UIA_ComboBoxControlTypeId, UIA_ControlTypePropertyId,
+            UIA_DataItemControlTypeId, UIA_DocumentControlTypeId, UIA_E_ELEMENTNOTENABLED,
+            UIA_E_INVALIDOPERATION, UIA_E_NOTSUPPORTED, UIA_EditControlTypeId,
+            UIA_ExpandCollapsePatternId, UIA_GroupControlTypeId, UIA_HasKeyboardFocusPropertyId,
+            UIA_HyperlinkControlTypeId, UIA_InvokePatternId, UIA_IsDialogPropertyId,
+            UIA_IsPasswordPropertyId, UIA_IsReadOnlyAttributeId, UIA_ListControlTypeId,
+            UIA_ListItemControlTypeId, UIA_MenuControlTypeId, UIA_MenuItemControlTypeId,
+            UIA_PATTERN_ID, UIA_PROPERTY_ID, UIA_PaneControlTypeId, UIA_RadioButtonControlTypeId,
+            UIA_SelectionItemPatternId, UIA_SliderControlTypeId, UIA_SplitButtonControlTypeId,
+            UIA_TabItemControlTypeId, UIA_TextControlTypeId, UIA_TextEditPatternId,
+            UIA_TextPatternId, UIA_TogglePatternId, UIA_ToolTipControlTypeId,
+            UIA_TreeItemControlTypeId, UIA_ValuePatternId, UIA_WindowControlTypeId,
         },
     };
 
@@ -576,7 +577,11 @@ mod native {
             kind_of_focus(uia, &focus, &window).map(|kind| (focus, kind))
         };
         let (focus, kind) = settled(look)?;
-        if kind != FocusKind::Page {
+        // Only a kind that lets Enter through has to be certain.
+        if !matches!(
+            kind,
+            FocusKind::Page | FocusKind::Search | FocusKind::Text | FocusKind::Item
+        ) {
             return Ok(Reply::Focus(kind));
         }
         std::thread::sleep(AGAIN);
@@ -598,8 +603,12 @@ mod native {
     ) -> Result<FocusKind, EntryReason> {
         /// Deeper pages are left to the user.
         const PARENTS: usize = 64;
+        /// Editors, by the class of their text area: Notepad, Notepad++, Word and
+        /// the formula bar and edited cell of Excel.
+        const EDITORS: [&str; 5] = ["RichEditD2DPT", "Scintilla", "_WwG", "EXCEL<", "EXCEL6"];
         // The engine of Chrome, Edge and Electron. Elsewhere Enter can press a
-        // default button that does not have the focus.
+        // default button that does not have the focus. The caller asks about
+        // open dialogs.
         let web = |element: &IUIAutomationElement| {
             unsafe { element.CurrentFrameworkId() }
                 .map(|id| id == "Chrome")
@@ -615,12 +624,58 @@ mod native {
         {
             return Err(EntryReason::FocusChanged);
         }
-        if !web(focus)? {
-            return Ok(FocusKind::Unknown);
+        let class = unsafe { focus.CurrentClassName() }
+            .map_err(reason)?
+            .to_string();
+        if EDITORS.contains(&class.as_str()) {
+            return Ok(FocusKind::Text);
         }
         let kind = unsafe { focus.CurrentControlType() }.map_err(reason)?;
+        let pid = unsafe { focus.CurrentProcessId() }.map_err(reason)? as u32;
+        // A cell of Excel that is not being edited. Enter moves to the next one.
+        if kind == UIA_DataItemControlTypeId && win32::is_excel(pid) {
+            return Ok(FocusKind::Text);
+        }
+        let web_focus = web(focus)?;
         if kind == UIA_EditControlTypeId || kind == UIA_ComboBoxControlTypeId {
-            return Ok(FocusKind::Field);
+            return Ok(if searches(uia, focus, &class, web_focus)? {
+                FocusKind::Search
+            } else if web_focus {
+                FocusKind::Field
+            } else {
+                FocusKind::Unknown
+            });
+        }
+        if [
+            UIA_ButtonControlTypeId,
+            UIA_SplitButtonControlTypeId,
+            UIA_HyperlinkControlTypeId,
+            UIA_MenuItemControlTypeId,
+            UIA_ListItemControlTypeId,
+            UIA_TreeItemControlTypeId,
+            UIA_TabItemControlTypeId,
+        ]
+        .contains(&kind)
+        {
+            let name = unsafe { focus.CurrentName() }.map_err(reason)?.to_string();
+            // A switch of Windows Settings, or a choice from one of its lists.
+            let setting =
+                win32::is_settings(pid) && (class == "ComboBoxItem" || offers(UIA_TogglePatternId));
+            return Ok(
+                if !setting
+                    && crate::control::routine_press(
+                        &name,
+                        kind == UIA_ListItemControlTypeId || kind == UIA_TreeItemControlTypeId,
+                    )
+                {
+                    FocusKind::Item
+                } else {
+                    FocusKind::Control
+                },
+            );
+        }
+        if !web_focus {
+            return Ok(FocusKind::Unknown);
         }
         if kind == UIA_GroupControlTypeId {
             // An editable element without a role is a group as well. Chrome
@@ -699,6 +754,49 @@ mod native {
         } else {
             FocusKind::Page
         })
+    }
+
+    /// An address bar or a search box, by what it says about itself.
+    fn searches(
+        uia: &IUIAutomation,
+        field: &IUIAutomationElement,
+        class: &str,
+        web: bool,
+    ) -> Result<bool, EntryReason> {
+        const PARENTS: usize = 8;
+        // The address bar of Chrome and Edge, and that of Firefox.
+        let id = unsafe { field.CurrentAutomationId() }
+            .map_err(reason)?
+            .to_string()
+            .to_lowercase();
+        if class == "OmniboxViewViews" || id == "urlbar-input" {
+            return Ok(true);
+        }
+        let name = unsafe { field.CurrentName() }.map_err(reason)?.to_string();
+        let mut found = id.contains("search") || crate::control::names_a_search(&name);
+        if !found && web {
+            let walker = unsafe { uia.RawViewWalker() }.map_err(reason)?;
+            let mut element = field.clone();
+            for _ in 0..PARENTS {
+                let role = unsafe { element.CurrentAriaRole() }.map_err(reason)?;
+                if role == "searchbox" || role == "search" {
+                    found = true;
+                    break;
+                }
+                match unsafe { walker.GetParentElement(&element) } {
+                    Ok(parent) => element = parent,
+                    Err(_) => break,
+                }
+            }
+        }
+        if !found || web {
+            return Ok(found);
+        }
+        // The Start menu also runs a command that is typed into its search box.
+        let value: IUIAutomationValuePattern =
+            unsafe { field.GetCurrentPatternAs(UIA_ValuePatternId) }.map_err(reason)?;
+        let text = unsafe { value.CurrentValue() }.map_err(reason)?.to_string();
+        Ok(!crate::control::runs_command(&text))
     }
 
     /// A dialog can listen for Enter without holding the focus. Some pages call
@@ -984,6 +1082,21 @@ mod native {
             }
             if kind == UIA_TabItemControlTypeId {
                 names.push(LABEL_TAB.into());
+                break;
+            }
+            if ([
+                UIA_CheckBoxControlTypeId,
+                UIA_RadioButtonControlTypeId,
+                UIA_SliderControlTypeId,
+            ]
+            .contains(&kind)
+                || (kind == UIA_ListItemControlTypeId
+                    && unsafe { element.CurrentClassName() }.map_err(reason)? == "ComboBoxItem")
+                || (kind == UIA_ButtonControlTypeId
+                    && unsafe { element.GetCurrentPattern(UIA_TogglePatternId) }.is_ok()))
+                && win32::is_settings(unsafe { element.CurrentProcessId() }.map_err(reason)? as u32)
+            {
+                names.push(LABEL_SETTING.into());
                 break;
             }
             if button {

@@ -216,6 +216,7 @@ impl Owner {
                 })
         };
         let timeout = self.review_timeout(&reply);
+        self.log_card();
         self.review_ctrl = false;
         self.revoke_connections(true);
         self.motion.clear();
@@ -558,6 +559,9 @@ impl Owner {
         let limit = Instant::now() + self.config.review_timeout;
         let pending = self.pending.as_mut().unwrap();
         pending.rechecking = true;
+        // Nothing polls the watch from here on. Kept, a check that it had begun
+        // would hold the only slot and every recheck below would be refused.
+        pending.entry_watch = None;
         // The wait for the user is over. The checks do not get an hour.
         pending.prompt.deadline = pending.prompt.deadline.min(limit);
         self.job = Some(Box::pin(async move {

@@ -142,6 +142,8 @@ pub(crate) const BROWSER_SHORTCUTS: (&str, [&str; 2], [&str; 2]) = if cfg!(targe
 pub const LABEL_CLOSES: &str = "close window";
 /// The point is on a tab, but not on a button in it.
 pub const LABEL_TAB: &str = "tab item";
+/// The control is a switch in Windows Settings.
+pub const LABEL_SETTING: &str = "system setting";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TextEntryEvidence {
@@ -161,6 +163,12 @@ pub enum TextEntryEvidence {
 pub enum FocusKind {
     /// A web page itself: no text field, control or dialog.
     Page,
+    /// An address bar or a search box. Enter opens or looks something up.
+    Search,
+    /// The text of a document in an editor. Enter starts a new line.
+    Text,
+    /// A button, link or list item whose name says nothing risky. Enter presses it.
+    Item,
     Field,
     Control,
     Dialog,
@@ -172,6 +180,9 @@ impl FocusKind {
     pub const fn code(self) -> &'static str {
         match self {
             Self::Page => "page",
+            Self::Search => "search",
+            Self::Text => "text",
+            Self::Item => "item",
             Self::Field => "field",
             Self::Control => "control",
             Self::Dialog => "dialog",
@@ -340,7 +351,7 @@ pub trait DesktopBackend: Send + Sync {
     }
     /// The accessible name of the control at a physical pixel. None when it
     /// has none, or when the platform cannot tell. Never log it. A line of its
-    /// own, `LABEL_CLOSES` or `LABEL_TAB`, says what the name does not.
+    /// own, `LABEL_CLOSES`, `LABEL_TAB` or `LABEL_SETTING`, says what the name does not.
     fn label_at(&self, _point: (i32, i32)) -> BoxFuture<'_, Result<Option<String>, DesktopError>> {
         Box::pin(async { Ok(None) })
     }

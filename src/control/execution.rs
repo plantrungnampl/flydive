@@ -115,6 +115,8 @@ pub(super) struct Attempt {
     pub resolved: OnceLock<ResolvedAction>,
     /// The name of the risky control at the point, for the card. Never log it.
     pub control: OnceLock<String>,
+    /// The rule that asks for a card. A fixed name, for the log.
+    pub rule: OnceLock<&'static str>,
     pub semantic: Option<Arc<work::SemanticBinding>>,
     pub hold: Option<HoldSpec>,
     /// Set once the target passed its last check and input may go out.
@@ -140,6 +142,7 @@ impl Attempt {
             bound: OnceLock::new(),
             resolved: OnceLock::new(),
             control: OnceLock::new(),
+            rule: OnceLock::new(),
             semantic: None,
             progress: Mutex::new(Progress {
                 evidence,

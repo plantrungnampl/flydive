@@ -1970,6 +1970,9 @@ impl Owner {
             }
             .await;
             if must_ask && matches!(result, Ok(AdmissionDecision::Allow)) {
+                if let Some(attempt) = &work.attempt {
+                    let _ = attempt.rule.set("asked_before");
+                }
                 result = Ok(AdmissionDecision::Review {
                     review_id: admission.review_id,
                 });
