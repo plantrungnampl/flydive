@@ -221,6 +221,15 @@ pub(super) fn outer_bounds(hwnd: HWND) -> Option<Rect> {
         .then(|| rect(raw))
 }
 
+/// shortcut: another window can cover this one, compare the foreground window
+/// too when marks over other apps become a problem.
+pub(super) fn window_stayed(window: &crate::desktop::WindowInfo) -> Option<bool> {
+    let bounds = window.bounds?;
+    let hwnd = parse_hwnd_id(&window.id)? as HWND;
+    let _pixels = PhysicalPixels::enter().ok()?;
+    Some(unsafe { IsWindowVisible(hwnd) != 0 } && outer_bounds(hwnd) == Some(bounds))
+}
+
 fn visible_frame(hwnd: HWND) -> Option<Rect> {
     let mut raw = RECT::default();
     let hr = unsafe {

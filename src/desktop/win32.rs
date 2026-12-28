@@ -504,6 +504,10 @@ impl Driver for Win32Desktop {
         }
     }
 
+    fn window_stayed(&self, window: &WindowInfo) -> Option<bool> {
+        focus::window_stayed(window)
+    }
+
     fn run_box(&self, press: Option<(i32, i32)>) -> Option<RunBox> {
         classic::run_box(press)
     }

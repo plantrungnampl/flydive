@@ -451,6 +451,11 @@ impl Owner {
     pub(super) async fn input(&mut self, event: InputEvent) {
         if self.reaches_an_app(&event) {
             self.opened.lock().unwrap().user_input();
+            // The content under a drawing changes with a click or the wheel.
+            // A key can be the shortcut for a screenshot of it.
+            if !matches!(event.kind, InputKind::Key { .. }) && self.idle_mark() {
+                self.remove_mark().await;
+            }
         }
         if let InputKind::Confirm { presentation_id } = event.kind {
             // The hook saw one exact card. It may have closed or changed since.

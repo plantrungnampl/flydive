@@ -614,6 +614,7 @@ impl Owner {
         self.last = None;
         self.client_observation = None;
         self.annotations = None;
+        self.marked_window = None;
         self.remote
             .transition(crate::host::ExternalTurnState::Cancelled);
         self.remote.view = None;

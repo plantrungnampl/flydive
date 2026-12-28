@@ -33,8 +33,12 @@ pub(super) fn around((x, y): (i32, i32)) -> Rect {
 
 /// Where the newest drawing points, in desktop pixels.
 pub(super) fn spot(layer: &AnnotationLayer) -> Option<Rect> {
-    let pixel = |point: NormPoint| point.to_pixel(layer.source_bounds).ok();
-    Some(match layer.shapes.last()? {
+    place(layer.shapes.last()?, layer.source_bounds)
+}
+
+fn place(shape: &OverlayShape, source: Rect) -> Option<Rect> {
+    let pixel = |point: NormPoint| point.to_pixel(source).ok();
+    Some(match shape {
         OverlayShape::Box { bounds } => *bounds,
         OverlayShape::Circle { center, radius_px } => {
             let (x, y) = pixel(*center)?;
@@ -48,6 +52,27 @@ pub(super) fn spot(layer: &AnnotationLayer) -> Option<Rect> {
         }
         OverlayShape::Arrow { to: at, .. } | OverlayShape::Label { at, .. } => around(pixel(*at)?),
     })
+}
+
+/// Whether every shape that points at something points into the window.
+pub(super) fn on_window(layer: &AnnotationLayer, window: &crate::desktop::WindowInfo) -> bool {
+    let Some(bounds) = window.bounds else {
+        return false;
+    };
+    let mut pointing = layer
+        .shapes
+        .iter()
+        .filter(|shape| !matches!(shape, OverlayShape::Label { .. }))
+        .peekable();
+    pointing.peek().is_some()
+        && pointing.all(|shape| {
+            place(shape, layer.source_bounds).is_some_and(|at| {
+                bounds.contains(
+                    at.x.saturating_add_unsigned(at.width / 2),
+                    at.y.saturating_add_unsigned(at.height / 2),
+                )
+            })
+        })
 }
 
 pub(super) fn point(p: NormPoint) -> bool {

@@ -1161,8 +1161,14 @@ fn brain_batch(
                             still,
                         )
                     {
-                        super::brain::tools::checked(motor, "save_screenshot", args.clone(), false)
-                            .map(|(u, _)| u)
+                        super::brain::tools::checked(
+                            motor,
+                            "save_screenshot",
+                            args.clone(),
+                            false,
+                            None,
+                        )
+                        .map(|(u, _)| u)
                     } else {
                         Err(
                             ModelError::Protocol(crate::control::STILL_EXPORT_UNAVAILABLE.into())

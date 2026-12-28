@@ -203,6 +203,9 @@ impl Owner {
             self.partial(String::new());
             self.repeats.reset();
             self.progress = gate::ProgressGuard::default();
+            if self.idle_mark() {
+                self.drop_mark();
+            }
             self.status.state = Running;
         } else if let Err(error) = self.interrupt(Running).await {
             if let Some(reply) = reply {

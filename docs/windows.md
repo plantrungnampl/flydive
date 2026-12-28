@@ -44,6 +44,10 @@ Limits:
 - Dragging an element that a page marks as `draggable`, or out of a browser window into another program, does nothing. Drawing, selecting text and sliders work.
 - The keyboard and the active window are still shared with you.
 
+## Marks on the screen
+
+When you ask FlyDive to find or show something, it draws a box around it with a short label and answers in words as well. Clicks go through the mark. It stays after the answer, and FlyDive removes it when you give the next command, click or scroll in an app, or when the window under it moves, closes or is minimized. A mark can stay over another window that covers the first one.
+
 ## When Enter asks
 
 This section is about the Enter that FlyDive presses. Your own Enter approves a Confirm card, except when neither mouse nor keyboard was touched for a minute: the first Enter then does nothing, so that a card you have not seen yet is not approved by accident. The app behind does not get it either. Press Enter again, or click the button.
@@ -56,6 +60,8 @@ In a chat, a form or a terminal, Enter sends or runs something, so FlyDive shows
 - A web page itself or a plain area of it, such as a drawing board, in Chrome, Edge or an app built on the same engine. No dialog may be open on it. A side panel that calls itself a dialog does not count when it is part of the focused area and leaves its middle free.
 
 A second look 0.2 seconds later has to give the same answer. An open dialog or menu that can delete or discard something always asks.
+
+In the Run box, the command decides, however it is confirmed: Enter, Space or a click on OK, or text that ends in a line break. A page of Windows Settings (`ms-settings:`), and a short list of Windows tools without anything after their name, such as `winver`, run without a card. Everything else asks: `cmd`, scripts, paths, unknown programs, Ctrl+Shift+Enter, and a command that FlyDive cannot read. The card shows what would run. If the command changes after that, FlyDive does not run it. Typing in the box does not ask.
 
 Anything else asks: other text fields, Enter with Ctrl, Shift or Alt, and a control that gives no clear answer. Text with line breaks does not ask in a document or a cell. In a search box it does not ask when its only break is at the end and it does not look like a command. Everywhere else it asks. Delete and Backspace do not ask in a text field or a document, where they only take away text. On cells they ask. Space asks when the control that it presses has a risky name or is a switch in Windows Settings. With `--log warn,control=info`, the log says why Enter asked: `field`, `control`, `dialog`, `unknown` or `lookup_failed`. FlyDive knows only what the app tells accessibility tools. A page that sends something on Enter with nothing in focus and an unmarked dialog looks harmless to it, and so does a field that wrongly calls itself a search box. `execution_mode = "step_confirm"` asks before every step.
 

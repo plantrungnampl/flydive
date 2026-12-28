@@ -250,6 +250,7 @@ impl Session {
             wait.ready(self.active.as_ref(), revision, delivery, self.baseline)
         });
         if let View::Screen { digest, source } = view {
+            self.scene.bounds = Some(source.bounds);
             self.clean_source = Some(source);
             self.digest = Some(digest);
             self.pacer.feedback(FrameAck::Delivered(offered));
@@ -1459,7 +1460,9 @@ impl Session {
                     .into())
                 } else {
                     args.map_err(tools::ToolError::from)
-                        .and_then(|args| tools::checked(self.motor, tool, args, false))
+                        .and_then(|args| {
+                            tools::checked(self.motor, tool, args, false, self.scene.bounds)
+                        })
                         .map(|(update, _)| update)
                 };
             batch.push((id, name, update));

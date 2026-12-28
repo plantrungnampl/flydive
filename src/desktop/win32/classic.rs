@@ -8,7 +8,10 @@ use windows_sys::Win32::{
     UI::{Controls::EM_GETPASSWORDCHAR, WindowsAndMessaging::*},
 };
 
-use super::{PhysicalPixels, focus, win32_plan::RUN_BOX_APPS, window_class};
+use super::{PhysicalPixels, focus, window_class};
+
+/// Programs with the "Run" or "Create new task" box of Windows.
+const RUN_BOX_APPS: [&str; 2] = ["explorer.exe", "taskmgr.exe"];
 use crate::desktop::RunBox;
 
 const REPLY_MS: u32 = 50;

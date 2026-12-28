@@ -207,6 +207,9 @@ pub(super) trait Driver: Clone + Send + Sync + 'static {
     fn refuses_input(&self, _point: Option<(i32, i32)>) -> bool {
         false
     }
+    fn window_stayed(&self, _window: &WindowInfo) -> Option<bool> {
+        None
+    }
     fn run_box(&self, _press: Option<(i32, i32)>) -> Option<RunBox> {
         None
     }
@@ -1115,6 +1118,9 @@ impl<D: Driver> DesktopBackend for D {
     }
     fn focus_kind(&self) -> BoxFuture<'_, Result<FocusKind, DesktopError>> {
         Box::pin(Driver::focus_kind(self))
+    }
+    fn window_stayed(&self, window: &WindowInfo) -> Option<bool> {
+        Driver::window_stayed(self, window)
     }
     fn run_box(&self, press: Option<(i32, i32)>) -> Option<RunBox> {
         Driver::run_box(self, press)

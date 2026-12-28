@@ -276,6 +276,10 @@ impl DesktopBackend for ActionFeedback {
         self.desktop.focused_dialog()
     }
 
+    fn window_stayed(&self, window: &crate::desktop::WindowInfo) -> Option<bool> {
+        self.desktop.window_stayed(window)
+    }
+
     fn run_box(&self, press: Option<(i32, i32)>) -> Option<crate::desktop::RunBox> {
         self.desktop.run_box(press)
     }

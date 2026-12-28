@@ -863,6 +863,7 @@ impl<C: Codec> Client<C> {
                 C::CHAT,
                 config.blocks,
                 config.still,
+                turn.scene.bounds,
             ) {
                 Ok((updates, finish)) => break (reply.calls, updates, finish, reply.text),
                 Err(batch) => {

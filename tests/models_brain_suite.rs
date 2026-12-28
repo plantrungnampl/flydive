@@ -2684,11 +2684,12 @@ async fn annotate_emits_one_scene_delta_at_the_observation_revision() {
     let model = brain::build(&profile(&listener, "openai-compat"), None).unwrap();
     let a = NormPoint { x: 0.0, y: 0.5 };
     let b = NormPoint { x: 1.0, y: 0.75 };
+    // The screenshot below is 8 by 8 pixels.
     let bounds = Rect {
-        x: -20,
-        y: 10,
-        width: 50,
-        height: 30,
+        x: 0,
+        y: 0,
+        width: 5,
+        height: 8,
     };
     let server = tokio::spawn(async move {
         let req = Request::read(&listener).await;
@@ -2709,7 +2710,7 @@ async fn annotate_emits_one_scene_delta_at_the_observation_revision() {
         );
         let mut arguments = json!({"shapes":[
             {"circle":{"center":a,"radius_px":0.5}},
-            {"box":{"bounds":bounds}},
+            {"box":{"top_left":{"x":0,"y":0},"bottom_right":{"x":0.5,"y":1}}},
             {"arrow":{"from":a,"to":b}}
         ]});
         arguments["shapes"]

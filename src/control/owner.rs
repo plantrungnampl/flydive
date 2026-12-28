@@ -146,6 +146,8 @@ pub(super) struct Owner {
     audio: Option<Arc<dyn AudioBackend>>,
     models: ModelBundle,
     annotations: Option<Arc<AnnotationLayer>>,
+    /// The window that the newest drawing is on.
+    marked_window: Option<crate::desktop::WindowInfo>,
     /// Where this turn last acted or drew.
     spot: Option<Rect>,
     last_escape: Option<InputEvent>,
@@ -356,6 +358,7 @@ impl Owner {
             audio,
             models,
             annotations: None,
+            marked_window: None,
             spot: None,
             last_escape: None,
             motion: Default::default(),
@@ -483,6 +486,7 @@ impl Owner {
             let can_request = self.job.is_none() && self.browser_check.is_none();
             let has_work = self.has_work();
             let watch_prompt = sees_prompts && self.watches_prompt();
+            let watch_mark = self.marked_window.is_some() && self.idle_mark();
             let entry_watch = self.pending.as_mut().and_then(|p| p.entry_watch.as_mut());
             tokio::select! {
                 biased;
@@ -599,7 +603,13 @@ impl Owner {
                     Ok(()) => self.overlay.set_tray_availability(*tray_avail.borrow_and_update()),
                     Err(_) => watch_tray = false,
                 },
-                _ = prompt_check.tick(), if watch_prompt => self.check_prompt().await,
+                _ = prompt_check.tick(), if watch_prompt || watch_mark => {
+                    if watch_prompt {
+                        self.check_prompt().await;
+                    } else {
+                        self.check_mark().await;
+                    }
+                }
                 // Queued input and controls are read first, so the user always wins.
                 _ = async { tokio::time::sleep_until(auto_resume.unwrap()).await }, if auto_resume.is_some() => {
                     self.resume_after_stillness().await;
@@ -1112,6 +1122,40 @@ impl Owner {
         self.refresh_local_panel();
     }
 
+    /// A finished command left its drawing on the screen. During a command only
+    /// the model removes it, because each change makes its next step stale.
+    fn idle_mark(&self) -> bool {
+        self.turn.is_none()
+            && self.job.is_none()
+            && self
+                .annotations
+                .as_ref()
+                .is_some_and(|layer| layer.owner == AnnotationOwner::Session)
+    }
+
+    /// Forget the drawing. The caller shows the scene without it.
+    fn drop_mark(&mut self) {
+        if self.annotations.take().is_some() {
+            self.status.scene_revision += 1;
+        }
+        self.marked_window = None;
+    }
+
+    async fn check_mark(&mut self) {
+        if let Some(window) = &self.marked_window
+            && self.desktop.window_stayed(window) == Some(false)
+        {
+            self.remove_mark().await;
+        }
+    }
+
+    async fn remove_mark(&mut self) {
+        self.drop_mark();
+        if let Err(error) = self.present().await {
+            self.report_error(error);
+        }
+    }
+
     pub(super) fn present(&self) -> BoxFuture<'_, Result<(), OverlayError>> {
         self.overlay.present_hud(self.scene(), self.hud_context())
     }
@@ -1429,6 +1473,11 @@ impl Owner {
                 let result = result.map(|annotations| {
                     if let Some(layer) = &annotations {
                         self.spot = canvas::spot(layer).or(self.spot);
+                        self.marked_window = self
+                            .last
+                            .as_ref()
+                            .and_then(|frame| frame.active_window.clone())
+                            .filter(|window| canvas::on_window(layer, window));
                     }
                     self.annotations = annotations;
                     self.status.scene_revision += 1;

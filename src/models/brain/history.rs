@@ -717,6 +717,7 @@ impl HttpEpoch {
         let id = observation.observation_id;
         scene.revision = revision;
         scene.observation_id = Some(id);
+        scene.bounds = Some(observation.bounds);
         self.delivery = Some(FrameDelivery::Sent(id));
     }
 
@@ -740,6 +741,7 @@ impl HttpEpoch {
         chat: bool,
         blocks: bool,
         still: bool,
+        screen: Option<crate::desktop::Rect>,
     ) -> Result<(Vec<Update>, tools::FinishOnSuccess), tools::RejectedBatch> {
         let allowed = |call: &Call| tool_allowed(&call.name, self.mode(), blocks, still);
         if calls.clone().any(|c| !allowed(c)) {
@@ -769,6 +771,6 @@ impl HttpEpoch {
                 responses,
             });
         }
-        tools::batch(motor, calls, chat)
+        tools::batch(motor, calls, chat, screen)
     }
 }

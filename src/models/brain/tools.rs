@@ -11,7 +11,7 @@ use crate::{
     control::{Action, ActionBlock, ControlError, ControlValidation, Envelope, Update},
     desktop::{MouseButton, NormPoint, Rect},
     models::Target,
-    overlay::OverlayShape,
+    overlay::{NormalizedRect, OverlayShape},
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -72,15 +72,6 @@ pub(in crate::models) fn declarations(motor: super::MotorMode) -> Vec<Value> {
             "properties":{"query":string,"point":point}
         })
     };
-    let signed = json!({"type":"integer","minimum":i32::MIN,"maximum":i32::MAX});
-    let size = json!({"type":"integer","minimum":1,"maximum":u32::MAX});
-    let rect = json!({
-        "type":"object",
-        "properties":{
-            "x":signed, "y":signed, "width":size, "height":size
-        },
-        "required":["x","y","width","height"]
-    });
     let function = |name: &str, description: &str, properties: Value, required: &[&str]| {
         json!({"name":name,"description":description,"parameters":{
             "type":"object","properties":properties,"required":required
@@ -162,9 +153,9 @@ pub(in crate::models) fn declarations(motor: super::MotorMode) -> Vec<Value> {
         ),
         function(
             "box",
-            &drawing("Outline a rectangle in desktop pixels."),
-            json!({"bounds":rect}),
-            &["bounds"],
+            &drawing("Outline a rectangle between two corners in [0,1]."),
+            json!({"top_left":point,"bottom_right":point}),
+            &["top_left", "bottom_right"],
         ),
         function(
             "arrow",
@@ -181,7 +172,7 @@ pub(in crate::models) fn declarations(motor: super::MotorMode) -> Vec<Value> {
         function(
             "annotate",
             &format!(
-                "Draw up to 16 shapes in one update. {OVERLAY} Use at most one drawing tool call per turn. Points use [0,1], boxes use desktop pixels, and radius_px > 0."
+                "Draw up to 16 shapes in one update. {OVERLAY} Use at most one drawing tool call per turn. Points use [0,1], and radius_px > 0."
             ),
             json!({"shapes":{
                 "type":"array",
@@ -190,7 +181,7 @@ pub(in crate::models) fn declarations(motor: super::MotorMode) -> Vec<Value> {
                     "circle":{"type":"object","properties":{
                         "center":point,"radius_px":{"type":"number"}
                     },"required":["center","radius_px"]},
-                    "box":{"type":"object","properties":{"bounds":rect},"required":["bounds"]},
+                    "box":{"type":"object","properties":{"top_left":point,"bottom_right":point},"required":["top_left","bottom_right"]},
                     "arrow":{"type":"object","properties":{"from":point,"to":point},"required":["from","to"]},
                     "label":{"type":"object","properties":{"at":point,"text":string},"required":["at","text"]}
                 }}
@@ -364,6 +355,7 @@ pub(in crate::models) fn batch<'a>(
     motor: super::MotorMode,
     calls: impl Iterator<Item = &'a super::chat::Call>,
     chat: bool,
+    screen: Option<Rect>,
 ) -> Result<(Vec<Update>, FinishOnSuccess), RejectedBatch> {
     let results: Vec<_> = calls
         .map(|call| {
@@ -374,7 +366,7 @@ pub(in crate::models) fn batch<'a>(
                     warn_rejected(&call.name, &Value::Null, failure);
                 })?;
             super::trace::tool(call, &args, chat);
-            checked(motor, &call.name, args, chat)
+            checked(motor, &call.name, args, chat, screen)
         })
         .collect();
     let mut finish = FinishOnSuccess::Never;
@@ -482,7 +474,7 @@ impl ActionBlock {
             rest = rest.strip_prefix(';').ok_or_else(syntax)?.trim_start();
         }
         let (Update::Block(block), _) =
-            checked(motor, "action_block", json!({"steps":steps}), false)
+            checked(motor, "action_block", json!({"steps":steps}), false, None)
                 .map_err(|failure| failure.error)?
         else {
             unreachable!()
@@ -591,6 +583,7 @@ pub(in crate::models) fn checked(
     name: &str,
     args: Value,
     chat: bool,
+    screen: Option<Rect>,
 ) -> Result<(Update, FinishOnSuccess), ToolError> {
     let validate = || -> Result<_, ToolError> {
         if name == "save_screenshot" {
@@ -605,7 +598,7 @@ pub(in crate::models) fn checked(
             Some(Value::Bool(true)) => FinishOnSuccess::for_tool(name),
             Some(_) => return Err(invalid("finish_on_success must be a boolean").into()),
         };
-        let update = parse(name, &args).and_then(validated)?;
+        let update = parse(name, &args, screen).and_then(validated)?;
         check_fields(name, &args, chat)?;
         Ok((update, finish))
     };
@@ -665,9 +658,21 @@ fn rejected_params(schema: &Value, args: &Value, error: &ModelError) -> String {
 
 #[cfg(test)]
 pub(in crate::models) fn update(name: &str, args: Value) -> Result<Update, ModelError> {
-    checked(super::MotorMode::Unspecified, name, args, false)
-        .map(|(update, _)| update)
-        .map_err(|failure| failure.error)
+    const SCREEN: Rect = Rect {
+        x: -100,
+        y: 0,
+        width: 1001,
+        height: 501,
+    };
+    checked(
+        super::MotorMode::Unspecified,
+        name,
+        args,
+        false,
+        Some(SCREEN),
+    )
+    .map(|(update, _)| update)
+    .map_err(|failure| failure.error)
 }
 
 fn invalid(message: impl Into<String>) -> ModelError {
@@ -701,28 +706,27 @@ fn point(value: &Value, field: &str) -> Result<NormPoint, ModelError> {
     })
 }
 
-fn rect(value: &Value, field: &str) -> Result<Rect, ModelError> {
-    Ok(Rect {
-        x: integer(
-            &value["x"],
-            &format!("{field}.x must be a signed 32-bit pixel coordinate"),
-        )?,
-        y: integer(
-            &value["y"],
-            &format!("{field}.y must be a signed 32-bit pixel coordinate"),
-        )?,
-        width: integer(
-            &value["width"],
-            &format!("{field}.width must be a positive 32-bit integer in pixels"),
-        )?,
-        height: integer(
-            &value["height"],
-            &format!("{field}.height must be a positive 32-bit integer in pixels"),
-        )?,
-    })
+/// A box between two corners, in the pixels of the screen that the model saw.
+fn rect(value: &Value, prefix: &str, screen: Option<Rect>) -> Result<Rect, ModelError> {
+    let corner = |key: &str| point(&value[key], &format!("{prefix}{key}"));
+    let corners = NormalizedRect {
+        top_left: corner("top_left")?,
+        bottom_right: corner("bottom_right")?,
+    };
+    let screen = screen.ok_or_else(|| invalid("Inspect the screen before drawing a box"))?;
+    match corners.resolve(screen) {
+        Ok(OverlayShape::Box { bounds }) => Ok(bounds),
+        _ => Err(invalid(format!(
+            "{prefix}top_left must be above and left of bottom_right, both in [0,1]"
+        ))),
+    }
 }
 
-fn overlay_shape(value: &Value, index: usize) -> Result<OverlayShape, ModelError> {
+fn overlay_shape(
+    value: &Value,
+    index: usize,
+    screen: Option<Rect>,
+) -> Result<OverlayShape, ModelError> {
     let prefix = format!("shapes[{index}]");
     let Some(entries) = value.as_object().filter(|entries| entries.len() == 1) else {
         return Err(invalid(format!(
@@ -751,7 +755,7 @@ fn overlay_shape(value: &Value, index: usize) -> Result<OverlayShape, ModelError
             })?,
         }),
         "box" => Ok(OverlayShape::Box {
-            bounds: rect(&body["bounds"], &format!("{prefix}.box.bounds"))?,
+            bounds: rect(body, &format!("{prefix}.box."), screen)?,
         }),
         "arrow" => Ok(OverlayShape::Arrow {
             from: point(&body["from"], &format!("{prefix}.arrow.from"))?,
@@ -837,7 +841,7 @@ fn normalize_block_targets(steps: &mut Value, allow_strings: bool) -> Result<(),
     Ok(())
 }
 
-fn parse(name: &str, args: &Value) -> Result<Update, ModelError> {
+fn parse(name: &str, args: &Value, screen: Option<Rect>) -> Result<Update, ModelError> {
     if !args.is_object() {
         return Err(invalid("Tool arguments must be a JSON object"));
     }
@@ -868,7 +872,7 @@ fn parse(name: &str, args: &Value) -> Result<Update, ModelError> {
             let changes = shapes
                 .iter()
                 .enumerate()
-                .map(|(i, shape)| overlay_shape(shape, i))
+                .map(|(i, shape)| overlay_shape(shape, i, screen))
                 .collect::<Result<Vec<_>, _>>()?;
             return Ok(Update::SceneDelta {
                 base_revision: 0,
@@ -944,7 +948,7 @@ fn parse(name: &str, args: &Value) -> Result<Update, ModelError> {
                 .ok_or_else(|| invalid("radius_px must be a positive number in pixels"))?,
         },
         "box" => Action::Box {
-            bounds: rect(&args["bounds"], "bounds")?,
+            bounds: rect(args, "", screen)?,
         },
         "arrow" => Action::Arrow {
             from: point(&args["from"], "from")?,
@@ -979,6 +983,8 @@ fn validated(update: Update) -> Result<Update, ModelError> {
 pub(in crate::models) struct Scene {
     pub observation_id: Option<u64>,
     pub revision: u64,
+    /// The desktop pixels that the last screenshot covers.
+    pub bounds: Option<Rect>,
 }
 
 impl Scene {
@@ -1053,7 +1059,7 @@ mod tests {
 
     #[test]
     fn a_task_list_is_read_leniently_and_offered_only_where_it_comes_back() {
-        let read = |args: Value| parse(TASK_LIST, &args);
+        let read = |args: Value| parse(TASK_LIST, &args, None);
         let item = |task: &str| json!({"task":task,"done":true});
         let long = "é".repeat(TaskList::MAX_NOTES_CHARS + 1);
         let Update::TaskList(list) =
@@ -1100,7 +1106,7 @@ mod tests {
         assert_eq!(via(gateway.ok().unwrap()), two);
         let named = json!({"from":"File","to":"Bin","via":[point]});
         assert!(
-            checked(Grounded, "drag", named, true)
+            checked(Grounded, "drag", named, true, None)
                 .unwrap_err()
                 .is_target_mismatch()
         );
@@ -1128,7 +1134,7 @@ mod tests {
         let steps = json!([{"wait":{"ms":1}},{"move":{"target":{"point":{"x":0.2,"y":0.4}}}}]);
         let args = json!({"steps":steps});
         assert!(
-            checked(mode, "action_block", args.clone(), false)
+            checked(mode, "action_block", args.clone(), false, None)
                 .unwrap_err()
                 .is_target_mismatch()
         );
@@ -1165,7 +1171,7 @@ mod tests {
             update(
                 "annotate",
                 json!({"shapes":[
-                    {"box":{"bounds":{"x":-5.0,"y":0,"width":8.0,"height":1}}}
+                    {"box":{"top_left":{"x":0.1,"y":0.2},"bottom_right":{"x":0.5,"y":0.4}}}
                 ]})
             )
             .unwrap(),
@@ -1173,14 +1179,24 @@ mod tests {
                 base_revision: 0,
                 changes: vec![OverlayShape::Box {
                     bounds: Rect {
-                        x: -5,
-                        y: 0,
-                        width: 8,
-                        height: 1,
+                        x: 0,
+                        y: 100,
+                        width: 401,
+                        height: 101,
                     },
                 }],
             }
         );
+
+        // Pixels, and corners the wrong way round.
+        for corner in [json!({"x":640,"y":400}), json!({"x":0.05,"y":0.4})] {
+            let err = update(
+                "box",
+                json!({"top_left":{"x":0.1,"y":0.2},"bottom_right":corner}),
+            )
+            .unwrap_err();
+            assert!(err.to_string().contains("both in [0,1]"), "{err}");
+        }
 
         let err = update(
             "annotate",
@@ -1240,7 +1256,7 @@ mod tests {
                 ]}),
             ),
         ] {
-            let parsed = checked(super::super::MotorMode::Grounded, name, args, true)
+            let parsed = checked(super::super::MotorMode::Grounded, name, args, true, None)
                 .unwrap_or_else(|e| panic!("{name} failed: {}", e.error));
             if name == "action_block"
                 && let (Update::Block(block), _) = parsed
@@ -1264,7 +1280,7 @@ mod tests {
             json!({"target":"{\"point\":{\"x\":0,\"y\":1}}"}),
             json!({"target":{"query":"Save","point":{"x":0,"y":1}}}),
         ] {
-            let err = checked(super::super::MotorMode::Grounded, "click", bad, true)
+            let err = checked(super::super::MotorMode::Grounded, "click", bad, true, None)
                 .expect_err("coordinates must fail TARGET_MODE_MISMATCH");
             assert!(err.is_target_mismatch(), "{}", err.error);
         }
@@ -1275,6 +1291,7 @@ mod tests {
                 "action_block",
                 json!({"steps":[{"click":{"target":"0.2,0.5"}}]}),
                 true,
+                None,
             )
             .is_err()
         );
@@ -1289,6 +1306,7 @@ mod tests {
                     {"type_text":{"text":"4"}}
                 ]}),
                 true,
+                None,
             )
             .is_err()
         );

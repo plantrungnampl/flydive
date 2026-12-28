@@ -370,6 +370,11 @@ pub trait DesktopBackend: Send + Sync {
     fn focused_dialog(&self) -> BoxFuture<'_, Result<Option<FocusedDialog>, DesktopError>> {
         Box::pin(async { Ok(None) })
     }
+    /// Whether a window is still shown where a screenshot found it. None when
+    /// the platform cannot tell.
+    fn window_stayed(&self, _window: &WindowInfo) -> Option<bool> {
+        None
+    }
     /// The Run box, when it is the foreground window, or when its OK button is
     /// at the physical pixel. None as well when the platform has none.
     fn run_box(&self, _press: Option<(i32, i32)>) -> Option<RunBox> {

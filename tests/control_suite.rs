@@ -132,6 +132,100 @@ async fn dormant_control() -> (Arc<Harness>, ControlHandle) {
     (io, control)
 }
 
+/// The user reads a mark after the answer, so it outlives the command. It goes
+/// once it can point at the wrong thing.
+#[tokio::test]
+async fn a_mark_outlives_its_command_until_it_can_mislead() {
+    let mark = || Update::SceneDelta {
+        base_revision: 0,
+        changes: vec![
+            OverlayShape::Box {
+                bounds: Rect {
+                    x: 40,
+                    y: 40,
+                    width: 100,
+                    height: 30,
+                },
+            },
+            OverlayShape::Label {
+                at: NormPoint { x: 0.5, y: 0.5 },
+                text: "Here".into(),
+            },
+        ],
+    };
+    let button = |on_overlay| InputKind::Button {
+        button: MouseButton::Left,
+        pressed: true,
+        on_overlay,
+    };
+    for (case, removes) in [
+        ("motion", false),
+        ("key", false),
+        ("click on FlyDive", false),
+        ("nothing", false),
+        ("click", true),
+        ("wheel", true),
+        ("window", true),
+        ("command", true),
+        ("retained command", true),
+    ] {
+        let io = duplex_harness();
+        let control = io.start().await;
+        control.command("show me".into()).await.unwrap();
+        until_inputs(&io, 2).await;
+        let mut update = mark();
+        if let Update::SceneDelta { base_revision, .. } = &mut update {
+            *base_revision = control.status().await.unwrap().scene_revision;
+        }
+        queue_brain_update(&io, &control, update).await;
+        let shapes = || io.scenes.lock().unwrap().last().unwrap().shapes.len();
+        timeout(Duration::from_secs(2), async {
+            while shapes() == 0 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("no mark");
+        let brain = io.brains.lock().unwrap()[0].1.clone();
+        if case == "retained command" {
+            brain
+                .unbounded_send(BrainEvent::EpochStarted {
+                    connection_id: flydive::models::ConnectionId(1),
+                    prompt_epoch: flydive::models::brain::history::EpochId(1),
+                })
+                .unwrap();
+        }
+        brain.unbounded_send(BrainEvent::Finished).unwrap();
+        until_state(&control, SessionState::Listening).await;
+        assert_eq!(shapes(), 2, "{case}: the end of the command removed it");
+        match case {
+            "motion" => io.physical(InputKind::Motion { dx: 90.0, dy: 90.0 }),
+            "key" => io.physical(InputKind::Key {
+                key: "PrintScreen".into(),
+                pressed: true,
+            }),
+            "click on FlyDive" => io.physical(button(true)),
+            "click" => io.physical(button(false)),
+            "wheel" => io.physical(InputKind::Scroll { delta: 1 }),
+            "window" => io.window_moved.store(true, Ordering::Relaxed),
+            "command" | "retained command" => control.command("next".into()).await.unwrap(),
+            _ => {}
+        }
+        if removes {
+            timeout(Duration::from_secs(2), async {
+                while shapes() != 0 {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            })
+            .await
+            .unwrap_or_else(|_| panic!("{case}: still shown"));
+        } else {
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            assert_eq!(shapes(), 2, "{case}");
+        }
+    }
+}
+
 #[tokio::test]
 async fn instant_commands_accept_client_captures_during_dormancy() {
     for command in ["scroll down", "clear"] {
