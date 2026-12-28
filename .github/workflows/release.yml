@@ -161,15 +161,31 @@ jobs:
             Invoke-WebRequest "$env:FLYDIVE_BASE_URL/SHA256SUMS" -MaximumRetryCount 10 -RetryIntervalSec 1 | Out-Null
             $version = "flydive " + (cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
             $installed = "$env:LOCALAPPDATA\FlyDive\bin\flydive.exe"
-            foreach ($attempt in "first install", "install over an existing copy") {
-              powershell -NoProfile -ExecutionPolicy Restricted -Command "irm $env:FLYDIVE_BASE_URL/install.ps1 | iex"
-              if ($LASTEXITCODE -ne 0) { throw "install.ps1 failed on $attempt" }
-              $got = & $installed --version
-              if ($got -ne $version) { throw "Installed exe reports '$got' on $attempt, expected '$version'" }
+            $keep = '%USERPROFILE%\flydive-test;C:\Keep As Is\'
+            $machinePath = [Environment]::GetEnvironmentVariable("Path", "Machine")
+            $install = "irm $env:FLYDIVE_BASE_URL/install.ps1 | iex; flydive --version"
+            foreach ($attempt in "Windows PowerShell", "PowerShell 7", "a second install") {
+              if ($attempt -ne "a second install") {
+                New-ItemProperty HKCU:\Environment -Name Path -Value $keep -PropertyType ExpandString -Force | Out-Null
+              }
+              if ($attempt -eq "PowerShell 7") {
+                $output = pwsh -NoProfile -Command $install
+              } else {
+                $output = powershell -NoProfile -ExecutionPolicy Restricted -Command $install
+              }
+              if ($LASTEXITCODE -ne 0) { throw "install.ps1 failed with $attempt" }
+              $output
+              if ($output[-1] -ne $version) { throw "flydive reports '$($output[-1])' after $attempt, expected '$version'" }
               if ((Get-FileHash $installed).Hash -ne (Get-FileHash "target/x86_64-pc-windows-msvc/release/flydive.exe").Hash) {
                 throw "The installed exe is not the one that was built ($attempt)"
               }
+              $key = Get-Item HKCU:\Environment
+              $path = $key.GetValue("Path", "", "DoNotExpandEnvironmentNames")
+              if ($path -cne "$keep;$(Split-Path $installed)") { throw "Unexpected user PATH after ${attempt}: $path" }
+              if ($key.GetValueKind("Path") -ne "ExpandString") { throw "The user PATH changed its registry type after $attempt" }
+              if ($key.GetValueNames() -like "FLYDIVE_*") { throw "A temporary variable is left over after $attempt" }
             }
+            if ([Environment]::GetEnvironmentVariable("Path", "Machine") -cne $machinePath) { throw "The machine PATH changed" }
           } finally {
             Stop-Process -Id $server.Id
           }
