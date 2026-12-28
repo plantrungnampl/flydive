@@ -1591,8 +1591,10 @@ async fn injected_decider_receives_frames_only_after_local_evidence_runs_out() {
 async fn composite_decider_only_sends_ambiguous_evidence_and_never_relaxes_review() {
     use flydive::{
         control::{Action, Update},
+        desktop::MouseButton,
         models::{
-            RerankInput, RerankVerdict, RiskEscalation, RiskInput, VerifyFramesInput, decider,
+            RerankInput, RerankVerdict, RiskEscalation, RiskInput, Target, VerifyFramesInput,
+            decider,
         },
     };
     let (url, requests) = fixture::http(vec![
@@ -1604,7 +1606,11 @@ async fn composite_decider_only_sends_ambiguous_evidence_and_never_relaxes_revie
     let cfg = profile("systemone", Some(format!("{url}/v1/systemone")));
     let d = decider::composite::build(&cfg, None, vec![]).unwrap();
     let risk = |text: &str| RiskInput {
-        update: Update::Ready(Action::Text(text.into())),
+        update: Update::Ready(Action::Click {
+            target: Target::Query(text.into()),
+            button: MouseButton::Left,
+            count: 1,
+        }),
         frame: None,
     };
     assert_eq!(
