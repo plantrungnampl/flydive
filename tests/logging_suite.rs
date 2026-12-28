@@ -227,7 +227,8 @@ fn precedence_is_per_setting() {
     );
     let out = checked(cmd.env("RUST_LOG", "off").output().unwrap());
     assert!(out.stderr.is_empty());
-    assert_eq!(fs::read_to_string(log).unwrap().lines().count(), 1);
+    // Both lines are from the first start.
+    assert_eq!(fs::read_to_string(log).unwrap().lines().count(), 2);
     checked(
         binary(home)
             .arg("--config")
@@ -1414,7 +1415,7 @@ fn run_keeps_a_private_log_file_by_default() {
         binary(home)
             .arg("--config")
             .arg(cfg)
-            .args(["--log", "app=debug", "run", "--headless", "--text-only"])
+            .args(["run", "--headless", "--text-only"])
             .args(extra)
             .output()
             .unwrap()
@@ -1424,12 +1425,14 @@ fn run_keeps_a_private_log_file_by_default() {
     let log = home.join(".config/flydive/run/run.log");
     let out = run(home, "", &[]);
     let stderr = String::from_utf8_lossy(&out.stderr);
+    // At the default level the file names the build, once for each start.
+    let text = fs::read_to_string(&log).unwrap();
+    let build = format!("build={}", env!("FLYDIVE_BUILD"));
     assert!(
-        fs::read_to_string(&log)
-            .unwrap()
-            .contains("logging_started")
+        text.contains("flydive_started") && text.contains(&build),
+        "{text}"
     );
-    assert!(!stderr.contains("logging_started"), "{stderr}");
+    assert!(!stderr.contains("flydive_started"), "{stderr}");
     let shown = stderr
         .lines()
         .find_map(|line| line.strip_prefix("Log file: "))
@@ -1456,7 +1459,11 @@ fn run_keeps_a_private_log_file_by_default() {
             Some("chosen.log"),
         ),
         ("", &["--log-file", "flag.log"], Some("flag.log")),
-        ("[logging]\nmax_file_bytes=0\n", &[], None),
+        (
+            "[logging]\nmax_file_bytes=0\n",
+            &["--log", "app=debug"],
+            None,
+        ),
     ] {
         let dir = tempdir().unwrap();
         let out = run(dir.path(), settings, extra);

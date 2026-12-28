@@ -1508,6 +1508,10 @@ fn dispatch(mut cli: Cli) -> Result<(), Error> {
         let _ = writeln!(io::stderr(), "Log file: {}", path.display());
     }
     tracing::debug!(target: "flydive::cli", "logging_started");
+    if guard.file().is_some() {
+        // A warning, so that the default level keeps it: a log file outlives a build.
+        tracing::warn!(target: "flydive::cli", build = env!("FLYDIVE_BUILD"), "flydive_started");
+    }
     #[cfg(target_os = "macos")]
     let result = if needs_appkit(&cli) {
         flydive::overlay::run_with_appkit(move || start(cli, bootstrap))?
