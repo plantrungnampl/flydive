@@ -1,4 +1,4 @@
-use crate::overlay::ReviewPrompt;
+use crate::overlay::{ReviewAction, ReviewPrompt};
 
 use super::*;
 
@@ -240,6 +240,14 @@ impl Owner {
         // "Click 52%, 34%" does not say what the user is asked to approve.
         if let Some(name) = self.attempt.as_ref().and_then(|a| a.control.get()) {
             shown.target = Some(name.clone());
+        }
+        if let Some((_, command)) = self.attempt.as_ref().and_then(|a| a.run.get())
+            && !command.trim().is_empty()
+        {
+            shown.action = ReviewAction::Run {
+                command: command.clone(),
+            };
+            shown.target = None;
         }
         let prompt = ReviewPrompt {
             presentation_id,

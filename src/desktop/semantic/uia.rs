@@ -401,7 +401,7 @@ mod native {
             };
         let sampled = started.elapsed().as_micros() as u64;
         let reply = match request {
-            Query::FocusedEntry => settled(|| focused_entry(&uia)),
+            Query::FocusedEntry => settled(|| focused_entry(&uia)).or_else(classic_entry),
             Query::FocusedInput => focused_input(&uia),
             Query::FocusKind => focus_kind(&uia),
             Query::FocusedDialog => dialog_or_menu(&uia),
@@ -1264,6 +1264,20 @@ mod native {
             {
                 return Err(EntryReason::FocusChanged);
             }
+        }
+        Ok(Reply::Entry { window, protected })
+    }
+
+    /// UI Automation can say nothing about the focus, as in the Run box. Keys go
+    /// to the window with the focus, so a standard text box answers for itself.
+    fn classic_entry(error: EntryReason) -> Result<Reply, EntryReason> {
+        if error != EntryReason::Unsupported {
+            return Err(error);
+        }
+        let (_, window) = win32::foreground_identity().ok_or(error)?;
+        let protected = win32::focused_password().ok_or(error)?;
+        if !same_foreground(&window) {
+            return Err(EntryReason::FocusChanged);
         }
         Ok(Reply::Entry { window, protected })
     }

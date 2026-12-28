@@ -165,6 +165,7 @@ impl Work {
             }
             let label = self.wait(self.desktop.label_at(point)).await;
             review |= matches!(label, Ok(Some(label)) if gate::changes_setting(&label));
+            review |= self.runs(update, Some(point)) == Some(true);
         }
         let live = self
             .wait(binding.source.snapshot())
@@ -202,6 +203,24 @@ impl Work {
                 .dialog()
                 .await?
                 .is_some_and(|dialog| gate::answer_loses(label, &dialog)))
+    }
+
+    /// Whether to ask before this step runs what the Run box holds. None when it
+    /// runs nothing. The card and the last check read the same command.
+    pub(super) fn runs(&self, update: &Update, press: Option<(i32, i32)>) -> Option<bool> {
+        if self.binding.kind != crate::surface::SurfaceKind::Native {
+            return None;
+        }
+        let open = self.desktop.run_box(press)?;
+        let types = press.is_none() && gate::typed(update).is_some();
+        if types && open.field {
+            return None;
+        }
+        let asks = !gate::routine_run(update, &open.command);
+        if let Some(attempt) = &self.attempt {
+            let _ = attempt.run.set((press, open.command));
+        }
+        Some(asks)
     }
 
     /// The dialog in front. A failed lookup changes nothing. Never log what it

@@ -1534,7 +1534,9 @@ fn failure_code(result: &Result<ResultMsg, ControlError>) -> StepFailure {
         Ok(_) => F::Failed,
         Err(ControlError::Blocked(_)) => F::SessionBlocked,
         Err(ControlError::ReviewRejected(_)) => F::ReviewRejected,
-        Err(ControlError::InvalidRequest(reason)) if reason == crate::control::UNSUPPORTED_INTENT => {
+        Err(ControlError::InvalidRequest(reason))
+            if reason == crate::control::UNSUPPORTED_INTENT =>
+        {
             F::Unsupported
         }
         Err(ControlError::InvalidRequest(_) | ControlError::InvalidRoi { .. }) => F::InvalidRequest,

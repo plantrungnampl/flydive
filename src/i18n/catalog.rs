@@ -1066,6 +1066,16 @@ pub fn lookup(locale: Locale, key: MsgKey) -> &'static str {
             "Нажать {chord}",
             "Drücken: {chord}",
         ],
+        ReviewRun => [
+            "Run \"{command}\"",
+            "运行“{command}”",
+            "「{command}」を実行",
+            "\"{command}\" 실행",
+            "Ejecutar \"{command}\"",
+            "Executar \"{command}\"",
+            "Выполнить «{command}»",
+            "„{command}“ ausführen",
+        ],
         ReviewText => [
             "Type ({count} chars)",
             "输入文本（{count} 字）",
@@ -5404,6 +5414,16 @@ pub fn lookup_ascii(locale: Locale, key: MsgKey) -> &'static str {
             "Pressionar {chord}",
             "Nazhat {chord}",
             "Druecken: {chord}",
+        ],
+        ReviewRun => [
+            "Run \"{command}\"",
+            "Yunxing \"{command}\"",
+            "\"{command}\" o jikko",
+            "\"{command}\" silhaeng",
+            "Ejecutar \"{command}\"",
+            "Executar \"{command}\"",
+            "Vypolnit \"{command}\"",
+            "\"{command}\" ausfuehren",
         ],
         ReviewText => [
             "Type ({count} chars)",

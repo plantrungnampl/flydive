@@ -15,17 +15,14 @@ pub struct FocusCandidate {
 impl FocusCandidate {
     pub(super) fn excluded(&self, apps: &[String]) -> bool {
         super::semantic::app_excluded(apps, || self.app.as_deref())
-            || self
-                .class
-                .as_deref()
-                .is_some_and(|name| {
-                    // `app` can name the Settings app inside the frame instead.
-                    super::semantic::app_excluded(apps, || Some(name))
-                        || name == super::win32_plan::FRAME_CLASS
-                            && super::semantic::app_excluded(apps, || {
-                                Some(super::win32_plan::FRAME_EXE)
-                            })
-                })
+            || self.class.as_deref().is_some_and(|name| {
+                // `app` can name the Settings app inside the frame instead.
+                super::semantic::app_excluded(apps, || Some(name))
+                    || name == super::win32_plan::FRAME_CLASS
+                        && super::semantic::app_excluded(apps, || {
+                            Some(super::win32_plan::FRAME_EXE)
+                        })
+            })
     }
 }
 

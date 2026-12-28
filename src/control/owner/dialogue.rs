@@ -183,7 +183,8 @@ pub(super) enum BrainStep {
 }
 
 const TOO_MANY: &str = "Too many queued updates";
-const SKIPPED: &str = "Not run, because an earlier step failed. Inspect the screen, then decide again.";
+const SKIPPED: &str =
+    "Not run, because an earlier step failed. Inspect the screen, then decide again.";
 
 /// Whether the model can know that its last step failed.
 #[derive(Clone, Copy, PartialEq, Eq)]

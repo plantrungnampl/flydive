@@ -20,10 +20,10 @@ use windows_sys::Win32::{
     },
     UI::Input::KeyboardAndMouse::IsWindowEnabled,
     UI::WindowsAndMessaging::{
-        EnumWindows, FindWindowExW, GA_ROOT, GW_OWNER, GetAncestor, GetForegroundWindow, GetPropW, GetWindow,
-        GetWindowRect, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic,
-        IsWindow, IsWindowVisible, PostMessageW, SW_RESTORE, SetForegroundWindow, ShowWindowAsync,
-        WM_CLOSE, WindowFromPoint,
+        EnumWindows, FindWindowExW, GA_ROOT, GW_OWNER, GetAncestor, GetForegroundWindow, GetPropW,
+        GetWindow, GetWindowRect, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId,
+        IsIconic, IsWindow, IsWindowVisible, PostMessageW, SW_RESTORE, SetForegroundWindow,
+        ShowWindowAsync, WM_CLOSE, WindowFromPoint,
     },
 };
 

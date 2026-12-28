@@ -11135,6 +11135,123 @@ async fn asks_in(focus: Option<FocusKind>, open: Option<FocusedDialog>, update: 
     asked
 }
 
+fn run_box(command: &str, field: bool) -> Option<flydive::desktop::RunBox> {
+    Some(flydive::desktop::RunBox {
+        command: command.into(),
+        field,
+    })
+}
+
+/// "Press Return" did not say that it would run what the box still held.
+#[tokio::test]
+async fn the_run_box_asks_with_its_command_unless_that_only_opens_a_known_tool() {
+    let ok = || {
+        Update::Ready(Action::Click {
+            target: Target::Point(NormPoint { x: 0.5, y: 0.5 }),
+            button: MouseButton::Left,
+            count: 1,
+        })
+    };
+    let named = || Update::SemanticAction {
+        intent: "click".into(),
+        target: "OK".into(),
+        expected_effect: "opened".into(),
+    };
+    let steps = |command: &'static str| {
+        [
+            (press(&["Enter"]), run_box(command, true)),
+            (press(&["Return"]), run_box(command, false)),
+            (press(&["Space"]), run_box(command, false)),
+            (ok(), run_box(command, false)),
+        ]
+    };
+    for (command, asks) in [
+        ("winver", false),
+        (" Notepad.exe ", false),
+        ("ms-settings:printers", false),
+        ("control printers", false),
+        ("cmd", true),
+        ("cmd /c del C:\\one", true),
+        ("powershell", true),
+        ("notepad C:\\one.txt", true),
+        ("C:\\one\\winver.exe", true),
+        ("control one.cpl", true),
+        ("ms-settings:printers & calc", true),
+        ("shell:startup", true),
+        ("unknown", true),
+        // Unreadable.
+        ("", true),
+    ] {
+        for (update, open) in steps(command) {
+            let io = Arc::new(Harness::default());
+            *io.run_box.lock().unwrap() = open;
+            *io.focus.lock().unwrap() = Some(FocusKind::Unknown);
+            let label = format!("{command:?} {update:?}");
+            let control = io.start().await;
+            control.observe(CaptureRequest::default()).await.unwrap();
+            let result = submit(&control, update).await;
+            assert_eq!(
+                matches!(result, Ok(ResultMsg::Nack { .. })),
+                asks,
+                "{label}"
+            );
+            if asks && !command.is_empty() {
+                let card = io.last_review();
+                assert_eq!(
+                    card.details.action,
+                    flydive::overlay::ReviewAction::Run {
+                        command: command.into()
+                    }
+                );
+            }
+        }
+    }
+    for (update, field, asks) in [
+        // As administrator, or with other text than the box holds now.
+        (press(&["Ctrl", "Shift", "Enter"]), true, true),
+        (Update::Ready(Action::Text("winver\n".into())), true, true),
+        (press(&["w"]), false, true),
+        (named(), true, false),
+        // These only edit the command.
+        (
+            Update::Ready(Action::Text("cmd /c one".into())),
+            true,
+            false,
+        ),
+        (press(&["Space"]), true, false),
+        (press(&["Backspace"]), true, false),
+        (press(&["Delete"]), true, false),
+    ] {
+        let io = Arc::new(Harness::default());
+        *io.run_box.lock().unwrap() = run_box("winver", field);
+        *io.focus.lock().unwrap() = Some(FocusKind::Unknown);
+        let label = format!("{update:?}");
+        let control = io.start().await;
+        control.observe(CaptureRequest::default()).await.unwrap();
+        let asked = submit(&control, update).await;
+        assert_eq!(
+            control.status().await.unwrap().review_id.is_some(),
+            asks,
+            "{label} {asked:?}"
+        );
+    }
+}
+
+/// Windows can complete a typed command after it was read.
+#[tokio::test]
+async fn a_run_box_that_changed_since_the_check_is_not_run() {
+    let io = Arc::new(Harness::default());
+    *io.run_box.lock().unwrap() = run_box("cmd", true);
+    *io.focus.lock().unwrap() = Some(FocusKind::Unknown);
+    let control = io.start().await;
+    control.observe(CaptureRequest::default()).await.unwrap();
+    submit(&control, press(&["Enter"])).await.unwrap();
+    let review = control.status().await.unwrap().review_id.unwrap();
+    *io.run_box.lock().unwrap() = run_box("cmd /c one", true);
+    let _ = click_confirm(&io, &control, review).await;
+    assert!(io.applied.lock().unwrap().is_empty());
+}
+
 #[tokio::test]
 async fn enter_and_delete_ask_only_where_something_can_be_sent_or_lost() {
     use FocusKind::*;

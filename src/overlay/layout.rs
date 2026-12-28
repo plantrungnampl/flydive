@@ -154,6 +154,7 @@ fn review_text(
             characters: Some(n),
         } => c.text(ReviewPasteText).replace("{count}", &n.to_string()),
         Wait { ms } => c.text(ReviewWait).replace("{ms}", &ms.to_string()),
+        Run { command } => c.text(ReviewRun).replace("{command}", &line(command)),
         LaunchApp => c.text(ReviewLaunchApp).into(),
         OpenUrl => c.text(ReviewOpenUrl).into(),
         FocusWindow => c.text(ReviewFocusWindow).into(),

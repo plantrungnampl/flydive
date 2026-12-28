@@ -1,5 +1,6 @@
 //! Physical-pixel Win32 desktop. No window handles cross thread boundaries.
 
+mod classic;
 mod focus;
 pub(crate) mod gdi;
 mod input;
@@ -33,6 +34,7 @@ use windows_sys::{
 };
 
 use super::*;
+pub(super) use classic::focused_password;
 pub(super) use focus::{
     close_corner, excluded_class, foreground_identity, is_classic_menu, is_excel, is_settings,
     is_visible, menu_windows,
@@ -500,6 +502,10 @@ impl Driver for Win32Desktop {
             Some(provider) => provider.focus_kind().await,
             None => Ok(FocusKind::Unknown),
         }
+    }
+
+    fn run_box(&self, press: Option<(i32, i32)>) -> Option<RunBox> {
+        classic::run_box(press)
     }
 
     async fn focused_dialog(&self) -> Result<Option<FocusedDialog>, DesktopError> {

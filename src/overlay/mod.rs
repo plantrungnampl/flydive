@@ -900,6 +900,10 @@ pub enum ReviewAction {
     Wait {
         ms: u64,
     },
+    /// What the Run box of Windows holds.
+    Run {
+        command: String,
+    },
     LaunchApp,
     OpenUrl,
     FocusWindow,
@@ -961,6 +965,7 @@ impl ReviewDetails {
                 None => "Paste".into(),
             },
             ReviewAction::Wait { ms } => format!("Wait ({ms} ms)"),
+            ReviewAction::Run { command } => format!("Run \"{command}\""),
             ReviewAction::LaunchApp => "Launch application".into(),
             ReviewAction::OpenUrl => "Open URL".into(),
             ReviewAction::FocusWindow => "Focus window".into(),

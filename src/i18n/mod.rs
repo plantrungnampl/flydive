@@ -233,6 +233,7 @@ msg_keys! {
     ReviewDrag,
     ReviewScroll,
     ReviewKey,
+    ReviewRun,
     ReviewText,
     ReviewPaste,
     ReviewPasteText,

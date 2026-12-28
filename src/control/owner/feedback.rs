@@ -276,6 +276,10 @@ impl DesktopBackend for ActionFeedback {
         self.desktop.focused_dialog()
     }
 
+    fn run_box(&self, press: Option<(i32, i32)>) -> Option<crate::desktop::RunBox> {
+        self.desktop.run_box(press)
+    }
+
     fn focus_kind(&self) -> BoxFuture<'_, Result<crate::desktop::FocusKind, DesktopError>> {
         self.desktop.focus_kind()
     }

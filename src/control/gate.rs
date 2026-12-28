@@ -867,6 +867,72 @@ fn runs_file(name: &str) -> bool {
         .any(|kind| name.ends_with(kind))
 }
 
+/// Whether the Run box only opens something known and harmless with this. A
+/// shell, a script, any other argument and an unknown program are not that.
+fn opens_a_tool(command: &str) -> bool {
+    use crate::desktop::win32_plan::{AppTarget, app_target};
+    const PROGRAMS: [&str; 13] = [
+        "calc",
+        "charmap",
+        "control",
+        "dxdiag",
+        "explorer",
+        "msinfo32",
+        "mspaint",
+        "notepad",
+        "perfmon",
+        "resmon",
+        "snippingtool",
+        "taskmgr",
+        "winver",
+    ];
+    const PANELS: [&str; 20] = [
+        "appwiz.cpl",
+        "control folders",
+        "control fonts",
+        "control printers",
+        "desk.cpl",
+        "devmgmt.msc",
+        "diskmgmt.msc",
+        "eventvwr.msc",
+        "firewall.cpl",
+        "inetcpl.cpl",
+        "intl.cpl",
+        "main.cpl",
+        "mmsys.cpl",
+        "ncpa.cpl",
+        "powercfg.cpl",
+        "printmanagement.msc",
+        "services.msc",
+        "sysdm.cpl",
+        "taskschd.msc",
+        "timedate.cpl",
+    ];
+    let command = command.trim().to_ascii_lowercase();
+    PANELS.contains(&command.as_str())
+        || PROGRAMS.contains(&command.strip_suffix(".exe").unwrap_or(&command))
+        || (command.starts_with("ms-settings:")
+            && matches!(app_target(&command), Ok(AppTarget::Settings(_))))
+}
+
+/// Whether this step can run what the Run box holds without a card. Enter with
+/// a modifier can run it as administrator, and typed letters change it first.
+pub(super) fn routine_run(update: &Update, command: &str) -> bool {
+    let presses = match update {
+        Update::Ready(Action::Key { chord }) => plain_enter(chord) || plain_space(update),
+        Update::Ready(Action::Click { .. }) => true,
+        Update::SemanticAction { intent, .. } => intent.eq_ignore_ascii_case("click"),
+        _ => false,
+    };
+    presses && opens_a_tool(command)
+}
+
+/// Enter with any modifier.
+pub(super) fn any_enter(update: &Update) -> bool {
+    matches!(update, Update::Ready(Action::Key { chord })
+        if chord.last().is_some_and(|key| plain_enter(std::slice::from_ref(key))))
+}
+
 /// Space alone, which presses the focused control.
 pub(super) fn plain_space(update: &Update) -> bool {
     match update {

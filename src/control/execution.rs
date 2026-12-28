@@ -115,6 +115,8 @@ pub(super) struct Attempt {
     pub resolved: OnceLock<ResolvedAction>,
     /// The name of the risky control at the point, for the card. Never log it.
     pub control: OnceLock<String>,
+    /// The Run box that the step presses, and what it held then. Never log it.
+    pub run: OnceLock<(Option<(i32, i32)>, String)>,
     /// The rule that asks for a card. A fixed name, for the log.
     pub rule: OnceLock<&'static str>,
     pub semantic: Option<Arc<work::SemanticBinding>>,
@@ -142,6 +144,7 @@ impl Attempt {
             bound: OnceLock::new(),
             resolved: OnceLock::new(),
             control: OnceLock::new(),
+            run: OnceLock::new(),
             rule: OnceLock::new(),
             semantic: None,
             progress: Mutex::new(Progress {
@@ -543,6 +546,15 @@ impl Work {
             .gate
             .recheck(&mut self.policy.state.lock().unwrap(), bound, &live)
             .map_err(|code| a.refuse(code))?;
+        // Windows can complete the command, and the user can change it.
+        if let Some((press, command)) = a.run.get()
+            && self
+                .desktop
+                .run_box(*press)
+                .is_none_or(|open| open.command != *command)
+        {
+            return Err(a.refuse(RefusalCode::StaleTarget));
+        }
         a.sending.store(true, std::sync::atomic::Ordering::Relaxed);
         Ok(target)
     }

@@ -370,6 +370,11 @@ pub trait DesktopBackend: Send + Sync {
     fn focused_dialog(&self) -> BoxFuture<'_, Result<Option<FocusedDialog>, DesktopError>> {
         Box::pin(async { Ok(None) })
     }
+    /// The Run box, when it is the foreground window, or when its OK button is
+    /// at the physical pixel. None as well when the platform has none.
+    fn run_box(&self, _press: Option<(i32, i32)>) -> Option<RunBox> {
+        None
+    }
     /// Where the focused text field is, never what it holds. None when unknown.
     fn focused_input(&self) -> BoxFuture<'_, Option<FocusedInput>> {
         Box::pin(async { None })
@@ -469,6 +474,16 @@ pub struct FocusedDialog {
     pub field: bool,
     /// The items of the open menus, which take the keys before any window does.
     pub menu: Vec<MenuItem>,
+}
+
+/// The Run box of Windows. It has no `Debug`, because it holds text from the
+/// screen. Never log it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct RunBox {
+    /// What it would run. Empty when that cannot be read.
+    pub command: String,
+    /// Its text box has the keyboard, so letters are only typed into it.
+    pub field: bool,
 }
 
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -231,6 +231,30 @@ impl SafetyAdmission {
             .is_some_and(|open| open.menu.iter().any(gate::risky_item)))
     }
 
+    /// Whether this step runs what the Run box holds, and has to ask first.
+    async fn runs(&self, update: &Update, work: &mut Work) -> Result<Option<bool>, ControlError> {
+        if gate::any_enter(update) || gate::typed(update).is_some() {
+            return Ok(work.runs(update, None));
+        }
+        let Some(target) = end_point(update) else {
+            // Where a described control is comes later, so its name decides.
+            return Ok(gate::clicked_name(update)
+                .filter(|name| gate::accepts(name))
+                .and_then(|_| work.runs(update, None)));
+        };
+        let screen = match &work.last {
+            Some(frame) => frame.bounds,
+            None => work.capture(work.capture_request.clone()).await?.bounds,
+        };
+        Ok(match resolve_explicit(&target, screen) {
+            Ok(Some((point, _))) => point
+                .to_pixel(screen)
+                .ok()
+                .and_then(|pixel| work.runs(update, Some(pixel))),
+            _ => None,
+        })
+    }
+
     /// Enter sends, submits or runs something from most text fields and dialogs.
     /// In a search box, a document, a harmless control or on a web page itself it
     /// does not. Anything unknown still asks.
@@ -375,12 +399,15 @@ impl SafetyAdmission {
             && gate::editable(&work.capture(work.capture_request.clone()).await?)
         {
             None
+        } else if let Some(asks) = self.runs(update, work).await? {
+            asks.then_some("run_box")
         } else if gate::erases(update) {
             // In text it can only take away text.
-            (!matches!(
-                self.focus(work).await?,
-                Some(FocusKind::Search | FocusKind::Text | FocusKind::Field)
-            ))
+            (!work.desktop.run_box(None).is_some_and(|open| open.field)
+                && !matches!(
+                    self.focus(work).await?,
+                    Some(FocusKind::Search | FocusKind::Text | FocusKind::Field)
+                ))
             .then_some("delete")
         } else if gate::plain_space(update) && self.focus(work).await? == Some(FocusKind::Risky) {
             Some("control")

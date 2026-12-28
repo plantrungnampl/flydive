@@ -585,6 +585,8 @@ pub fn executable(
         .or_else(|| registered(&exe))
 }
 
+/// Programs with the "Run" or "Create new task" box of Windows.
+pub(crate) const RUN_BOX_APPS: [&str; 2] = ["explorer.exe", "taskmgr.exe"];
 pub(crate) const SETTINGS_EXE: &str = "SystemSettings.exe";
 /// The window that Windows draws around a packaged app, and its process.
 pub(crate) const FRAME_CLASS: &str = "ApplicationFrameWindow";

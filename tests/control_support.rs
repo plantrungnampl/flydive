@@ -85,6 +85,7 @@ pub struct Harness {
     pub labelled: Mutex<Vec<(i32, i32)>>,
     /// What has the keyboard focus. None makes the lookup fail.
     pub focus: Mutex<Option<FocusKind>>,
+    pub run_box: Mutex<Option<flydive::desktop::RunBox>>,
     pub dialog: Mutex<Option<FocusedDialog>>,
     /// Appears with the next action, such as a menu.
     pub next_dialog: Mutex<Option<FocusedDialog>>,
@@ -261,6 +262,10 @@ impl DesktopBackend for Harness {
     fn focused_dialog(&self) -> BoxFuture<'_, Result<Option<FocusedDialog>, DesktopError>> {
         let dialog = self.dialog.lock().unwrap().clone();
         Box::pin(async move { Ok(dialog) })
+    }
+
+    fn run_box(&self, _: Option<(i32, i32)>) -> Option<flydive::desktop::RunBox> {
+        self.run_box.lock().unwrap().clone()
     }
 
     fn focus_kind(&self) -> BoxFuture<'_, Result<FocusKind, DesktopError>> {
