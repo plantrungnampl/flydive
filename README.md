@@ -56,7 +56,7 @@ cargo install --locked --git https://github.com/plantrungnampl/flydive
 irm https://raw.githubusercontent.com/plantrungnampl/flydive/main/scripts/install.ps1 | iex
 ```
 
-FlyDive has no prebuilt release yet. Until one appears on [GitHub Releases](https://github.com/plantrungnampl/flydive/releases), the install scripts and download links below do not work: build from source instead. When a release exists, verify downloads against its `SHA256SUMS`.
+FlyDive has no prebuilt release yet. Until one appears on [GitHub Releases](https://github.com/plantrungnampl/flydive/releases), the install scripts and download links below do not work: build from source instead. When a release exists, verify downloads against its `SHA256SUMS`. Each release starts with the Windows archive; the Linux and macOS archives are added once they are built.
 
 <details>
 <summary>Direct release downloads and first-run platform notes</summary>
@@ -69,7 +69,7 @@ FlyDive has no prebuilt release yet. Until one appears on [GitHub Releases](http
 | Linux x86_64 | [`flydive-x86_64-unknown-linux-gnu.tar.gz`](https://github.com/plantrungnampl/flydive/releases/latest/download/flydive-x86_64-unknown-linux-gnu.tar.gz) | `x86_64-unknown-linux-gnu` |
 | Linux ARM64 | [`flydive-aarch64-unknown-linux-gnu.tar.gz`](https://github.com/plantrungnampl/flydive/releases/latest/download/flydive-aarch64-unknown-linux-gnu.tar.gz) | `aarch64-unknown-linux-gnu` |
 
-- **Windows**: Binaries are not Authenticode-signed yet. Verify against [`SHA256SUMS`](https://github.com/plantrungnampl/flydive/releases/latest/download/SHA256SUMS) and click **More info -> Run anyway** if SmartScreen prompts.
+- **Windows**: The install script adds `%LOCALAPPDATA%\FlyDive\bin` to your user `PATH`. Binaries are not Authenticode-signed yet. Verify against [`SHA256SUMS`](https://github.com/plantrungnampl/flydive/releases/latest/download/SHA256SUMS) and click **More info -> Run anyway** if SmartScreen prompts. [Smart App Control](https://support.microsoft.com/windows/smart-app-control-faq-285ea03d-fa88-4d56-882e-6698afdb7003), on by default on many Windows 11 PCs, can block unsigned apps and has no per-app exception. If it blocks FlyDive, FlyDive runs only with Smart App Control turned off, which lowers protection for every app.
 - **macOS**: Clear quarantine (`xattr -d com.apple.quarantine "$(command -v flydive)"`) after checking `SHA256SUMS`, then grant Screen Recording, Accessibility and Input Monitoring. See [docs/macos.md](docs/macos.md).
 - **Linux X11 / Wayland**: Release archives include `--features wayland` and target `GLIBC 2.39` (Ubuntu 24.04). KDE Plasma users should run `flydive register` once. See [docs/wayland.md](docs/wayland.md).
 

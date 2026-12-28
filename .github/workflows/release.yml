@@ -4,18 +4,16 @@ on:
   push:
     tags:
       - "v*"
+  # These runs only build and test-install the Windows archive. They publish nothing.
   workflow_dispatch:
-    inputs:
-      signing_policy:
-        description: SignPath signing policy for a Windows test-signing run (does not publish a Release)
-        type: choice
-        default: test-signing
-        options:
-          - test-signing
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/release.yml"
+      - "scripts/install.ps1"
 
 permissions:
   contents: read
-  actions: read
 
 jobs:
   build:
@@ -87,11 +85,9 @@ jobs:
   build-windows:
     name: Build x86_64-pc-windows-msvc
     runs-on: windows-latest
-    permissions:
-      contents: read
-      actions: read
     env:
-      SIGNPATH_POLICY: ${{ github.event_name == 'workflow_dispatch' && inputs.signing_policy || 'release-signing' }}
+      # Link the C runtime into the exe. A clean Windows install has no VCRUNTIME140.dll.
+      RUSTFLAGS: -C target-feature=+crt-static
 
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -102,7 +98,7 @@ jobs:
         with:
           targets: x86_64-pc-windows-msvc
 
-      # No build cache on the Windows signing job for clean reproducible origin-verified builds.
+      # No build cache, so the released exe comes only from this checkout.
       - name: Build release binary
         run: cargo build --release --locked --target x86_64-pc-windows-msvc
 
@@ -114,7 +110,6 @@ jobs:
           if ($bytes -gt 22020096) { exit 1 }
 
       - name: Verify embedded Windows PE version metadata
-        id: version
         shell: pwsh
         run: |
           $meta = cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json
@@ -132,79 +127,110 @@ jobs:
           if ($vi.OriginalFilename -ne "flydive.exe") { throw "Unexpected OriginalFilename: $($vi.OriginalFilename)" }
           if ($vi.ProductVersion -ne $winVersion) { throw "Unexpected ProductVersion: $($vi.ProductVersion) (expected $winVersion)" }
           if ($vi.FileVersion -ne $winVersion) { throw "Unexpected FileVersion: $($vi.FileVersion) (expected $winVersion)" }
-          "win_version=$winVersion" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
-      - name: Upload unsigned Windows binary for SignPath
-        id: upload-unsigned
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: unsigned-x86_64-pc-windows-msvc
-          path: target/x86_64-pc-windows-msvc/release/flydive.exe
-          if-no-files-found: error
-          retention-days: 1
-
-      - name: Sign Windows binary with SignPath
-        id: signpath
-        uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3
-        with:
-          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
-          organization-id: "6767de92-cf42-42d3-863a-b35697fd0e1c"
-          project-slug: "DeskDive"
-          signing-policy-slug: ${{ env.SIGNPATH_POLICY }}
-          artifact-configuration-slug: "initial"
-          github-artifact-id: ${{ steps.upload-unsigned.outputs.artifact-id }}
-          wait-for-completion: true
-          wait-for-completion-timeout-in-seconds: 1800
-          output-artifact-directory: signed
-          parameters: |
-            version: "${{ steps.version.outputs.win_version }}"
-
-      - name: Verify Authenticode signature
+      - name: Verify the exe needs no Visual C++ redistributable
         shell: pwsh
         run: |
-          if (-not (Test-Path "signed/flydive.exe")) {
-            throw "Signed binary missing: signed/flydive.exe"
-          }
-          $sig = Get-AuthenticodeSignature -FilePath "signed/flydive.exe"
-          Write-Host "Status: $($sig.Status)"
-          Write-Host "StatusMessage: $($sig.StatusMessage)"
-          Write-Host "SignerCertificate.Subject: $($sig.SignerCertificate.Subject)"
-          Write-Host "SignerCertificate.Issuer: $($sig.SignerCertificate.Issuer)"
-          Write-Host "TimeStamperCertificate.Subject: $($sig.TimeStamperCertificate.Subject)"
-          if ($null -eq $sig.SignerCertificate) {
-            throw "Signed binary has no SignerCertificate"
-          }
-          if ($env:SIGNPATH_POLICY -eq "release-signing") {
-            if ($sig.Status -ne "Valid") {
-              throw "Expected Valid signature for release-signing, got $($sig.Status)"
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $dumpbin = & $vswhere -latest -products * -find "VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Select-Object -Last 1
+          if (-not $dumpbin) { throw "dumpbin.exe not found" }
+          $dlls = & $dumpbin /nologo /dependents "target/x86_64-pc-windows-msvc/release/flydive.exe" |
+            ForEach-Object { $_.Trim() } | Where-Object { $_ -match '^\S+\.dll$' }
+          $dlls
+          if ($dlls -notcontains "KERNEL32.dll") { throw "Could not read the DLL imports" }
+          $runtime = @($dlls | Where-Object { $_ -match '^(vcruntime|msvcp|concrt|vcomp|ucrtbased|api-ms-win-crt-)' })
+          if ($runtime) { throw "flydive.exe needs a C runtime that a clean PC may lack: $runtime" }
+
+      # The exe is not Authenticode-signed. Users check it against SHA256SUMS.
+      - name: Package Windows archive
+        shell: pwsh
+        run: |
+          Compress-Archive -Path "target/x86_64-pc-windows-msvc/release/flydive.exe", "LICENSE-MIT", "LICENSE-APACHE", "NOTICE", "THIRD_PARTY_LICENSES" -DestinationPath "flydive-x86_64-pc-windows-msvc.zip"
+
+      # Restricted is the default policy on Windows clients, and Windows PowerShell 5.1 ships with them.
+      - name: Install the archive with the README command
+        shell: pwsh
+        run: |
+          $asset = "flydive-x86_64-pc-windows-msvc.zip"
+          $root = (New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/release").FullName
+          Copy-Item $asset, "scripts/install.ps1" $root
+          "$((Get-FileHash $asset -Algorithm SHA256).Hash.ToLower())  $asset" | Set-Content "$root/SHA256SUMS"
+          $server = Start-Process python -ArgumentList "-m", "http.server", "8123", "--bind", "127.0.0.1", "--directory", "`"$root`"" -PassThru
+          try {
+            $env:FLYDIVE_BASE_URL = "http://127.0.0.1:8123"
+            Invoke-WebRequest "$env:FLYDIVE_BASE_URL/SHA256SUMS" -MaximumRetryCount 10 -RetryIntervalSec 1 | Out-Null
+            $version = "flydive " + (cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
+            $installed = "$env:LOCALAPPDATA\FlyDive\bin\flydive.exe"
+            $keep = '%USERPROFILE%\flydive-test;C:\Keep As Is\'
+            $machinePath = [Environment]::GetEnvironmentVariable("Path", "Machine")
+            $install = "irm $env:FLYDIVE_BASE_URL/install.ps1 | iex; flydive --version"
+            foreach ($attempt in "Windows PowerShell", "PowerShell 7", "a second install") {
+              if ($attempt -ne "a second install") {
+                New-ItemProperty HKCU:\Environment -Name Path -Value $keep -PropertyType ExpandString -Force | Out-Null
+              }
+              if ($attempt -eq "PowerShell 7") {
+                $output = pwsh -NoProfile -Command $install
+              } else {
+                $output = powershell -NoProfile -ExecutionPolicy Restricted -Command $install
+              }
+              if ($LASTEXITCODE -ne 0) { throw "install.ps1 failed with $attempt" }
+              $output
+              if ($output[-1] -ne $version) { throw "flydive reports '$($output[-1])' after $attempt, expected '$version'" }
+              if ((Get-FileHash $installed).Hash -ne (Get-FileHash "target/x86_64-pc-windows-msvc/release/flydive.exe").Hash) {
+                throw "The installed exe is not the one that was built ($attempt)"
+              }
+              $key = Get-Item HKCU:\Environment
+              $path = $key.GetValue("Path", "", "DoNotExpandEnvironmentNames")
+              if ($path -cne "$keep;$(Split-Path $installed)") { throw "Unexpected user PATH after ${attempt}: $path" }
+              if ($key.GetValueKind("Path") -ne "ExpandString") { throw "The user PATH changed its registry type after $attempt" }
+              if ($key.GetValueNames() -like "FLYDIVE_*") { throw "A temporary variable is left over after $attempt" }
             }
-          } elseif ($sig.Status -notin @("Valid", "UnknownError")) {
-            throw "Expected Valid or UnknownError signature for test-signing, got $($sig.Status)"
+            if ([Environment]::GetEnvironmentVariable("Path", "Machine") -cne $machinePath) { throw "The machine PATH changed" }
+          } finally {
+            Stop-Process -Id $server.Id
           }
-
-      - name: Verify signed binary size (<= 21 MiB)
-        shell: pwsh
-        run: |
-          $bytes = (Get-Item "signed/flydive.exe").Length
-          Write-Host "Signed x86_64-pc-windows-msvc binary: $bytes B (limit 22020096 B)"
-          if ($bytes -gt 22020096) { exit 1 }
-
-      - name: Package signed Windows archive
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Copy-Item "signed/flydive.exe" "dist/flydive.exe"
-          Compress-Archive -Path "dist/flydive.exe", "LICENSE-MIT", "LICENSE-APACHE", "NOTICE", "THIRD_PARTY_LICENSES" -DestinationPath "flydive-x86_64-pc-windows-msvc.zip"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: ${{ github.event_name == 'workflow_dispatch' && 'test-signed-x86_64-pc-windows-msvc' || 'release-x86_64-pc-windows-msvc' }}
+          name: release-x86_64-pc-windows-msvc
           path: flydive-x86_64-pc-windows-msvc.zip
-          retention-days: ${{ github.event_name == 'workflow_dispatch' && 7 || 90 }}
+          if-no-files-found: error
+          retention-days: ${{ github.event_name == 'push' && 90 || 7 }}
 
-  publish:
-    needs: [build, build-windows]
+  # Windows goes out first, so waiting for a macOS runner cannot hold it back.
+  publish-windows:
+    name: Publish the release with the Windows archive
+    needs: build-windows
     if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          path: artifacts
+          name: release-x86_64-pc-windows-msvc
+
+      - name: Compute SHA256SUMS
+        run: |
+          cd artifacts
+          sha256sum flydive-* > SHA256SUMS
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        with:
+          files: |
+            artifacts/flydive-*
+            artifacts/SHA256SUMS
+          generate_release_notes: true
+          prerelease: false
+
+  # Runs even when a target failed or got no runner, and adds the archives that were built.
+  publish-unix:
+    name: Add the Linux and macOS archives
+    needs: [build, publish-windows]
+    if: ${{ always() && needs.publish-windows.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -221,11 +247,11 @@ jobs:
           cd artifacts
           sha256sum flydive-* > SHA256SUMS
 
-      - name: Publish GitHub Release
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
-        with:
-          files: |
-            artifacts/flydive-*
-            artifacts/SHA256SUMS
-          generate_release_notes: true
-          prerelease: false
+      # SHA256SUMS goes last: until then the release still lists only what it holds.
+      - name: Upload to the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release upload "$GITHUB_REF_NAME" artifacts/flydive-*.tar.gz --clobber
+          gh release upload "$GITHUB_REF_NAME" artifacts/SHA256SUMS --clobber
