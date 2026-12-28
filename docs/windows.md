@@ -52,12 +52,12 @@ In a chat, a form or a terminal, Enter sends or runs something, so FlyDive shows
 
 - An address bar or a search box. A search box counts when its name or its role says so. The search of the Start menu asks when the text in it looks like a command.
 - The text of a document in Notepad, Notepad++ or Word, and a cell in Excel.
-- A button, link, menu item or list item whose name says nothing risky, and that is not in a dialog. A switch in Windows Settings asks.
+- A button, link, menu item or list item whose name says nothing risky, and that is not in a dialog. A program file, a script and a switch in Windows Settings ask.
 - A web page itself or a plain area of it, such as a drawing board, in Chrome, Edge or an app built on the same engine. No dialog may be open on it. A side panel that calls itself a dialog does not count when it is part of the focused area and leaves its middle free.
 
 A second look 0.2 seconds later has to give the same answer. An open dialog or menu that can delete or discard something always asks.
 
-Anything else asks: other text fields, Enter with Ctrl, Shift or Alt, and a control that gives no clear answer. Text with line breaks follows the same rule, except that it also asks on a page or an item, where nothing takes the text. Delete and Backspace do not ask in a text field or a document, where they only take away text. With `--log warn,control=info`, the log says why Enter asked: `field`, `control`, `dialog`, `unknown` or `lookup_failed`. FlyDive knows only what the app tells accessibility tools. A page that sends something on Enter with nothing in focus and an unmarked dialog looks harmless to it, and so does a field that wrongly calls itself a search box. `execution_mode = "step_confirm"` asks before every step.
+Anything else asks: other text fields, Enter with Ctrl, Shift or Alt, and a control that gives no clear answer. Text with line breaks does not ask in a document or a cell. In a search box it does not ask when its only break is at the end and it does not look like a command. Everywhere else it asks. Delete and Backspace do not ask in a text field or a document, where they only take away text. On cells they ask. Space asks when the control that it presses has a risky name or is a switch in Windows Settings. With `--log warn,control=info`, the log says why Enter asked: `field`, `control`, `dialog`, `unknown` or `lookup_failed`. FlyDive knows only what the app tells accessibility tools. A page that sends something on Enter with nothing in focus and an unmarked dialog looks harmless to it, and so does a field that wrongly calls itself a search box. `execution_mode = "step_confirm"` asks before every step.
 
 ## Administrator prompts and windows
 

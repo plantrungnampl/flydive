@@ -11058,7 +11058,9 @@ async fn enter_and_delete_ask_only_where_something_can_be_sent_or_lost() {
     let lines = || Update::Ready(Action::Text("one\ntwo\n".into()));
     // Whether Enter, text with line breaks and Delete ask.
     for (focus, expected) in [
-        (Some(Search), [false, false, false]),
+        (Some(Search), [false, true, false]),
+        (Some(Cell), [false, false, true]),
+        (Some(Risky), [true, true, true]),
         (Some(Text), [false, false, false]),
         (Some(Item), [false, true, true]),
         (Some(Page), [false, true, true]),
@@ -11073,6 +11075,28 @@ async fn enter_and_delete_ask_only_where_something_can_be_sent_or_lost() {
             let label = format!("{focus:?} {update:?}");
             assert_eq!(asks_in(focus, None, update).await, expected, "{label}");
         }
+    }
+    // One search at a time, and no command for the Start menu.
+    for (typed, expected) in [
+        ("weather\n", false),
+        ("example.com/news\r\n", false),
+        ("https://example.com/news\n", false),
+        ("weather\nnews\n", true),
+        ("shutdown /s /t 0\n", true),
+        ("restart\n", true),
+        ("Tắt máy\n", true),
+        ("setup.exe\n", true),
+        ("C:/tools/clean.bat\n", true),
+    ] {
+        let update = Update::Ready(Action::Text(typed.into()));
+        let found = asks_in(Some(Search), None, update).await;
+        assert_eq!(found, expected, "{typed:?}");
+    }
+    for (focus, expected) in [(Risky, true), (Control, false), (Page, false)] {
+        assert_eq!(
+            asks_in(Some(focus), None, press(&["space"])).await,
+            expected
+        );
     }
     // A dialog that deletes something listens for Enter too.
     for focus in [Search, Text, Item] {
@@ -11102,8 +11126,10 @@ async fn routine_words_do_not_ask_and_risky_steps_still_do() {
     for label in [
         "Send",
         "Post",
+        "Post\nPost",
         "Reply",
         "Place order",
+        "Place your order",
         "Sign out",
         "Delete",
         "Discard draft",

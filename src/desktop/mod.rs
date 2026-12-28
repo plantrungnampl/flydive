@@ -167,8 +167,12 @@ pub enum FocusKind {
     Search,
     /// The text of a document in an editor. Enter starts a new line.
     Text,
+    /// A cell of a sheet. Enter moves on, Delete empties every selected cell.
+    Cell,
     /// A button, link or list item whose name says nothing risky. Enter presses it.
     Item,
+    /// The same with a risky name, or a switch of Windows Settings.
+    Risky,
     Field,
     Control,
     Dialog,
@@ -182,7 +186,9 @@ impl FocusKind {
             Self::Page => "page",
             Self::Search => "search",
             Self::Text => "text",
+            Self::Cell => "cell",
             Self::Item => "item",
+            Self::Risky => "risky",
             Self::Field => "field",
             Self::Control => "control",
             Self::Dialog => "dialog",

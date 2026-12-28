@@ -580,7 +580,11 @@ mod native {
         // Only a kind that lets Enter through has to be certain.
         if !matches!(
             kind,
-            FocusKind::Page | FocusKind::Search | FocusKind::Text | FocusKind::Item
+            FocusKind::Page
+                | FocusKind::Search
+                | FocusKind::Text
+                | FocusKind::Cell
+                | FocusKind::Item
         ) {
             return Ok(Reply::Focus(kind));
         }
@@ -634,7 +638,7 @@ mod native {
         let pid = unsafe { focus.CurrentProcessId() }.map_err(reason)? as u32;
         // A cell of Excel that is not being edited. Enter moves to the next one.
         if kind == UIA_DataItemControlTypeId && win32::is_excel(pid) {
-            return Ok(FocusKind::Text);
+            return Ok(FocusKind::Cell);
         }
         let web_focus = web(focus)?;
         if kind == UIA_EditControlTypeId || kind == UIA_ComboBoxControlTypeId {
@@ -661,18 +665,14 @@ mod native {
             // A switch of Windows Settings, or a choice from one of its lists.
             let setting =
                 win32::is_settings(pid) && (class == "ComboBoxItem" || offers(UIA_TogglePatternId));
-            return Ok(
-                if !setting
-                    && crate::control::routine_press(
-                        &name,
-                        kind == UIA_ListItemControlTypeId || kind == UIA_TreeItemControlTypeId,
-                    )
-                {
-                    FocusKind::Item
-                } else {
-                    FocusKind::Control
-                },
-            );
+            let row = kind == UIA_ListItemControlTypeId || kind == UIA_TreeItemControlTypeId;
+            return Ok(if setting || crate::control::risky_press(&name, row) {
+                FocusKind::Risky
+            } else if crate::control::routine_press(&name) {
+                FocusKind::Item
+            } else {
+                FocusKind::Control
+            });
         }
         if !web_focus {
             return Ok(FocusKind::Unknown);

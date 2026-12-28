@@ -827,23 +827,70 @@ pub(super) fn destructive(label: &str) -> bool {
                     | "overwrite"
             )
         })
-        || matches!(
-            spaced(label).as_str(),
-            " post " | " tweet " | " comment " | " reply " | " order " | " bình luận "
+        // Everyday words, so only as the whole name.
+        || label.lines().any(|line| {
+            matches!(
+                spaced(line).trim(),
+                "post" | "tweet" | "comment" | "reply" | "order" | "bình luận"
+            )
+        })
+        || has_phrase(
+            &spaced(label),
+            &["place order", "place your order", "order now"],
         )
-        || spaced(label).contains(" place order ")
-        || spaced(label).contains(" order now ")
 }
 
-/// What Enter on a focused control with this name does is routine. A list row
+/// Pressing a focused control with this name does something risky. A list row
 /// can hold a whole message, so only a short name counts as a label.
-pub(crate) fn routine_press(name: &str, row: bool) -> bool {
+pub(crate) fn risky_press(name: &str, row: bool) -> bool {
     const LABEL_CHARS: usize = 60;
-    !name.trim().is_empty()
-        && !closes(name)
-        && !accepts(name)
-        && !declines(name)
-        && ((row && name.chars().count() > LABEL_CHARS) || !destructive(name))
+    closes(name)
+        || runs_file(name)
+        || (!(row && name.chars().count() > LABEL_CHARS) && destructive(name))
+}
+
+/// The name says what the control does. "Yes" and "No" need their question.
+pub(crate) fn routine_press(name: &str) -> bool {
+    !name.trim().is_empty() && !accepts(name) && !declines(name)
+}
+
+/// The name of a program that installs something, or of a script.
+fn runs_file(name: &str) -> bool {
+    let name = name.trim().to_lowercase();
+    let mut words = name.split_whitespace();
+    let single = words.next().is_some() && words.next().is_none();
+    (single && installs(&name))
+        || [
+            ".exe", ".msi", ".msix", ".bat", ".cmd", ".ps1", ".vbs", ".reg",
+        ]
+        .iter()
+        .any(|kind| name.ends_with(kind))
+}
+
+/// Space alone, which presses the focused control.
+pub(super) fn plain_space(update: &Update) -> bool {
+    match update {
+        Update::Ready(Action::Key { chord }) => {
+            matches!(chord.as_slice(), [key] if key == " " || key.eq_ignore_ascii_case("space"))
+        }
+        Update::Ready(Action::Text(text)) => text == " ",
+        _ => false,
+    }
+}
+
+/// Text for a search box that ends with its only line break and is no command.
+/// After an earlier break the rest would land somewhere else.
+pub(super) fn searches_once(update: &Update) -> bool {
+    let text = match update {
+        Update::Ready(Action::Text(text)) => text,
+        Update::SemanticAction { target, .. } => target,
+        _ => return false,
+    };
+    let line = text
+        .strip_suffix("\r\n")
+        .or_else(|| text.strip_suffix(['\r', '\n']))
+        .unwrap_or(text);
+    !breaks_lines(line) && !runs_command(line)
 }
 
 /// The name of a field starts by saying that it searches.
@@ -867,12 +914,19 @@ pub(crate) fn names_a_search(name: &str) -> bool {
 
 /// Text that the Start menu could run as a command.
 pub(crate) fn runs_command(text: &str) -> bool {
-    text.contains(['/', '\\'])
+    let web = ["http://", "https://"]
+        .iter()
+        .any(|scheme| text.trim_start().starts_with(scheme));
+    text.contains('\\')
+        || text.contains(" /")
         || text.contains(" -")
+        || (!web && text.contains(":/"))
+        || closes(text)
+        || runs_file(text)
         || shell(text)
         || spaced(text)
             .split_whitespace()
-            .any(|word| matches!(word, "shutdown" | "logoff" | "format"))
+            .any(|word| matches!(word, "shutdown" | "logoff" | "format" | "reset"))
 }
 
 /// An address whose words, apart from what is searched for, name a risk.

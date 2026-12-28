@@ -234,22 +234,33 @@ impl SafetyAdmission {
     /// Enter sends, submits or runs something from most text fields and dialogs.
     /// In a search box, a document, a harmless control or on a web page itself it
     /// does not. Anything unknown still asks.
-    async fn enter_is_routine(&self, work: &mut Work, lines: bool) -> Result<bool, ControlError> {
+    async fn enter_is_routine(
+        &self,
+        work: &mut Work,
+        lines: Option<&Update>,
+    ) -> Result<bool, ControlError> {
         if work.binding.kind != crate::surface::SurfaceKind::Native {
             return Ok(false);
         }
         let code = match work.wait(work.desktop.focus_kind()).await {
             // The menu of a browser takes the key before the page does.
             Ok(FocusKind::Page) => {
-                return Ok(!lines && work.dialog().await?.is_none_or(|open| open.menu.is_empty()));
+                return Ok(
+                    lines.is_none() && work.dialog().await?.is_none_or(|open| open.menu.is_empty())
+                );
             }
-            Ok(kind @ (FocusKind::Search | FocusKind::Text | FocusKind::Item)) => {
+            Ok(
+                kind @ (FocusKind::Search | FocusKind::Text | FocusKind::Cell | FocusKind::Item),
+            ) => {
                 // Letters of the text would choose other items first. In a
                 // dialog, Enter on an item can press the default button.
-                return Ok(!(lines && kind == FocusKind::Item)
-                    && work.dialog().await?.is_none_or(|open| {
-                        !gate::at_risk(&open) && (kind != FocusKind::Item || open.text.is_empty())
-                    }));
+                return Ok(lines.is_none_or(|text| match kind {
+                    FocusKind::Item => false,
+                    FocusKind::Search => gate::searches_once(text),
+                    _ => true,
+                }) && work.dialog().await?.is_none_or(|open| {
+                    !gate::at_risk(&open) && (kind != FocusKind::Item || open.text.is_empty())
+                }));
             }
             Ok(kind) => kind.code(),
             Err(ControlError::Desktop(DesktopError::Cancelled)) => {
@@ -262,20 +273,17 @@ impl SafetyAdmission {
         Ok(false)
     }
 
-    /// The keyboard writes into text, so Delete can only take away text.
-    async fn focus_is_text(&self, work: &mut Work) -> Result<bool, ControlError> {
+    /// What has the keyboard focus. A failed lookup is None.
+    async fn focus(&self, work: &mut Work) -> Result<Option<FocusKind>, ControlError> {
         if work.binding.kind != crate::surface::SurfaceKind::Native {
-            return Ok(false);
+            return Ok(None);
         }
         match work.wait(work.desktop.focus_kind()).await {
-            Ok(kind) => Ok(matches!(
-                kind,
-                FocusKind::Search | FocusKind::Text | FocusKind::Field
-            )),
+            Ok(kind) => Ok(Some(kind)),
             Err(ControlError::Desktop(DesktopError::Cancelled)) => {
                 Err(DesktopError::Cancelled.into())
             }
-            Err(ControlError::Desktop(_)) => Ok(false),
+            Err(ControlError::Desktop(_)) => Ok(None),
             Err(error) => Err(error),
         }
     }
@@ -368,12 +376,19 @@ impl SafetyAdmission {
         {
             None
         } else if gate::erases(update) {
-            (!self.focus_is_text(work).await?).then_some("delete")
+            // In text it can only take away text.
+            (!matches!(
+                self.focus(work).await?,
+                Some(FocusKind::Search | FocusKind::Text | FocusKind::Field)
+            ))
+            .then_some("delete")
+        } else if gate::plain_space(update) && self.focus(work).await? == Some(FocusKind::Risky) {
+            Some("control")
         } else if gate::typed_lines(update) {
-            (!self.enter_is_routine(work, true).await?).then_some("text_enter")
+            (!self.enter_is_routine(work, Some(update)).await?).then_some("text_enter")
         } else if matches!(update, Update::Ready(Action::Key { chord }) if gate::plain_enter(chord))
         {
-            (!self.enter_is_routine(work, false).await?).then_some("enter")
+            (!self.enter_is_routine(work, None).await?).then_some("enter")
         } else if gate::requires_review(update) {
             Some(gate::review_rule(update))
         } else {

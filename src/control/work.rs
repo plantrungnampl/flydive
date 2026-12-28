@@ -145,6 +145,7 @@ impl Work {
         {
             return Err(StaleTarget);
         }
+        let mut review = false;
         for id in update.node_ids() {
             let (center, bounds) = self.node_location(id, frame.bounds)?;
             let visible = window.visible_frame_bounds.unwrap_or(window.outer_bounds);
@@ -162,6 +163,8 @@ impl Work {
             {
                 return Err(StaleTarget);
             }
+            let label = self.wait(self.desktop.label_at(point)).await;
+            review |= matches!(label, Ok(Some(label)) if gate::changes_setting(&label));
         }
         let live = self
             .wait(binding.source.snapshot())
@@ -170,7 +173,6 @@ impl Work {
         if live.sampled_mono_us < sample.sampled_mono_us || live.window != sample.window {
             return Err(StaleTarget);
         }
-        let mut review = false;
         for id in update.node_ids() {
             let node = live
                 .nodes
