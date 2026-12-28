@@ -17,6 +17,9 @@ pub(crate) use native::*;
 
 /// How long a card must be readable, and the keyboard quiet, before Enter approves.
 const ENTER_QUIET: Duration = Duration::from_millis(700);
+
+/// After this long without mouse or keyboard, the first Enter does not approve.
+const ENTER_AWAY: Duration = Duration::from_secs(60);
 /// The longest keyboard repeat delay in Windows is one second. A later press
 /// is new, even if the secure desktop swallowed the release in between.
 const KEY_REPEAT_GAP: Duration = Duration::from_millis(1_200);
@@ -123,6 +126,8 @@ struct HeldEnter {
 /// whether it approves that card.
 #[derive(Default)]
 struct EnterGate {
+    /// The last time the user touched the mouse or keyboard.
+    seen: Option<Instant>,
     other_key: Option<Instant>,
     enter: Option<HeldEnter>,
     approved: Option<Instant>,
@@ -141,6 +146,7 @@ impl EnterGate {
         if source != InputSource::Physical {
             return EnterKey::Pass;
         }
+        let seen = self.seen.replace(at);
         if vk != u32::from(VK_RETURN) {
             if pressed && !is_ctrl(vk) {
                 self.other_key = Some(at);
@@ -174,6 +180,9 @@ impl EnterGate {
             Some((id, shown))
                 if held.is_none()
                     && !late
+                    // Someone back from a break may not have seen the card yet.
+                    && at.saturating_duration_since(seen.map_or(shown, |seen| seen.max(shown)))
+                        < ENTER_AWAY
                     && !just_approved
                     && !recent(shown)
                     && !self.other_key.is_some_and(recent) =>
@@ -630,6 +639,9 @@ mod native {
                 event.flags,
                 event.dwExtraInfo,
             );
+            if origin == InputSource::Physical {
+                self.enter.borrow_mut().seen = Some(at);
+            }
             let kind = match message {
                 WM_MOUSEMOVE => motion,
                 WM_MOUSEWHEEL | WM_MOUSEHWHEEL => {
@@ -1273,6 +1285,41 @@ mod tests {
                 assert!(gate.enter.is_none() && gate.other_key.is_none());
             }
         }
+    }
+
+    #[test]
+    fn the_first_enter_after_a_break_does_not_approve_a_waiting_card() {
+        use EnterKey::*;
+        const ENTER: u32 = 0x0d;
+        let start = Instant::now();
+        let at = |secs| start + Duration::from_secs(secs);
+        let card = Some((7, at(100)));
+        let press = |gate: &mut EnterGate, pressed, secs| {
+            gate.key(
+                ENTER,
+                InputSource::Physical,
+                pressed,
+                (at(secs), false),
+                card,
+            )
+        };
+
+        // Nobody was there. The app behind gets nothing, and a second one counts.
+        let mut gate = EnterGate {
+            seen: Some(at(90)),
+            ..Default::default()
+        };
+        assert_eq!(press(&mut gate, true, 160), Swallow);
+        assert_eq!(press(&mut gate, false, 161), Swallow);
+        assert_eq!(press(&mut gate, true, 163), Approve(7));
+
+        // The card was new, or the mouse moved while it was up.
+        assert_eq!(press(&mut EnterGate::default(), true, 159), Approve(7));
+        let mut gate = EnterGate {
+            seen: Some(at(500)),
+            ..Default::default()
+        };
+        assert_eq!(press(&mut gate, true, 502), Approve(7));
     }
 
     fn scrollable_card() -> ReviewScrollHit {

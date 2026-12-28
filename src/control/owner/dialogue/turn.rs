@@ -314,16 +314,12 @@ impl Owner {
         }));
     }
 
-    fn stream_context(&self, deadline: Instant) -> Ctx {
+    fn stream_context(&self) -> Ctx {
         let mut ctx = self.context(CancellationToken::new());
-        if self.models.capabilities.brain_audio_input || self.config.memory.enabled {
-            // The transport takes a fixed Instant. For retained streams only the
-            // owner can enforce the renewable turn deadline, so park that timer
-            // beyond the session lifetime. Dropping either stream cancels it.
-            ctx.deadline = Instant::now() + Duration::from_secs(u32::MAX.into());
-        } else {
-            ctx.deadline = deadline;
-        }
+        // The transport takes a fixed Instant, but progress renews the turn's
+        // deadline. Only the owner can enforce that one, so park this timer
+        // beyond the session lifetime. Dropping the stream cancels it.
+        ctx.deadline = Instant::now() + Duration::from_secs(u32::MAX.into());
         ctx
     }
 
@@ -358,7 +354,7 @@ impl Owner {
             .turn
             .as_ref()
             .map_or_else(|| Instant::now() + self.brain_timeout, |turn| turn.deadline);
-        let mut ctx = self.stream_context(deadline);
+        let mut ctx = self.stream_context();
         ctx.command_origin = self.command_origin;
         self.next_exchange += 1;
         let exchange = ExchangeRef {

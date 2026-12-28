@@ -54,7 +54,7 @@ impl ControlValidation {
             Update::StillExport => Err(ControlError::InvalidRequest(
                 super::STILL_EXPORT_UNAVAILABLE.into(),
             )),
-            Update::Begin(_) => Ok(()),
+            Update::Begin(_) | Update::TaskList(_) => Ok(()),
             Update::Delta(text) | Update::Cancelled(text) => nonblank(text),
             Update::Ready(action) => Self::action(action),
             Update::Block(block) => Self::action_block(block),

@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 
 use super::{BrainEvent, Ctx, ModelError};
 use crate::{
+    context::{TaskItem, TaskList},
     control::{Action, ActionBlock, ControlError, ControlValidation, Envelope, Update},
     desktop::{MouseButton, NormPoint, Rect},
     models::Target,
@@ -226,6 +227,65 @@ pub(in crate::models) fn declarations(motor: super::MotorMode) -> Vec<Value> {
             &["intent", "target", "expected_effect"],
         ),
     ]
+}
+
+pub(in crate::models) const TASK_LIST: &str = "task_list";
+
+/// Only for a Brain that gets its list back with every request.
+pub(in crate::models) fn task_list_declaration() -> Value {
+    json!({
+        "name": TASK_LIST,
+        "description": "Write down what the user's request still needs, for yourself. It does nothing on screen. Useful for a request with several parts; a short one does not need it. You see the newest list again with every screenshot, also when older steps have left this conversation and after an interruption. Each call replaces the whole list. You can call it together with an action.",
+        "parameters": {
+            "type":"object",
+            "properties":{
+                "tasks":{
+                    "type":"array", "minItems":1, "maxItems":TaskList::MAX_ITEMS,
+                    "items":{"type":"object","properties":{
+                        "task":{"type":"string"},
+                        "done":{"type":"boolean","description":"True once the screen has shown that it worked."}
+                    },"required":["task","done"]}
+                },
+                "notes":{"type":"string","description":"Facts you will need later, such as names, numbers or places you have read on screen. Never passwords or codes."}
+            },
+            "required":["tasks"]
+        }
+    })
+}
+
+fn task_list(args: &Value) -> Result<TaskList, ModelError> {
+    let cut = |text: &str, max| text.trim().chars().take(max).collect::<String>();
+    let items = args["tasks"]
+        .as_array()
+        .filter(|tasks| (1..=TaskList::MAX_ITEMS).contains(&tasks.len()))
+        .ok_or_else(|| invalid("tasks must be an array of 1 to 40 items"))?
+        .iter()
+        .enumerate()
+        .map(|(i, item)| {
+            let text = item["task"]
+                .as_str()
+                .map(|t| cut(t, TaskList::MAX_ITEM_CHARS));
+            match text {
+                Some(text) if !text.is_empty() => Ok(TaskItem {
+                    text,
+                    done: item["done"].as_bool().unwrap_or(false),
+                }),
+                _ => Err(invalid(format!(
+                    "tasks[{i}].task must be a nonempty string"
+                ))),
+            }
+        })
+        .collect::<Result<_, _>>()?;
+    let notes = match args.get("notes") {
+        None | Some(Value::Null) => String::new(),
+        Some(notes) => cut(
+            notes
+                .as_str()
+                .ok_or_else(|| invalid("notes must be a string"))?,
+            TaskList::MAX_NOTES_CHARS,
+        ),
+    };
+    Ok(TaskList { items, notes })
 }
 
 pub(in crate::models) fn allow_finish_on_success(tools: &mut [Value]) {
@@ -475,8 +535,11 @@ fn check_mode(motor: super::MotorMode, name: &str, args: &Value) -> Result<(), T
 
 pub(super) fn schema(name: &str) -> Option<&'static Value> {
     // Top-level keys do not vary with motor mode.
-    static SCHEMAS: LazyLock<Vec<Value>> =
-        LazyLock::new(|| declarations(super::MotorMode::Unspecified));
+    static SCHEMAS: LazyLock<Vec<Value>> = LazyLock::new(|| {
+        let mut tools = declarations(super::MotorMode::Unspecified);
+        tools.push(task_list_declaration());
+        tools
+    });
     SCHEMAS.iter().find(|tool| tool["name"] == name)
 }
 
@@ -785,6 +848,7 @@ fn parse(name: &str, args: &Value) -> Result<Update, ModelError> {
             .ok_or_else(|| invalid(format!("{key} must be a string")))
     };
     let action = match name {
+        TASK_LIST => return task_list(args).map(Update::TaskList),
         "action_block" => {
             let mut steps = args["steps"].clone();
             normalize_block_targets(&mut steps, true)?;
@@ -985,6 +1049,33 @@ mod tests {
             );
             assert!(gateway_update(MotorMode::Direct, raw).is_ok());
         }
+    }
+
+    #[test]
+    fn a_task_list_is_read_leniently_and_offered_only_where_it_comes_back() {
+        let read = |args: Value| parse(TASK_LIST, &args);
+        let item = |task: &str| json!({"task":task,"done":true});
+        let long = "é".repeat(TaskList::MAX_NOTES_CHARS + 1);
+        let Update::TaskList(list) =
+            read(json!({"tasks":[item(&long), {"task":" b "}],"notes":long})).unwrap()
+        else {
+            panic!("not a task list");
+        };
+        assert_eq!(list.items[0].text.chars().count(), TaskList::MAX_ITEM_CHARS);
+        assert_eq!(list.notes.chars().count(), TaskList::MAX_NOTES_CHARS);
+        assert!(list.items[0].done && !list.items[1].done);
+        assert_eq!(list.items[1].text, "b");
+        for bad in [
+            json!({}),
+            json!({"tasks":[]}),
+            json!({"tasks":[item(" ")]}),
+            json!({"tasks":vec![item("a"); TaskList::MAX_ITEMS + 1]}),
+            json!({"tasks":[item("a")],"notes":7}),
+        ] {
+            assert!(read(bad.clone()).is_err(), "{bad}");
+        }
+        let shared = declarations(super::super::MotorMode::Unspecified);
+        assert!(shared.iter().all(|tool| tool["name"] != TASK_LIST));
     }
 
     #[test]
