@@ -1863,6 +1863,10 @@ impl Owner {
         approval: Option<ReviewApproval>,
         mut result: Result<ResultMsg, ControlError>,
     ) {
+        let acts = self
+            .attempt
+            .as_ref()
+            .is_some_and(|attempt| attempt.effect.is_actuation());
         if self.pending.is_none() {
             if let (Some(brain), Some(command), Some(attempt)) =
                 (&self.dialogue, &reply.tool, &self.attempt)
@@ -1907,6 +1911,15 @@ impl Owner {
                     self.flush_dry_run_steps(&result);
                 }
             }
+        }
+        if reply.tool.is_some()
+            && !reply.external
+            && self.pending.is_none()
+            && acts
+            && session::step_failed(&result)
+            && let Some(brain) = &mut self.dialogue
+        {
+            brain.skip_queued();
         }
         if let Some(approval) = approval {
             self.finish_review(approval, Some(reply), result);

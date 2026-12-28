@@ -179,14 +179,25 @@ pub(super) enum BrainStep {
     Cancelled,
     Event(BrainEvent, StreamOrigin),
     // Reserve the rejected call's place in the ordered response stream.
-    Reject(Envelope, StreamOrigin, bool),
+    Reject(Envelope, StreamOrigin, bool, &'static str),
+}
+
+const TOO_MANY: &str = "Too many queued updates";
+const SKIPPED: &str = "Not run, because an earlier step failed. Inspect the screen, then decide again.";
+
+/// Whether the model can know that its last step failed.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Failed {
+    No,
+    Untold,
+    Told,
 }
 
 impl BrainStep {
     fn envelope(&self) -> Option<(&Envelope, u64)> {
         match self {
             Self::Event(BrainEvent::Update { envelope, .. }, origin)
-            | Self::Reject(envelope, origin, _) => Some((envelope, origin.exchange.stream_turn)),
+            | Self::Reject(envelope, origin, ..) => Some((envelope, origin.exchange.stream_turn)),
             _ => None,
         }
     }
@@ -207,6 +218,7 @@ pub(super) struct Dialogue {
     memory_reload: Option<Arc<crate::config::EpochSnapshot>>,
     events: stream::Peekable<stream::Fuse<Output<BrainEvent>>>,
     deferred: VecDeque<BrainStep>,
+    failed: Failed,
     pending_feedback: VecDeque<BrainInput>,
     unread_feedback: Arc<AtomicUsize>,
     feedback_drained: Arc<Notify>,
@@ -353,6 +365,7 @@ impl Dialogue {
                         envelope.clone(),
                         self.origin(),
                         ControlValidation::still_request(update),
+                        TOO_MANY,
                     ));
                 }
                 return Ok(());
@@ -361,6 +374,38 @@ impl Dialogue {
         self.deferred
             .push_back(BrainStep::Event(event, self.origin()));
         Ok(())
+    }
+
+    /// The model planned the steps it already sent for a screen that a failed
+    /// step did not produce: the text was refused, but its Enter still went out.
+    pub(super) fn skip_queued(&mut self) {
+        self.failed = Failed::Untold;
+        for step in &mut self.deferred {
+            if let BrainStep::Event(BrainEvent::Update { envelope, update }, origin) = step
+                && gate::effect(update).is_actuation()
+            {
+                *step = BrainStep::Reject(
+                    envelope.clone(),
+                    StreamOrigin {
+                        proposal: origin.proposal.clone(),
+                        exchange: origin.exchange,
+                    },
+                    false,
+                    SKIPPED,
+                );
+            }
+        }
+    }
+
+    /// Whether the model sent this before it could read about the failure.
+    fn sent_blind(&mut self) -> bool {
+        if self.failed == Failed::Told
+            && self.pending_feedback.is_empty()
+            && self.feedback_consumed()
+        {
+            self.failed = Failed::No;
+        }
+        self.failed != Failed::No
     }
 
     fn prune(&mut self, envelope: &Envelope) -> bool {
@@ -456,6 +501,18 @@ impl Dialogue {
             {
                 continue;
             }
+            if let BrainEvent::Update { envelope, update } = &event
+                && gate::effect(update).is_actuation()
+                && self.sent_blind()
+            {
+                self.advance_finished_turns();
+                let step = BrainStep::Reject(envelope.clone(), self.origin(), false, SKIPPED);
+                if self.deferred.len() == DEFERRED_LIMIT {
+                    return Err(DialogueError::Limit(TOO_MANY));
+                }
+                self.deferred.push_back(step);
+                continue;
+            }
             match &event {
                 BrainEvent::Interrupted
                 | BrainEvent::EpochStarted { .. }
@@ -547,6 +604,7 @@ impl Dialogue {
 
     pub(super) fn replan(&mut self, origin: ProposalOrigin, revision: u64) {
         self.committed = origin;
+        self.failed = Failed::No;
         self.deferred.clear();
         self.frames = TransmittedObservations::default();
         self.frames.begin_epoch(None, revision);
@@ -570,6 +628,9 @@ impl Dialogue {
         latest: Option<&Observation>,
         revision: u64,
     ) {
+        if self.failed == Failed::Untold && matches!(input, BrainInput::ToolResult { .. }) {
+            self.failed = Failed::Told;
+        }
         // Keep both edges of a short hold, coalescing only queued movement.
         if let BrainInput::Pointing {
             epoch,

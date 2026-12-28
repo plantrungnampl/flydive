@@ -281,6 +281,7 @@ pub enum Kind {
 pub type Fragment = String;
 pub type Reason = String;
 
+pub(crate) const UNSUPPORTED_INTENT: &str = "Unsupported intent. Use open_url, launch_app, focus_window, close_window or clipboard_paste";
 pub(crate) const STILL_EXPORT_UNAVAILABLE: &str = "Still export unavailable";
 
 /// Local operator feedback only. A notice never contains the exported artifact.

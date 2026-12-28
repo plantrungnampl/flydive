@@ -371,6 +371,27 @@ fn launch_candidates_preserve_hwnds_and_require_matching_processes() {
     );
 }
 
+/// Every launch of a Settings page waited five seconds and stayed unverified.
+#[test]
+fn a_settings_page_is_recognized_by_the_app_inside_its_frame() {
+    use win32_plan::pick_launch_window;
+
+    let windows = [
+        win32_window("0x10", "Settings", "ApplicationFrameHost.exe"),
+        win32_window("0x11", "Printers", "SystemSettings.exe"),
+    ];
+    for target in ["ms-settings:printers", "Settings"] {
+        assert_eq!(
+            pick_launch_window(&windows[..1], target).unwrap(),
+            FocusMatch::None
+        );
+        assert_eq!(
+            pick_launch_window(&windows, target).unwrap(),
+            FocusMatch::Unique(&windows[1])
+        );
+    }
+}
+
 #[test]
 fn cold_browser_launch_ignores_titles_and_shared_classes_until_the_process_appears() {
     use win32_plan::pick_launch_window;

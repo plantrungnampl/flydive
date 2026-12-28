@@ -500,6 +500,13 @@ pub fn app_target(input: &str) -> Result<AppTarget<'_>, DesktopError> {
     {
         return Ok(AppTarget::Settings(value));
     }
+    // The Start menu lists it under a translated name.
+    if ["settings", "windows settings"]
+        .iter()
+        .any(|name| value.trim().eq_ignore_ascii_case(name))
+    {
+        return Ok(AppTarget::Settings("ms-settings:"));
+    }
     if value.contains(['/', '\\', ':']) {
         let bytes = value.as_bytes();
         if !bytes[0].is_ascii_alphabetic()
@@ -578,6 +585,11 @@ pub fn executable(
         .or_else(|| registered(&exe))
 }
 
+pub(crate) const SETTINGS_EXE: &str = "SystemSettings.exe";
+/// The window that Windows draws around a packaged app, and its process.
+pub(crate) const FRAME_CLASS: &str = "ApplicationFrameWindow";
+pub(crate) const FRAME_EXE: &str = "ApplicationFrameHost.exe";
+
 /// Identify launch candidates by process, never by a page title or shared
 /// window class. A unique candidate still needs a foreground ID check.
 pub fn pick_launch_window<'a>(
@@ -587,8 +599,7 @@ pub fn pick_launch_window<'a>(
     let exe = match app_target(target)? {
         AppTarget::Executable(path) => executable_basename(path),
         AppTarget::Name(name) => executable_name(name),
-        // Another process draws the window of the Settings app.
-        AppTarget::Settings(_) => None,
+        AppTarget::Settings(_) => Some(SETTINGS_EXE.to_owned()),
     };
     let Some(exe) = exe else {
         return Ok(FocusMatch::None);
@@ -988,6 +999,12 @@ mod tests {
             "MS-Settings:display",
         ] {
             assert_eq!(app_target(page).unwrap(), AppTarget::Settings(page));
+        }
+        for name in ["Settings", "windows settings"] {
+            assert_eq!(
+                app_target(name).unwrap(),
+                AppTarget::Settings("ms-settings:")
+            );
         }
         for invalid in [
             "",

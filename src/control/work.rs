@@ -623,7 +623,7 @@ impl Work {
                     },
                     _ => {
                         return Err(ControlError::InvalidRequest(
-                            "Unsupported semantic action".into(),
+                            super::UNSUPPORTED_INTENT.into(),
                         ));
                     }
                 }
@@ -1232,7 +1232,7 @@ impl Work {
                         grounded = true;
                         self.drive_fresh(&mut before, goal, vec![], pin).await?
                     }
-                    _ => return Ok(ResultMsg::Failed("Unsupported semantic action".into())),
+                    _ => return Ok(ResultMsg::Failed(super::UNSUPPORTED_INTENT.into())),
                 }
             }
             Update::Ready(Action::Key { chord }) => {

@@ -20,7 +20,7 @@ use windows_sys::Win32::{
     },
     UI::Input::KeyboardAndMouse::IsWindowEnabled,
     UI::WindowsAndMessaging::{
-        EnumWindows, GA_ROOT, GW_OWNER, GetAncestor, GetForegroundWindow, GetPropW, GetWindow,
+        EnumWindows, FindWindowExW, GA_ROOT, GW_OWNER, GetAncestor, GetForegroundWindow, GetPropW, GetWindow,
         GetWindowRect, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic,
         IsWindow, IsWindowVisible, PostMessageW, SW_RESTORE, SetForegroundWindow, ShowWindowAsync,
         WM_CLOSE, WindowFromPoint,
@@ -349,6 +349,20 @@ pub(super) fn preflight(target: &TargetBinding) -> CheckResult {
     result
 }
 
+/// Another process owns the frame around the Settings app.
+fn frames_settings(frame: HWND) -> bool {
+    let class: Vec<u16> = "Windows.UI.Core.CoreWindow\0".encode_utf16().collect();
+    let content = unsafe {
+        FindWindowExW(
+            frame,
+            std::ptr::null_mut(),
+            class.as_ptr(),
+            std::ptr::null(),
+        )
+    };
+    !content.is_null() && process_id(content).is_some_and(is_settings)
+}
+
 fn enumerate_visible_windows() -> Result<Vec<FocusCandidate>, DesktopError> {
     unsafe extern "system" fn collect(hwnd: HWND, data: LPARAM) -> i32 {
         unsafe {
@@ -362,8 +376,11 @@ fn enumerate_visible_windows() -> Result<Vec<FocusCandidate>, DesktopError> {
             if title.is_empty() {
                 return 1;
             }
-            let app = process_id(hwnd).and_then(process_name);
+            let mut app = process_id(hwnd).and_then(process_name);
             let class = window_class(hwnd);
+            if class.as_deref() == Some(win32_plan::FRAME_CLASS) && frames_settings(hwnd) {
+                app = Some(win32_plan::SETTINGS_EXE.into());
+            }
             let out = &mut *(data as *mut Vec<FocusCandidate>);
             out.push(FocusCandidate {
                 id: format!("{hwnd:p}"),

@@ -1518,7 +1518,7 @@ fn failure_code(result: &Result<ResultMsg, ControlError>) -> StepFailure {
             "Desktop input is disabled in Guide mode"
             | "Desktop input not authorized in this mode"
             | "Action blocks are disabled" => F::ModeForbidden,
-            "Unsupported semantic action" | "Unsupported action" => F::Unsupported,
+            crate::control::UNSUPPORTED_INTENT | "Unsupported action" => F::Unsupported,
             "Review expired"
             | "Tool call cancelled before confirmation"
             | crate::ui_copy::ERR_DRIFT_CANCELLED => F::ReviewRejected,
@@ -1534,6 +1534,9 @@ fn failure_code(result: &Result<ResultMsg, ControlError>) -> StepFailure {
         Ok(_) => F::Failed,
         Err(ControlError::Blocked(_)) => F::SessionBlocked,
         Err(ControlError::ReviewRejected(_)) => F::ReviewRejected,
+        Err(ControlError::InvalidRequest(reason)) if reason == crate::control::UNSUPPORTED_INTENT => {
+            F::Unsupported
+        }
         Err(ControlError::InvalidRequest(_) | ControlError::InvalidRoi { .. }) => F::InvalidRequest,
         Err(ControlError::Desktop(error)) => match error {
             DesktopError::Preflight(code) => return StepFailure::Refused(*code),
@@ -1551,6 +1554,13 @@ fn failure_code(result: &Result<ResultMsg, ControlError>) -> StepFailure {
         }
     };
     StepFailure::Fault(fault)
+}
+
+pub(super) fn step_failed(result: &Result<ResultMsg, ControlError>) -> bool {
+    matches!(
+        step_disposition(result),
+        HistoryDisposition::Blocked | HistoryDisposition::Failed
+    )
 }
 
 fn step_disposition(result: &Result<ResultMsg, ControlError>) -> HistoryDisposition {

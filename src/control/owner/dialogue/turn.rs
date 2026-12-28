@@ -421,6 +421,7 @@ impl Owner {
             finishing: 0,
             eof: false,
             deferred: VecDeque::new(),
+            failed: super::Failed::No,
             stream_generation: self.status.generation_id,
             committed: self.proposal_origin(),
             exchange,
@@ -474,6 +475,7 @@ impl Owner {
             // cleanup so a drained job cannot reply to a withdrawn tool.
             let microphone = self.speech.take();
             brain.deferred.clear();
+            brain.failed = super::Failed::No;
             brain.pending_feedback.clear();
             brain.frames = TransmittedObservations::default();
             // The old turn's frame is gone, but the retained connection still
@@ -677,14 +679,14 @@ impl Owner {
                 return;
             }
             Ok(BrainStep::Event(event, origin)) => (event, origin),
-            Ok(BrainStep::Reject(envelope, origin, still)) => {
+            Ok(BrainStep::Reject(envelope, origin, still, reason)) => {
                 self.respond(
                     Destination {
                         tool: Some(envelope.command_id),
                         still,
                         ..Destination::new(origin.proposal)
                     },
-                    Ok(self.nack("Too many queued updates")),
+                    Ok(self.nack(reason)),
                 );
                 return;
             }

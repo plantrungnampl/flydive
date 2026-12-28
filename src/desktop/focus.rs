@@ -18,7 +18,14 @@ impl FocusCandidate {
             || self
                 .class
                 .as_deref()
-                .is_some_and(|name| super::semantic::app_excluded(apps, || Some(name)))
+                .is_some_and(|name| {
+                    // `app` can name the Settings app inside the frame instead.
+                    super::semantic::app_excluded(apps, || Some(name))
+                        || name == super::win32_plan::FRAME_CLASS
+                            && super::semantic::app_excluded(apps, || {
+                                Some(super::win32_plan::FRAME_EXE)
+                            })
+                })
     }
 }
 
@@ -610,5 +617,19 @@ mod tests {
             pick_focus_window(&cyrillic, "заметки"),
             FocusMatch::Unique(&cyrillic[1])
         );
+    }
+
+    #[test]
+    fn an_exclusion_of_the_frame_or_the_settings_app_covers_its_window() {
+        let window = candidate(
+            "0x1",
+            "Settings",
+            Some("SystemSettings.exe"),
+            Some("ApplicationFrameWindow"),
+        );
+        for app in ["ApplicationFrameHost.exe", "systemsettings.exe"] {
+            assert!(window.excluded(&[app.into()]), "{app}");
+        }
+        assert!(!window.excluded(&["notes.exe".into()]));
     }
 }

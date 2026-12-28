@@ -2575,6 +2575,89 @@ async fn final_speech_starts_brain_and_review_returns_only_the_confirmed_tool_re
     );
 }
 
+/// The text for the Run box was refused, but the Enter that the model had sent
+/// with it still ran the old command in that box.
+#[tokio::test]
+async fn a_failed_step_takes_the_steps_sent_with_it() {
+    let io = duplex_harness();
+    let control = io.start().await;
+    let mic = io.microphones.lock().unwrap()[0].clone();
+    mic.unbounded_send(vec![2]).unwrap();
+    mic.unbounded_send(vec![3]).unwrap();
+    until_inputs(&io, 2).await;
+    let (_, events) = io.brains.lock().unwrap()[0].clone();
+    let mut header = envelope(&control.status().await.unwrap());
+    let mut send = |id: &str, update| {
+        header.command_id = id.into();
+        events
+            .unbounded_send(BrainEvent::Update {
+                envelope: header.clone(),
+                update,
+            })
+            .unwrap();
+        header.seq += 1;
+    };
+    let press = || {
+        Update::Ready(Action::Key {
+            chord: vec!["Down".into()],
+        })
+    };
+    send(
+        "fails",
+        Update::SemanticAction {
+            intent: "summon".into(),
+            target: "a window".into(),
+            expected_effect: "opened".into(),
+        },
+    );
+    send("queued", press());
+    send("look", Update::Ready(Action::Inspect { target: None }));
+    let results = || {
+        let inputs = io.brain_inputs.lock().unwrap();
+        inputs
+            .iter()
+            .filter_map(|input| match input {
+                BrainInput::ToolResult { command_id, result } => {
+                    Some((command_id.clone(), result.clone()))
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let until_results = async |count: usize| {
+        timeout(Duration::from_secs(2), async {
+            while results().len() < count {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        results()
+    };
+    let told = until_results(3).await;
+    assert!(matches!(&told[0], (id, ResultMsg::Failed(_)) if id == "fails"));
+    assert!(
+        matches!(&told[1], (id, ResultMsg::Nack { reason, .. }) if id == "queued" && reason.starts_with("Not run"))
+    );
+    assert!(matches!(&told[2], (id, ResultMsg::Executed { .. }) if id == "look"));
+    assert!(io.applied.lock().unwrap().is_empty());
+
+    // The model has read all of that, so its next step is a new decision.
+    let status = control.status().await.unwrap();
+    let mut header = envelope(&status);
+    header.command_id = "decided".into();
+    events
+        .unbounded_send(BrainEvent::Update {
+            envelope: header,
+            update: press(),
+        })
+        .unwrap();
+    let told = until_results(4).await;
+    assert!(matches!(&told[3], (id, ResultMsg::Executed { .. }) if id == "decided"));
+    assert_eq!(io.applied.lock().unwrap().len(), 1);
+    control.stop().await.unwrap();
+}
+
 #[tokio::test]
 async fn duplex_speech_forwards_pcm_and_barge_in_flushes_playback() {
     let io = duplex_harness();
