@@ -1315,11 +1315,16 @@ impl Work {
             }
             _ => return Ok(ResultMsg::Failed("Unsupported action".into())),
         };
-        // A screenshot from before the new window would need a second look.
+        // A screenshot from before the new window would need a second look. The
+        // step still needs time for that screenshot.
         if opens
-            && native::settle_foreground(self, &before, SETTLE_KEY)
-                .await
-                .is_err()
+            && native::settle_foreground(
+                self,
+                &before,
+                SETTLE_KEY.min(self.ctx.deadline.saturating_duration_since(Instant::now()) / 2),
+            )
+            .await
+            .is_err()
         {
             tracing::debug!(target: "flydive::control", "settle_foreground_stopped");
         }

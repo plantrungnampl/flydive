@@ -400,10 +400,10 @@ impl DesktopBackend for Harness {
                 width: 640,
                 height: 480,
             };
-            let front = self
-                .no_front
-                .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
-                .is_err();
+            let front = self.no_front.load(Ordering::Relaxed) == 0;
+            if !front {
+                self.no_front.fetch_sub(1, Ordering::Relaxed);
+            }
             Ok(Observation {
                 observation_id: self.captures.fetch_add(1, Ordering::Relaxed) + 1,
                 captured_at: Instant::now(),
