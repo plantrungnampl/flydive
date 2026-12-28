@@ -28,7 +28,7 @@ To isolate COM/MTA stalls and protect sensitive fields, Windows semantic snapsho
 
 ## Pointer of its own
 
-With `[control] pointer = "virtual"` (the default), FlyDive clicks without moving your mouse pointer (`src/desktop/win32/pointer.rs`). The HUD draws its pointer as a dark arrow while a command runs. The arrow never appears in screenshots.
+By default FlyDive moves your mouse pointer, which also works in programs that ignore mouse messages, and moving the mouse yourself pauses it. With `[control] pointer = "virtual"`, FlyDive clicks without moving your mouse pointer (`src/desktop/win32/pointer.rs`). The HUD draws its pointer as a dark arrow while a command runs. The arrow never appears in screenshots.
 
 How a click reaches a program depends on the class of the window under it:
 
@@ -38,7 +38,7 @@ How a click reaches a program depends on the class of the window under it:
 
 Limits:
 
-- A program that ignores mouse messages and is not in the lists above does not react to a click. Set `pointer = "system"` for it.
+- A program that ignores mouse messages and is not in the lists above does not react to a click. Use `pointer = "system"` (the default) for it.
 - A drag along a curve (`via`) goes the same way as any other drag: by message to browsers, Electron and plain text fields, and with your pointer everywhere else.
 - Hovering does not last. A page or menu that opens on hover can close again at once.
 - Dragging an element that a page marks as `draggable`, or out of a browser window into another program, does nothing. Drawing, selecting text and sliders work.

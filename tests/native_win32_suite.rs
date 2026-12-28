@@ -4037,7 +4037,11 @@ mod own_pointer {
         let foreground = || unsafe { GetForegroundWindow() } as usize;
         let before = (cursor(), foreground());
         assert_ne!(before.1, window);
-        let desktop = Win32Desktop::with_settings(&ControlSettings::default()).unwrap();
+        let desktop = Win32Desktop::with_settings(&ControlSettings {
+            pointer: flydive::config::PointerMode::Virtual,
+            ..Default::default()
+        })
+        .unwrap();
         assert!(!desktop.shares_mouse());
         let frame = desktop.observe(CaptureRequest::default()).await.unwrap();
         let at = |x: i32, y: i32| NormPoint::from_pixel(frame.bounds, LEFT + x, TOP + y).unwrap();
@@ -4116,7 +4120,11 @@ mod own_pointer {
     #[tokio::test(flavor = "multi_thread")]
     async fn a_curved_drag_reaches_the_window_point_by_point() {
         let window = fixture(w!("Chrome_FlyDiveCurve"), 300);
-        let desktop = Win32Desktop::with_settings(&ControlSettings::default()).unwrap();
+        let desktop = Win32Desktop::with_settings(&ControlSettings {
+            pointer: flydive::config::PointerMode::Virtual,
+            ..Default::default()
+        })
+        .unwrap();
         let frame = desktop.observe(CaptureRequest::default()).await.unwrap();
         let at = |x: i32, y: i32| NormPoint::from_pixel(frame.bounds, LEFT + x, 300 + y).unwrap();
         let drag = Primitive::Drag {
