@@ -158,7 +158,7 @@ async fn a_mark_outlives_its_command_until_it_can_mislead() {
         pressed: true,
         on_overlay,
     };
-    for (case, removes) in [
+    for (case, removes, live) in [
         ("motion", false),
         ("key", false),
         ("click on FlyDive", false),
@@ -168,8 +168,17 @@ async fn a_mark_outlives_its_command_until_it_can_mislead() {
         ("window", true),
         ("command", true),
         ("retained command", true),
-    ] {
-        let io = duplex_harness();
+    ]
+    .into_iter()
+    // A stateless brain ends in Ready, a live one keeps listening.
+    .flat_map(|(case, removes)| [(case, removes, false), (case, removes, true)])
+    .filter(|(case, _, live)| *live || *case != "retained command")
+    {
+        let (io, idle) = if live {
+            (duplex_harness(), SessionState::Listening)
+        } else {
+            (Arc::new(Harness::default()), SessionState::Ready)
+        };
         let control = io.start().await;
         control.command("show me".into()).await.unwrap();
         until_inputs(&io, 2).await;
@@ -196,7 +205,7 @@ async fn a_mark_outlives_its_command_until_it_can_mislead() {
                 .unwrap();
         }
         brain.unbounded_send(BrainEvent::Finished).unwrap();
-        until_state(&control, SessionState::Listening).await;
+        until_state(&control, idle).await;
         assert_eq!(shapes(), 2, "{case}: the end of the command removed it");
         match case {
             "motion" => io.physical(InputKind::Motion { dx: 90.0, dy: 90.0 }),
@@ -11322,12 +11331,21 @@ async fn the_run_box_asks_with_its_command_unless_that_only_opens_a_known_tool()
         let label = format!("{update:?}");
         let control = io.start().await;
         control.observe(CaptureRequest::default()).await.unwrap();
-        let asked = submit(&control, update).await;
+        let asked = submit(&control, update.clone()).await;
         assert_eq!(
             control.status().await.unwrap().review_id.is_some(),
             asks,
             "{label} {asked:?}"
         );
+        // The box does not hold this text yet, so its command is not the one.
+        if let Update::Ready(Action::Text(_)) = &update
+            && asks
+        {
+            assert!(matches!(
+                io.last_review().details.action,
+                flydive::overlay::ReviewAction::Text { .. }
+            ));
+        }
     }
 }
 

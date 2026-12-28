@@ -415,6 +415,47 @@ async fn live_only_counts_consecutive_bad_calls_and_stops_before_the_third_corre
 }
 
 #[tokio::test]
+async fn a_live_box_covers_the_part_of_the_screen_that_was_shown() {
+    use flydive::{desktop::DesktopBackend, overlay::OverlayShape};
+    let mut ctx = live_context("box");
+    ctx.command_origin = Some(flydive::control::CommandOrigin::LocalText);
+    let (mut live, _) = Live::open_with_context(ctx).await;
+    assert!(matches!(
+        live.events.next().await,
+        Some(Ok(BrainEvent::EpochStarted { .. }))
+    ));
+    live.input
+        .unbounded_send(BrainInput::Text("Show me".into()))
+        .unwrap();
+    receive(&mut live.socket).await;
+    let frame = support::Harness::default()
+        .observe(Default::default())
+        .await
+        .unwrap();
+    let screen = frame.bounds;
+    live.input
+        .unbounded_send(BrainInput::Observation {
+            observation: frame,
+            scene_revision: 3,
+        })
+        .unwrap();
+    assert!(receive(&mut live.socket).await["realtimeInput"]["video"].is_object());
+    assert!(matches!(
+        live.events.next().await,
+        Some(Ok(BrainEvent::FrameDelivery { .. }))
+    ));
+    let args = json!({"top_left":{"x":0.25,"y":0.5},"bottom_right":{"x":0.5,"y":1}});
+    let corners: flydive::overlay::NormalizedRect = serde_json::from_value(args.clone()).unwrap();
+    let OverlayShape::Box { bounds } = corners.resolve(screen).unwrap() else {
+        unreachable!()
+    };
+    assert_eq!(
+        live.accepted("box", args, 1).await,
+        Update::Ready(Action::Box { bounds })
+    );
+}
+
+#[tokio::test]
 async fn spending_limit_blocks_gemini_text_audio_and_encoded_video() {
     use flydive::desktop::DesktopBackend;
     let frame = support::Harness::default()

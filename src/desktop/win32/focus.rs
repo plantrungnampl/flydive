@@ -672,6 +672,16 @@ mod tests {
         let all = enumerate_identities().expect("EnumWindows should succeed");
         let ours = |hwnd: HWND| all.iter().find(|w| w.id == format!("{hwnd:p}"));
         assert!(ours(untitled.0).is_some());
+        let mut shown = crate::desktop::WindowInfo {
+            id: own_id.clone(),
+            title: String::new(),
+            app: None,
+            editable: None,
+            bounds: outer_bounds(own.0),
+        };
+        assert_eq!(window_stayed(&shown), Some(true));
+        shown.bounds.as_mut().unwrap().x += 1;
+        assert_eq!(window_stayed(&shown), Some(false));
         // A handle that now belongs to another process is never closed.
         let mut reused = ours(own.0).unwrap().clone();
         reused.lifetime = Some("1".into());
