@@ -33,6 +33,8 @@ pub(in crate::models) struct Reply {
     pub calls: BTreeMap<u64, Call>,
     pub blocks: BTreeMap<u64, anthropic::Block>,
     pub truncated: bool,
+    /// Why the provider stopped early, from our own list.
+    pub stopped: Option<&'static str>,
     pub protocol_error: Option<String>,
 }
 
@@ -244,7 +246,10 @@ impl Codec for Protocol {
     }
     fn finish(&self, reply: Reply, completed: bool, done: bool) -> Result<Assistant, ModelError> {
         if reply.truncated {
-            return Err(ModelError::Protocol("Incomplete chat completion".into()));
+            return Err(ModelError::Protocol(match reply.stopped {
+                Some(code) => format!("Incomplete chat completion: {code}"),
+                None => "Incomplete chat completion".into(),
+            }));
         }
         if let Some(error) = &reply.protocol_error {
             return Err(ModelError::Protocol(error.clone()));

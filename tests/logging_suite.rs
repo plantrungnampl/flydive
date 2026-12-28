@@ -869,6 +869,11 @@ endpoint="http://{}/PRIVATE_CANARY/v1"
 async fn provider_error_canaries() {
     let (out, log) = provider(false, false).await;
     assert_eq!(out.status.code(), Some(1));
+    // The reason is there, without the provider's own words.
+    assert!(
+        log.contains(r#""reason":"Model transport failed: HTTP 400""#),
+        "{log}"
+    );
     assert!(
         !log.contains(PRIVATE) && !log.contains("127.0.0.1"),
         "{log}"

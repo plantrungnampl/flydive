@@ -4599,7 +4599,11 @@ async fn anthropic_accounts_for_cache_reads_and_creation_without_message_stop() 
 
 #[tokio::test]
 async fn incomplete_chat_finish_drains_trailing_usage_before_rejecting_the_call() {
-    for reason in ["length", "content_filter"] {
+    for (reason, named) in [
+        ("length", "length"),
+        ("content_filter", "content_filter"),
+        ("private text", "unknown reason"),
+    ] {
         let listener = bind().await;
         let model = brain::build(&profile(&listener, "openai-compat"), None).unwrap();
         let server = async {
@@ -4618,7 +4622,7 @@ async fn incomplete_chat_finish_drains_trailing_usage_before_rejecting_the_call(
         );
         let ((), result) = tokio::join!(server, events.try_next());
         assert!(
-            matches!(result, Err(ModelError::Protocol(message)) if message == "Incomplete chat completion")
+            matches!(result, Err(ModelError::Protocol(message)) if message == format!("Incomplete chat completion: {named}"))
         );
         let usage = model.usage();
         assert_eq!(

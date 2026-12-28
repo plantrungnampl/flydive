@@ -812,6 +812,15 @@ impl<C: Codec> Client<C> {
         let (calls, updates, finish_rule, text) = loop {
             let result = self.complete(ctx, history, again, &turn, events).await;
             again = true;
+            if let Err(e) = &result
+                && !matches!(e.error, ModelError::Cancelled)
+            {
+                // Our own words only. `provider_message` puts the provider's code
+                // in brackets, and that must stay out of the log.
+                let reason = e.error.to_string();
+                let reason = reason.split(" (").next();
+                tracing::warn!(reason, "model_reply_failed");
+            }
             let reply = match result {
                 Ok(reply) => reply,
                 Err(e) if e.lost => {
@@ -841,6 +850,10 @@ impl<C: Codec> Client<C> {
                 .iter()
                 .any(|c| c.id.trim().is_empty() || !ids.insert(&c.id))
             {
+                tracing::warn!(
+                    reason = "Missing or repeated tool call ID",
+                    "model_reply_failed"
+                );
                 return Err(invalid_response());
             }
             turn.items.extend(reply.items);

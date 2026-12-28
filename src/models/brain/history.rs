@@ -753,6 +753,7 @@ impl HttpEpoch {
             } else {
                 "Action blocks are disabled"
             };
+            tracing::warn!(reason, "tool_rejected");
             let responses = calls
                 .map(|call| {
                     let result = if allowed(call) {
