@@ -2754,6 +2754,7 @@ async fn annotate_emits_one_scene_delta_at_the_observation_revision() {
         Update::SceneDelta {
             base_revision: envelope.scene_revision,
             changes,
+            names: vec![None; 16],
         }
     );
     server.await.unwrap();

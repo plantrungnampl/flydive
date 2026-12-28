@@ -127,9 +127,9 @@ pub(super) async fn reconcile_foreground(
     }
 }
 
-const POLL: Duration = Duration::from_millis(100);
+pub(super) const POLL: Duration = Duration::from_millis(100);
 
-async fn pause(work: &work::Work, time: Duration) -> Result<(), ControlError> {
+pub(super) async fn pause(work: &work::Work, time: Duration) -> Result<(), ControlError> {
     work.wait(async {
         tokio::time::sleep(time).await;
         Ok::<_, DesktopError>(())

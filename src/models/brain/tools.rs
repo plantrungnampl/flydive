@@ -33,6 +33,16 @@ impl FinishOnSuccess {
     }
 }
 
+/// Everything that `semantic_action` can do, named as `UNSUPPORTED_INTENT` does.
+const INTENTS: [&str; 5] = [
+    "open_url",
+    "launch_app",
+    "focus_window",
+    "close_window",
+    "clipboard_paste",
+];
+const SHAPES: [&str; 4] = ["circle", "box", "arrow", "label"];
+
 pub(in crate::models) fn declarations(motor: super::MotorMode) -> Vec<Value> {
     let coordinate = json!({"type":"number", "minimum":0, "maximum":1});
     let point = json!({
@@ -181,7 +191,9 @@ pub(in crate::models) fn declarations(motor: super::MotorMode) -> Vec<Value> {
                     "circle":{"type":"object","properties":{
                         "center":point,"radius_px":{"type":"number"}
                     },"required":["center","radius_px"]},
-                    "box":{"type":"object","properties":{"top_left":point,"bottom_right":point},"required":["top_left","bottom_right"]},
+                    "box":{"type":"object","properties":{"top_left":point,"bottom_right":point,
+                        "name":{"type":"string","description":"The text of the item in the box, exactly as the screen shows it. FlyDive uses it to fit the box to the item."}
+                    },"required":["top_left","bottom_right"]},
                     "arrow":{"type":"object","properties":{"from":point,"to":point},"required":["from","to"]},
                     "label":{"type":"object","properties":{"at":point,"text":string},"required":["at","text"]}
                 }}
@@ -209,9 +221,9 @@ pub(in crate::models) fn declarations(motor: super::MotorMode) -> Vec<Value> {
         function("clear", &drawing("Clear the annotations."), json!({}), &[]),
         function(
             "semantic_action",
-            "Request a native action such as focus_window, close_window, launch_app, open_url or clipboard_paste. Always open a web address with open_url and the full http(s) URL as target. launch_app opens an app by its name, or a Windows Settings page by its ms-settings: link. focus_window brings an open window to the front by its title or app name. close_window works on Windows. It asks one open window to close, as its X button does, by its title, app name or ID. A window that you opened yourself and the user has not used since closes at once. Any other window needs the user's confirmation. If the window asks about unsaved work, that answer is the user's. Use click or key to minimize a window.",
+            "Request one of the native actions that intent lists. Always open a web address with open_url and the full http(s) URL as target. launch_app opens an app by its name, or a Windows Settings page by its ms-settings: link. focus_window brings an open window to the front by its title or app name. close_window works on Windows. It asks one open window to close, as its X button does, by its title, app name or ID. A window that you opened yourself and the user has not used since closes at once. Any other window needs the user's confirmation. If the window asks about unsaved work, that answer is the user's. Use click or key to minimize a window.",
             json!({
-                "intent":string,
+                "intent":{"type":"string","enum":INTENTS},
                 "target":{"type":"string","description":"Plain text such as a window title, application name, URL or paste content."},
                 "expected_effect":{"type":"string","description":"Describe the expected change for verification."}
             }),
@@ -626,6 +638,8 @@ fn warn_rejected(name: &str, args: &Value, failure: &ToolError) {
         params,
         unknown_params = fields.map_or(0, |f| f.keys().filter(|key| !declared(key)).count()),
         field_count = fields.map_or(0, |f| f.len()),
+        shapes = (name == "annotate").then(|| shape_kinds(args)),
+        beyond_one = (name == "annotate").then(|| beyond_one(args)),
         "tool_rejected"
     );
 }
@@ -719,6 +733,54 @@ fn rect(value: &Value, prefix: &str, screen: Option<Rect>) -> Result<Rect, Model
         _ => Err(invalid(format!(
             "{prefix}top_left must be above and left of bottom_right, both in [0,1]"
         ))),
+    }
+}
+
+/// A model often puts a box and its label into one item. They are two shapes.
+fn split(item: &Value) -> Vec<Value> {
+    match item.as_object() {
+        Some(kinds) if kinds.len() > 1 && kinds.keys().all(|k| SHAPES.contains(&k.as_str())) => {
+            let one = |(kind, body): (&String, &Value)| json!({kind.as_str(): body});
+            kinds.iter().map(one).collect()
+        }
+        _ => vec![item.clone()],
+    }
+}
+
+/// How the items of a refused drawing were built. Only our own names are kept.
+fn shape_kinds(args: &Value) -> String {
+    let kinds = |item: &Value| match item.as_object() {
+        Some(fields) => fields
+            .keys()
+            .map(|key| {
+                let known = SHAPES.iter().find(|kind| *kind == key);
+                known.copied().unwrap_or("other")
+            })
+            .collect::<Vec<_>>()
+            .join("+"),
+        None => "not_an_object".into(),
+    };
+    match args.get("shapes") {
+        Some(Value::Array(items)) => items
+            .iter()
+            .take(16)
+            .map(kinds)
+            .collect::<Vec<_>>()
+            .join(","),
+        Some(_) => "not_a_list".into(),
+        None => "missing".into(),
+    }
+}
+
+/// Whether a number lies outside the fractions that points use.
+fn beyond_one(value: &Value) -> bool {
+    match value {
+        Value::Number(n) => n.as_f64().is_some_and(|n| n > 1.),
+        Value::Array(items) => items.iter().any(beyond_one),
+        Value::Object(fields) => fields
+            .iter()
+            .any(|(key, value)| key != "radius_px" && beyond_one(value)),
+        _ => false,
     }
 }
 
@@ -869,14 +931,22 @@ fn parse(name: &str, args: &Value, screen: Option<Rect>) -> Result<Update, Model
                     ));
                 }
             };
-            let changes = shapes
-                .iter()
-                .enumerate()
-                .map(|(i, shape)| overlay_shape(shape, i, screen))
-                .collect::<Result<Vec<_>, _>>()?;
+            let mut changes = Vec::with_capacity(shapes.len());
+            let mut names = Vec::with_capacity(shapes.len());
+            for (i, item) in shapes.iter().enumerate() {
+                for shape in split(item) {
+                    changes.push(overlay_shape(&shape, i, screen)?);
+                    let name = shape["box"]["name"].as_str().map(str::trim);
+                    names.push(
+                        name.filter(|name| (2..=200).contains(&name.chars().count()))
+                            .map(str::to_owned),
+                    );
+                }
+            }
             return Ok(Update::SceneDelta {
                 base_revision: 0,
                 changes,
+                names,
             });
         }
         "semantic_action" => {
@@ -1166,6 +1236,39 @@ mod tests {
     }
 
     #[test]
+    fn a_box_and_its_label_in_one_item_are_two_shapes() {
+        let corner = |x: f64, y: f64| json!({"x":x,"y":y});
+        let marked = |name: &str| {
+            json!({"box":{"top_left":corner(0.1, 0.2),"bottom_right":corner(0.5, 0.4),"name":name},
+                "label":{"at":corner(0.1, 0.5),"text":"Here"}})
+        };
+        for (name, kept) in [(" Save as ", Some("Save as".to_owned())), ("", None)] {
+            let Ok(Update::SceneDelta { changes, names, .. }) =
+                update("annotate", json!({"shapes":[marked(name)]}))
+            else {
+                panic!("refused");
+            };
+            assert!(matches!(
+                changes[..],
+                [OverlayShape::Box { .. }, OverlayShape::Label { .. }]
+            ));
+            assert_eq!(names, [kept, None]);
+        }
+        // Together they still count as shapes, and other keys are refused.
+        let nine = json!({"shapes":vec![marked("Save"); 9]});
+        assert!(update("annotate", nine).is_err());
+        let mut odd = marked("Save");
+        odd["private"] = json!("secret");
+        let odd = json!({"shapes":[odd, "text"]});
+        assert!(update("annotate", odd.clone()).is_err());
+        assert_eq!(shape_kinds(&odd), "box+label+other,not_an_object");
+        assert_eq!(shape_kinds(&json!({"shapes":{}})), "not_a_list");
+        assert!(!beyond_one(&odd));
+        assert!(beyond_one(&json!([{"box":{"top_left":{"x":412}}}])));
+        assert!(!beyond_one(&json!([{"circle":{"radius_px":40}}])));
+    }
+
+    #[test]
     fn annotate_reuses_strict_field_parsers_and_reports_indexed_paths() {
         assert_eq!(
             update(
@@ -1185,8 +1288,57 @@ mod tests {
                         height: 101,
                     },
                 }],
+                names: vec![None],
             }
         );
+
+        // A known target, drawn from what the model saw in a smaller screenshot
+        // of a full HD screen, must land on the same pixels of the screen.
+        let screen = Rect {
+            x: 0,
+            y: 0,
+            width: 1920,
+            height: 1080,
+        };
+        let target = Rect {
+            x: 612,
+            y: 431,
+            width: 380,
+            height: 56,
+        };
+        for edge in [1280., 1728.] {
+            // The target's outer edges in the pixels of that screenshot.
+            let scale = edge / 1920.;
+            let seen = |x: u32, y: u32| {
+                json!({"x":f64::from(x) * scale / edge,
+                    "y":f64::from(y) * scale / (1080. * scale)})
+            };
+            let args = json!({"shapes":[{"box":{"top_left":seen(612, 431),
+                "bottom_right":seen(612 + 380, 431 + 56)}}]});
+            let (update, _) = checked(
+                crate::models::brain::MotorMode::Direct,
+                "annotate",
+                args,
+                false,
+                Some(screen),
+            )
+            .map_err(|failure| failure.error)
+            .unwrap();
+            let Update::SceneDelta { changes, .. } = update else {
+                panic!("not a drawing");
+            };
+            let [OverlayShape::Box { bounds }] = changes[..] else {
+                panic!("not one box");
+            };
+            for (drawn, wanted) in [
+                (bounds.x, target.x),
+                (bounds.y, target.y),
+                (bounds.width as i32, target.width as i32),
+                (bounds.height as i32, target.height as i32),
+            ] {
+                assert!((drawn - wanted).abs() <= 1, "{edge}: {bounds:?}");
+            }
+        }
 
         // Pixels, and corners the wrong way round.
         for corner in [json!({"x":640,"y":400}), json!({"x":0.05,"y":0.4})] {

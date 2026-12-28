@@ -48,6 +48,8 @@ Limits:
 
 When you ask FlyDive to find or show something, it draws a box around it with a short label and answers in words as well. Clicks go through the mark. It stays after the answer, and FlyDive removes it when you give the next command, click or scroll in an app, or when the window under it moves, closes or is minimized. A mark can stay over another window that covers the first one.
 
+The model says roughly where the item is and what text it shows. FlyDive then asks UI Automation for the nearest item with that text in the front window and draws the box around it. Without such a text, it uses the item under the box if the two mostly overlap. Otherwise the box stays where the model put it. For each shape, the log line `mark_drawn` has the place the model asked for, the place FlyDive drew, and which of these rules applied. It never has the text.
+
 ## When Enter asks
 
 This section is about the Enter that FlyDive presses. Your own Enter approves a Confirm card, except when neither mouse nor keyboard was touched for a minute: the first Enter then does nothing, so that a card you have not seen yet is not approved by accident. The app behind does not get it either. Press Enter again, or click the button.
@@ -82,7 +84,7 @@ Windows shows an administrator prompt (UAC) on a separate secure desktop. No nor
 
 ## Native `open_url` (`ShellExecuteExW`)
 
-`open_url` invokes `ShellExecuteExW` directly (`src/desktop/win32/launcher.rs`) instead of spawning a shell script, allowing clean launch and foreground activation of the registered default handler without shell quoting hazards. FlyDive then waits up to 1.5 seconds for the browser to come to the front before it takes the next screenshot.
+`open_url` invokes `ShellExecuteExW` directly (`src/desktop/win32/launcher.rs`) instead of spawning a shell script, allowing clean launch and foreground activation of the registered default handler without shell quoting hazards. FlyDive then waits up to 1.5 seconds for the browser to come to the front before it takes the next screenshot. After Enter or a shortcut with the Windows key, it waits up to 0.6 seconds for another window to come to the front. When a screenshot after a step shows no window in front, it takes up to three more, 0.1 seconds apart.
 
 ## UTF-8 BOM preservation in `flydive connect`
 

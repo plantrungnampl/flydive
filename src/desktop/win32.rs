@@ -496,6 +496,18 @@ impl Driver for Win32Desktop {
         }
     }
 
+    async fn element_box(
+        &self,
+        drawn: Rect,
+        name: Option<&str>,
+    ) -> Result<Option<(Rect, bool)>, DesktopError> {
+        use semantic::SemanticProvider;
+        match &self.semantics {
+            Some(provider) => provider.element_box(drawn, name).await,
+            None => Ok(None),
+        }
+    }
+
     async fn focus_kind(&self) -> Result<FocusKind, DesktopError> {
         use semantic::SemanticProvider;
         match &self.semantics {

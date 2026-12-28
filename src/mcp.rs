@@ -1175,6 +1175,7 @@ impl Dispatcher<'_> {
         });
         let update = Update::SceneDelta {
             base_revision,
+            names: vec![],
             changes: annotation
                 .shapes
                 .into_iter()

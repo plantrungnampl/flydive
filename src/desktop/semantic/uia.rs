@@ -22,8 +22,8 @@ use crate::{
         FocusedDialog, FocusedInput, LABEL_CLOSES, LABEL_SETTING, LABEL_TAB, MenuItem, Rect,
         SemanticSnapshot, WindowIdentity,
         semantic::{
-            ENTRY_TIMEOUT, FOCUS_TIMEOUT, SemanticNode, SemanticProvider, SnapshotBuilder,
-            SnapshotLimits,
+            ENTRY_TIMEOUT, FOCUS_TIMEOUT, PLACE_TIMEOUT, SemanticNode, SemanticProvider,
+            SnapshotBuilder, SnapshotLimits,
         },
     },
     subprocess::{
@@ -58,6 +58,10 @@ enum Query {
     FocusKind,
     FocusedDialog,
     LabelAt(i32, i32),
+    ElementBox {
+        drawn: Rect,
+        name: Option<String>,
+    },
     PressAt {
         point: (i32, i32),
         window: usize,
@@ -81,6 +85,7 @@ enum Reply {
     Focus(FocusKind),
     Dialog(Option<FocusedDialog>),
     Label(Option<String>),
+    ElementBox(Option<(Rect, bool)>),
     /// None when the control may or may not have acted.
     Pressed(Option<bool>),
     Snapshot(SemanticSnapshot),
@@ -150,6 +155,7 @@ impl Client {
                 (HelperKind::SemanticEntry, 2 * STATELESS_TIMEOUT)
             }
             Query::FocusKind => (HelperKind::SemanticEntry, FOCUS_TIMEOUT),
+            Query::ElementBox { .. } => (HelperKind::SemanticEntry, PLACE_TIMEOUT),
             Query::PressAt { .. } => (HelperKind::SemanticEntry, PRESS_TIMEOUT),
             Query::Snapshot { limits, .. } => (HelperKind::SemanticSnapshot, limits.timeout),
         };
@@ -234,6 +240,23 @@ impl SemanticProvider for Client {
         })
     }
 
+    fn element_box<'a>(
+        &'a self,
+        drawn: Rect,
+        name: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<Option<(Rect, bool)>, DesktopError>> {
+        Box::pin(async move {
+            let name = name.map(str::to_owned);
+            match self.query(Query::ElementBox { drawn, name }).await? {
+                (_, Reply::ElementBox(place)) => Ok(place),
+                (_, Reply::Unavailable(reason)) => {
+                    Err(DesktopError::Unavailable(format!("UIA place: {reason:?}")))
+                }
+                _ => Err(transport_error(HelperError::Io)),
+            }
+        })
+    }
+
     fn focused_dialog(&self) -> BoxFuture<'_, Result<Option<FocusedDialog>, DesktopError>> {
         Box::pin(async move {
             match self.query(Query::FocusedDialog).await? {
@@ -311,6 +334,38 @@ fn serve(
     output.flush()
 }
 
+fn middle(r: Rect) -> (i32, i32) {
+    (
+        r.x.saturating_add_unsigned(r.width / 2),
+        r.y.saturating_add_unsigned(r.height / 2),
+    )
+}
+
+/// The candidate whose four edges are nearest to those of the drawn box. This
+/// prefers a text of the right size to the row or the window that holds it.
+fn closest(drawn: Rect, candidates: impl IntoIterator<Item = Rect>) -> Option<Rect> {
+    let edges = |r: Rect| {
+        let (x, y) = (i64::from(r.x), i64::from(r.y));
+        [x, y, x + i64::from(r.width), y + i64::from(r.height)]
+    };
+    let drawn = edges(drawn);
+    candidates.into_iter().min_by_key(|r| {
+        let edges = edges(*r).into_iter().zip(drawn);
+        edges.map(|(a, b)| (a - b).abs()).sum::<i64>()
+    })
+}
+
+/// Shared area over combined area.
+fn overlap(a: Rect, b: Rect) -> f64 {
+    let shared = |a: i32, a_len: u32, b: i32, b_len: u32| {
+        let end = (i64::from(a) + i64::from(a_len)).min(i64::from(b) + i64::from(b_len));
+        (end - i64::from(a.max(b))).max(0) as f64
+    };
+    let both = shared(a.x, a.width, b.x, b.width) * shared(a.y, a.height, b.y, b.height);
+    let area = |r: Rect| f64::from(r.width) * f64::from(r.height);
+    both / (area(a) + area(b) - both)
+}
+
 /// Unknown protection is an opaque leaf. Never ask the provider for a
 /// potentially private name, even temporarily, before establishing clearance.
 fn push_node(
@@ -356,15 +411,17 @@ mod native {
             IUIAutomationElement, IUIAutomationExpandCollapsePattern, IUIAutomationInvokePattern,
             IUIAutomationSelectionItemPattern, IUIAutomationTextPattern,
             IUIAutomationTogglePattern, IUIAutomationTreeWalker, IUIAutomationValuePattern,
-            TreeScope_Subtree, UIA_ButtonControlTypeId, UIA_CONTROLTYPE_ID,
-            UIA_CheckBoxControlTypeId, UIA_ComboBoxControlTypeId, UIA_ControlTypePropertyId,
-            UIA_DataItemControlTypeId, UIA_DocumentControlTypeId, UIA_E_ELEMENTNOTENABLED,
-            UIA_E_INVALIDOPERATION, UIA_E_NOTSUPPORTED, UIA_EditControlTypeId,
-            UIA_ExpandCollapsePatternId, UIA_GroupControlTypeId, UIA_HasKeyboardFocusPropertyId,
-            UIA_HyperlinkControlTypeId, UIA_InvokePatternId, UIA_IsDialogPropertyId,
-            UIA_IsPasswordPropertyId, UIA_IsReadOnlyAttributeId, UIA_ListControlTypeId,
-            UIA_ListItemControlTypeId, UIA_MenuControlTypeId, UIA_MenuItemControlTypeId,
-            UIA_PATTERN_ID, UIA_PROPERTY_ID, UIA_PaneControlTypeId, UIA_RadioButtonControlTypeId,
+            PropertyConditionFlags, PropertyConditionFlags_IgnoreCase,
+            PropertyConditionFlags_MatchSubstring, TreeScope_Descendants, TreeScope_Subtree,
+            UIA_ButtonControlTypeId, UIA_CONTROLTYPE_ID, UIA_CheckBoxControlTypeId,
+            UIA_ComboBoxControlTypeId, UIA_ControlTypePropertyId, UIA_DataItemControlTypeId,
+            UIA_DocumentControlTypeId, UIA_E_ELEMENTNOTENABLED, UIA_E_INVALIDOPERATION,
+            UIA_E_NOTSUPPORTED, UIA_EditControlTypeId, UIA_ExpandCollapsePatternId,
+            UIA_GroupControlTypeId, UIA_HasKeyboardFocusPropertyId, UIA_HyperlinkControlTypeId,
+            UIA_InvokePatternId, UIA_IsDialogPropertyId, UIA_IsPasswordPropertyId,
+            UIA_IsReadOnlyAttributeId, UIA_ListControlTypeId, UIA_ListItemControlTypeId,
+            UIA_MenuControlTypeId, UIA_MenuItemControlTypeId, UIA_NamePropertyId, UIA_PATTERN_ID,
+            UIA_PROPERTY_ID, UIA_PaneControlTypeId, UIA_RadioButtonControlTypeId,
             UIA_SelectionItemPatternId, UIA_SliderControlTypeId, UIA_SplitButtonControlTypeId,
             UIA_TabItemControlTypeId, UIA_TextControlTypeId, UIA_TextEditPatternId,
             UIA_TextPatternId, UIA_TogglePatternId, UIA_ToolTipControlTypeId,
@@ -406,6 +463,7 @@ mod native {
             Query::FocusKind => focus_kind(&uia),
             Query::FocusedDialog => dialog_or_menu(&uia),
             Query::LabelAt(x, y) => label_at(&uia, POINT { x, y }),
+            Query::ElementBox { drawn, name } => element_box(&uia, drawn, name.as_deref()),
             Query::PressAt {
                 point: (x, y),
                 window,
@@ -1039,6 +1097,87 @@ mod native {
         Ok(!window.is_invalid() && !unsafe { GetWindow(window.0, GW_OWNER) }.is_null())
     }
 
+    fn visible_bounds(element: &IUIAutomationElement) -> Option<Rect> {
+        if unsafe { element.CurrentIsOffscreen() }.ok()?.as_bool() {
+            return None;
+        }
+        let r = unsafe { element.CurrentBoundingRectangle() }.ok()?;
+        (r.left < r.right && r.top < r.bottom).then(|| Rect {
+            x: r.left,
+            y: r.top,
+            width: r.right.abs_diff(r.left),
+            height: r.bottom.abs_diff(r.top),
+        })
+    }
+
+    fn named_box(
+        uia: &IUIAutomation,
+        root: &IUIAutomationElement,
+        drawn: Rect,
+        name: &str,
+    ) -> Result<Option<Rect>, EntryReason> {
+        const MATCHES: i32 = 64;
+        let (x, y) = middle(drawn);
+        let window = visible_bounds(root).ok_or(EntryReason::NoValue)?;
+        let named = unsafe {
+            uia.CreatePropertyConditionEx(
+                UIA_NamePropertyId,
+                &VARIANT::from(name),
+                PropertyConditionFlags(
+                    PropertyConditionFlags_IgnoreCase.0 | PropertyConditionFlags_MatchSubstring.0,
+                ),
+            )
+        }
+        .map_err(reason)?;
+        let found = unsafe { root.FindAll(TreeScope_Descendants, &named) }.map_err(reason)?;
+        let count = unsafe { found.Length() }.map_err(reason)?.min(MATCHES);
+        // The same text far away is another item.
+        let reach = window.width.max(window.height) / 4;
+        let near = (0..count)
+            .filter_map(|i| visible_bounds(&unsafe { found.GetElement(i) }.ok()?))
+            .filter(|r| {
+                let at = middle(*r);
+                window.contains(at.0, at.1)
+                    && at.0.abs_diff(x) <= reach
+                    && at.1.abs_diff(y) <= reach
+            });
+        Ok(closest(drawn, near))
+    }
+
+    /// A model names an item better than it measures it. No text is read here:
+    /// Windows compares the names, and only a place goes back.
+    fn element_box(
+        uia: &IUIAutomation,
+        drawn: Rect,
+        name: Option<&str>,
+    ) -> Result<Reply, EntryReason> {
+        const PARENTS: usize = 4;
+        /// Without a matching text, the box must mostly cover the item already.
+        const COVERED: f64 = 0.4;
+        let _pixels = win32::gdi::PhysicalPixels::enter().map_err(|_| EntryReason::QueryFailed)?;
+        let (x, y) = middle(drawn);
+        if let Some(name) = name
+            && let Some((hwnd, _)) = win32::foreground_identity()
+        {
+            let root = unsafe { uia.ElementFromHandle(HWND(hwnd)) }.map_err(reason)?;
+            if let Some(place) = named_box(uia, &root, drawn, name)? {
+                return Ok(Reply::ElementBox(Some((place, true))));
+            }
+        }
+        let mut element = unsafe { uia.ElementFromPoint(POINT { x, y }) }.map_err(reason)?;
+        let walker = unsafe { uia.RawViewWalker() }.map_err(reason)?;
+        let mut under: Vec<_> = visible_bounds(&element).into_iter().collect();
+        for _ in 0..PARENTS {
+            let Ok(parent) = (unsafe { walker.GetParentElement(&element) }) else {
+                break;
+            };
+            element = parent;
+            under.extend(visible_bounds(&element));
+        }
+        let place = closest(drawn, under).filter(|place| overlap(drawn, *place) >= COVERED);
+        Ok(Reply::ElementBox(place.map(|place| (place, false))))
+    }
+
     /// The name of the element at the point and of the button that contains it:
     /// the point often hits the icon or the text inside a button.
     fn label_at(uia: &IUIAutomation, point: POINT) -> Result<Reply, EntryReason> {
@@ -1377,6 +1516,95 @@ mod native {
         }
     }
 
+    /// Two rows with the same text, as in a list, and one with another text.
+    #[test]
+    fn a_text_on_the_screen_gives_the_place_of_the_nearest_match() {
+        use std::{ptr::null_mut, sync::mpsc};
+        use windows_sys::{
+            Win32::UI::WindowsAndMessaging::{
+                CreateWindowExW, DestroyWindow, DispatchMessageW, GetMessageW, MSG,
+                PostThreadMessageW, WM_QUIT, WS_CHILD, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+                WS_POPUP, WS_VISIBLE,
+            },
+            core::w,
+        };
+        const ORIGIN: i32 = 4;
+        let row = |y: i32| Rect {
+            x: ORIGIN + 20,
+            y: ORIGIN + y,
+            width: 160,
+            height: 20,
+        };
+        let (ready, window) = mpsc::channel();
+        // UI Automation asks the window, so its thread must answer messages.
+        let owner = std::thread::spawn(move || unsafe {
+            let _pixels = win32::gdi::PhysicalPixels::enter().unwrap();
+            let create = |text, style, r: Rect, parent| {
+                let window = CreateWindowExW(
+                    WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+                    w!("STATIC"),
+                    text,
+                    style | WS_VISIBLE,
+                    r.x,
+                    r.y,
+                    r.width as i32,
+                    r.height as i32,
+                    parent,
+                    null_mut(),
+                    null_mut(),
+                    std::ptr::null(),
+                );
+                assert!(!window.is_null());
+                window
+            };
+            let area = Rect {
+                x: ORIGIN,
+                y: ORIGIN,
+                width: 400,
+                height: 300,
+            };
+            let root = create(w!("Office printer list"), WS_POPUP, area, null_mut());
+            for (text, y) in [
+                (w!("Office Printer 2"), 40),
+                (w!("Office Printer 2"), 200),
+                (w!("Scanner"), 70),
+            ] {
+                let r = Rect { x: 20, y, ..row(y) };
+                create(text, WS_CHILD, r, root);
+            }
+            let thread = windows_sys::Win32::System::Threading::GetCurrentThreadId();
+            ready.send((root as usize, thread)).unwrap();
+            let mut message: MSG = std::mem::zeroed();
+            while GetMessageW(&mut message, null_mut(), 0, 0) > 0 {
+                DispatchMessageW(&message);
+            }
+            DestroyWindow(root);
+        });
+        let (root, thread) = window.recv().unwrap();
+        unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }
+            .ok()
+            .unwrap();
+        let _apartment = Apartment;
+        let _pixels = win32::gdi::PhysicalPixels::enter().unwrap();
+        let uia: IUIAutomation =
+            unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER) }.unwrap();
+        let root = unsafe { uia.ElementFromHandle(HWND(root as *mut _)) }.unwrap();
+        // The box is a row too low, on the scanner, and too wide.
+        let drawn = Rect {
+            y: row(66).y,
+            width: 210,
+            height: 30,
+            ..row(0)
+        };
+        let find = |name| named_box(&uia, &root, drawn, name);
+        let (same, other, none) = (find("office printer"), find("Scanner"), find("Fax"));
+        unsafe { PostThreadMessageW(thread, WM_QUIT, 0, 0) };
+        owner.join().unwrap();
+        assert_eq!(same, Ok(Some(row(40))));
+        assert_eq!(other, Ok(Some(row(70))));
+        assert_eq!(none, Ok(None));
+    }
+
     #[test]
     fn uia_sentinel_empty_and_coercible_integers_are_not_false() {
         unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }
@@ -1410,6 +1638,23 @@ mod tests {
             process_id: Some(7),
             lifetime: None,
         }
+    }
+
+    #[test]
+    fn a_drawn_box_takes_the_item_of_its_own_size() {
+        let r = |x, y, width, height| Rect {
+            x,
+            y,
+            width,
+            height,
+        };
+        let drawn = r(105, 96, 90, 30);
+        let (text, row, window) = (r(100, 100, 80, 20), r(0, 90, 900, 40), r(0, 0, 1000, 800));
+        assert_eq!(closest(drawn, [window, row, text]), Some(text));
+        assert_eq!(closest(drawn, []), None);
+        assert!(overlap(drawn, text) > 0.4 && overlap(drawn, row) < 0.4);
+        assert_eq!(overlap(text, text), 1.);
+        assert_eq!(overlap(text, r(500, 500, 10, 10)), 0.);
     }
 
     #[test]

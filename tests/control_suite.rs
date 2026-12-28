@@ -53,6 +53,7 @@ async fn stale_generation_or_scene_is_rejected_without_side_effects() {
             envelope(&status),
             Update::SceneDelta {
                 base_revision: status.scene_revision + 1,
+                names: vec![],
                 changes: vec![],
             },
         ),
@@ -138,6 +139,7 @@ async fn dormant_control() -> (Arc<Harness>, ControlHandle) {
 async fn a_mark_outlives_its_command_until_it_can_mislead() {
     let mark = || Update::SceneDelta {
         base_revision: 0,
+        names: vec![],
         changes: vec![
             OverlayShape::Box {
                 bounds: Rect {
@@ -232,6 +234,103 @@ async fn a_mark_outlives_its_command_until_it_can_mislead() {
             tokio::time::sleep(Duration::from_millis(400)).await;
             assert_eq!(shapes(), 2, "{case}");
         }
+    }
+}
+
+/// The model names what it marks. The box goes around the real item, and the
+/// label goes with it.
+#[tokio::test]
+async fn a_box_is_fitted_to_the_item_it_names() {
+    let asked = Rect {
+        x: 40,
+        y: 40,
+        width: 100,
+        height: 30,
+    };
+    let item = Rect {
+        x: 60,
+        y: 80,
+        width: 50,
+        height: 20,
+    };
+    for (found, drawn) in [
+        (
+            Some(Some(item)),
+            Rect {
+                x: 56,
+                y: 76,
+                width: 58,
+                height: 28,
+            },
+        ),
+        (Some(None), asked),
+        (None, asked),
+    ] {
+        let io = Arc::new(Harness::default());
+        *io.item.lock().unwrap() = found;
+        let control = io.start().await;
+        control.command("show me".into()).await.unwrap();
+        until_inputs(&io, 2).await;
+        let at = NormPoint { x: 0.5, y: 0.5 };
+        let mark = Update::SceneDelta {
+            base_revision: control.status().await.unwrap().scene_revision,
+            names: vec![Some("Save".into()), None],
+            changes: vec![
+                OverlayShape::Box { bounds: asked },
+                OverlayShape::Label {
+                    at,
+                    text: "Here".into(),
+                },
+            ],
+        };
+        queue_brain_update(&io, &control, mark).await;
+        let shapes = timeout(Duration::from_secs(2), async {
+            loop {
+                let shapes = io.scenes.lock().unwrap().last().unwrap().shapes.clone();
+                if !shapes.is_empty() {
+                    return shapes;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("no mark");
+        assert_eq!(*io.looked_up.lock().unwrap(), [Some("Save".to_owned())]);
+        assert_eq!(shapes[0], OverlayShape::Box { bounds: drawn });
+        let OverlayShape::Label { at: label, .. } = shapes[1] else {
+            panic!("no label");
+        };
+        if found == Some(Some(item)) {
+            let screen = Rect {
+                x: -20,
+                y: 10,
+                width: 640,
+                height: 480,
+            };
+            assert_eq!(label.to_pixel(screen).unwrap(), (56, 110));
+        } else {
+            assert_eq!(label, at);
+        }
+    }
+}
+
+/// While Windows changes the window in front there is none for a moment. The
+/// next step could not be checked against such a screenshot.
+#[tokio::test]
+async fn a_screenshot_after_a_step_waits_for_a_window_in_front() {
+    let io = Arc::new(Harness::default());
+    let control = io.start().await;
+    control.command("go on".into()).await.unwrap();
+    until_inputs(&io, 2).await;
+    for (missing, shots) in [(0, 1), (2, 3), (9, 4)] {
+        let before = io.captures.load(Ordering::Relaxed);
+        io.no_front.store(missing, Ordering::Relaxed);
+        let key = Update::Ready(Action::Key {
+            chord: vec!["Tab".into()],
+        });
+        let result = brain_submit(&io, &control, key).await;
+        assert!(matches!(result, ResultMsg::Executed { .. }), "{result:?}");
+        assert_eq!(io.captures.load(Ordering::Relaxed) - before, shots);
     }
 }
 
@@ -3505,6 +3604,7 @@ async fn locate_is_read_only_and_scene_deltas_append_until_a_clear() {
     };
     let delta = Update::SceneDelta {
         base_revision: first.scene_revision,
+        names: vec![],
         changes: vec![arrow.clone()],
     };
     control

@@ -684,7 +684,7 @@ impl Owner {
                             (Some(marker), Completion::Submitted(reply, None, None, Ok(receipt))) => {
                                 // Motor-generated annotations did not pass through submit.
                                 match ControlValidation::shape(&marker) {
-                                    Ok(()) => self.annotate(reply, vec![marker], Some(receipt)),
+                                    Ok(()) => self.annotate(reply, vec![marker], vec![], Some(receipt)),
                                     Err(error) => self.finish_step(reply, None, Err(error)),
                                 }
                             }
@@ -2126,7 +2126,11 @@ impl Owner {
             self.input_use = InputUse::Actuating;
         }
         if let Some(changes) = canvas::changes(&update) {
-            self.annotate(reply, changes, None);
+            let names = match update {
+                Update::SceneDelta { names, .. } => names,
+                _ => vec![],
+            };
+            self.annotate(reply, changes, names, None);
             return;
         }
         if !matches!(update, Update::Begin(_) | Update::Delta(_)) {
@@ -2272,7 +2276,8 @@ impl Owner {
     fn annotate(
         &mut self,
         reply: Destination,
-        changes: Vec<OverlayShape>,
+        mut changes: Vec<OverlayShape>,
+        names: Vec<Option<String>>,
         receipt: Option<ResultMsg>,
     ) {
         let owner = self
@@ -2293,12 +2298,21 @@ impl Owner {
         scene.revision += 1;
         let mut work = self.work_for(&reply);
         self.active_command = reply.active_tool();
+        // Other clients give exact places of their own.
+        let by_model = reply.tool.is_some() && !reply.external && receipt.is_none();
+        let logged = by_model && !self.protected_input;
+        let (session_tag, turn) = (self.session_tag.clone(), self.turn_id);
         self.job = Some(Box::pin(async move {
+            let mut marks = vec![];
             let result = async {
                 if changes.is_empty() {
                     scene.shapes.clear();
                 } else {
-                    canvas::append(&mut scene, changes, &work.before().await?)?;
+                    let frame = work.before().await?;
+                    if by_model {
+                        marks = canvas::fit(&work, &mut changes, &names, frame.bounds).await;
+                    }
+                    canvas::append(&mut scene, changes, &frame)?;
                 }
                 let layer = (!scene.shapes.is_empty()).then(|| {
                     Arc::new(AnnotationLayer {
@@ -2320,6 +2334,9 @@ impl Owner {
                 Ok(layer)
             }
             .await;
+            if logged {
+                canvas::log(&marks, result.is_ok(), session_tag.as_str(), turn);
+            }
             (work, Completion::Annotated(reply, result, receipt))
         }));
     }

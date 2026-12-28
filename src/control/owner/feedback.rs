@@ -270,6 +270,14 @@ impl DesktopBackend for ActionFeedback {
         self.desktop.label_at(point)
     }
 
+    fn element_box<'a>(
+        &'a self,
+        drawn: Rect,
+        name: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<Option<(Rect, bool)>, DesktopError>> {
+        self.desktop.element_box(drawn, name)
+    }
+
     fn focused_dialog(
         &self,
     ) -> BoxFuture<'_, Result<Option<crate::desktop::FocusedDialog>, DesktopError>> {

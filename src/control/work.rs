@@ -376,13 +376,29 @@ impl Work {
 
     // A failed refresh after an input cannot leave its original frame current.
     pub async fn after(&mut self, receipt: Receipt) -> Result<Observation, ResultMsg> {
-        self.last = None;
-        self.capture(self.capture_request.clone())
-            .await
-            .map_err(|err| ResultMsg::AppliedUnverified {
-                receipt,
-                reason: format!("Action executed. Capture failed: {err}"),
-            })
+        let had_window = self
+            .last
+            .take()
+            .is_some_and(|frame| frame.active_window.is_some());
+        let mut tries = if had_window { 3 } else { 0 };
+        loop {
+            let frame = self
+                .capture(self.capture_request.clone())
+                .await
+                .map_err(|err| ResultMsg::AppliedUnverified {
+                    receipt,
+                    reason: format!("Action executed. Capture failed: {err}"),
+                })?;
+            // While Windows changes the window in front there is none for a
+            // moment. Later steps cannot be checked against such a screenshot.
+            if frame.active_window.is_some()
+                || tries == 0
+                || native::pause(self, native::POLL).await.is_err()
+            {
+                return Ok(frame);
+            }
+            tries -= 1;
+        }
     }
 
     /// A step refused because the screen changed must not leave the model with
@@ -1010,6 +1026,11 @@ impl Work {
         let mut windows_before = None;
         let mut grounded = false;
         let mut effect = String::new();
+        let opens = cfg!(windows)
+            && !instant
+            && self.post_action != PostAction::ClientManaged
+            && before.active_window.is_some()
+            && matches!(&update, Update::Ready(Action::Key { chord }) if opens_window(chord));
         let (receipt, target_roi) = match update {
             Update::SemanticAction {
                 intent,
@@ -1294,6 +1315,14 @@ impl Work {
             }
             _ => return Ok(ResultMsg::Failed("Unsupported action".into())),
         };
+        // A screenshot from before the new window would need a second look.
+        if opens
+            && native::settle_foreground(self, &before, SETTLE_KEY)
+                .await
+                .is_err()
+        {
+            tracing::debug!(target: "flydive::control", "settle_foreground_stopped");
+        }
         if instant || effect.is_empty() || self.post_action == PostAction::ClientManaged {
             let grounding =
                 grounded.then(|| receipt.started_at.saturating_duration_since(started_at));
@@ -1407,6 +1436,17 @@ impl VerifyTrace {
 /// window brings up.
 const SETTLE_OPEN: Duration = Duration::from_millis(1500);
 const SETTLE_CLICK: Duration = Duration::from_millis(600);
+const SETTLE_KEY: Duration = Duration::from_millis(600);
+
+/// Keys that often bring another window to the front: Enter and any shortcut
+/// with the Windows key.
+fn opens_window(chord: &[String]) -> bool {
+    chord.iter().any(|key| {
+        ["enter", "return", "win", "windows", "super", "meta", "cmd"]
+            .iter()
+            .any(|name| key.eq_ignore_ascii_case(name))
+    })
+}
 
 /// The app that came to the front between two frames. Its name is shown on the
 /// screen anyway. Titles stay out, since they can carry private content.

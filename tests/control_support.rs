@@ -2,7 +2,7 @@
 use std::collections::VecDeque;
 use std::sync::{
     Arc, Mutex,
-    atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering},
+    atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering},
 };
 use std::time::Duration;
 
@@ -86,6 +86,12 @@ pub struct Harness {
     /// What has the keyboard focus. None makes the lookup fail.
     pub focus: Mutex<Option<FocusKind>>,
     pub window_moved: AtomicBool,
+    /// Where the item is that a box is drawn around. Empty: the lookup fails.
+    pub item: Mutex<Option<Option<Rect>>>,
+    /// The names that boxes were looked up by.
+    pub looked_up: Mutex<Vec<Option<String>>>,
+    /// Screenshots without a window in front, as while Windows changes it.
+    pub no_front: AtomicUsize,
     pub run_box: Mutex<Option<flydive::desktop::RunBox>>,
     pub dialog: Mutex<Option<FocusedDialog>>,
     /// Appears with the next action, such as a menu.
@@ -249,6 +255,20 @@ impl DesktopBackend for Harness {
         Box::pin(std::future::ready(self.focused))
     }
 
+    fn element_box<'a>(
+        &'a self,
+        _: Rect,
+        name: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<Option<(Rect, bool)>, DesktopError>> {
+        self.looked_up.lock().unwrap().push(name.map(str::to_owned));
+        let item = *self.item.lock().unwrap();
+        Box::pin(std::future::ready(match item {
+            Some(Some(item)) => Ok(Some((item, name.is_some()))),
+            Some(None) => Err(DesktopError::Unavailable("slow".into())),
+            None => Ok(None),
+        }))
+    }
+
     fn label_at(&self, point: (i32, i32)) -> BoxFuture<'_, Result<Option<String>, DesktopError>> {
         self.labelled.lock().unwrap().push(point);
         let label = self.label.lock().unwrap().clone();
@@ -380,13 +400,17 @@ impl DesktopBackend for Harness {
                 width: 640,
                 height: 480,
             };
+            let front = self
+                .no_front
+                .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
+                .is_err();
             Ok(Observation {
                 observation_id: self.captures.fetch_add(1, Ordering::Relaxed) + 1,
                 captured_at: Instant::now(),
                 bounds,
                 frame: Arc::new(frame),
                 monitors: vec![],
-                active_window: Some(WindowInfo {
+                active_window: front.then(|| WindowInfo {
                     editable: Some(true),
                     id: self.window.load(Ordering::Relaxed).to_string(),
                     title: "Draft".into(),

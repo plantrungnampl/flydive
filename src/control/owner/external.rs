@@ -877,6 +877,7 @@ impl Owner {
                                 Update::SceneDelta {
                                     base_revision: self.status.scene_revision,
                                     changes: a.changes,
+                                    names: vec![],
                                 },
                                 None,
                             ))

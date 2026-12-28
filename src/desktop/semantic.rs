@@ -135,6 +135,9 @@ pub const FOCUS_TIMEOUT: Duration = Duration::from_millis(1500);
 /// back for more than a second.
 pub const ENTRY_TIMEOUT: Duration = Duration::from_secs(3);
 
+/// Searching a large window for a text takes a while. A mark can wait for it.
+pub const PLACE_TIMEOUT: Duration = Duration::from_millis(1500);
+
 /// Adapters must yield during native calls, use independent workers for the
 /// two methods and apply protection before returning flat snapshot nodes.
 /// Check application identity before traversal. Determine protection before
@@ -154,6 +157,15 @@ pub trait SemanticProvider: Send + Sync {
     }
     /// The name of the control at a physical pixel, never of a text field.
     fn label_at(&self, _: (i32, i32)) -> BoxFuture<'_, Result<Option<String>, DesktopError>> {
+        Box::pin(async { Ok(None) })
+    }
+    /// The place of the item in the front window with this text that is nearest
+    /// to a drawn box, else of the item under it. True when the text matched.
+    fn element_box<'a>(
+        &'a self,
+        _: Rect,
+        _: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<Option<(Rect, bool)>, DesktopError>> {
         Box::pin(async { Ok(None) })
     }
     /// The dialog that holds the keyboard focus and what it says.
@@ -376,6 +388,7 @@ pub struct SemanticCoordinator {
     position: Capacity,
     label: Capacity,
     focus: Capacity,
+    place: Capacity,
 }
 
 impl SemanticCoordinator {
@@ -387,6 +400,7 @@ impl SemanticCoordinator {
             position: Capacity::default(),
             label: Capacity::default(),
             focus: Capacity::default(),
+            place: Capacity::default(),
         }
     }
 
@@ -469,6 +483,16 @@ impl SemanticProvider for SemanticCoordinator {
             self.label
                 .run(2 * STATELESS_TIMEOUT, move || self.provider.label_at(point)),
         )
+    }
+
+    fn element_box<'a>(
+        &'a self,
+        drawn: Rect,
+        name: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<Option<(Rect, bool)>, DesktopError>> {
+        Box::pin(self.place.run(PLACE_TIMEOUT, move || {
+            self.provider.element_box(drawn, name)
+        }))
     }
 
     fn focused_dialog(&self) -> BoxFuture<'_, Result<Option<FocusedDialog>, DesktopError>> {

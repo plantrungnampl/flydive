@@ -325,6 +325,9 @@ pub enum Update {
     SceneDelta {
         base_revision: u64,
         changes: Vec<OverlayShape>,
+        /// The text on the screen that the box at this index is drawn around.
+        #[serde(skip)]
+        names: Vec<Option<String>>,
     },
     SemanticAction {
         intent: String,

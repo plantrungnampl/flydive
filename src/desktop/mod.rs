@@ -361,6 +361,15 @@ pub trait DesktopBackend: Send + Sync {
     fn label_at(&self, _point: (i32, i32)) -> BoxFuture<'_, Result<Option<String>, DesktopError>> {
         Box::pin(async { Ok(None) })
     }
+    /// The exact place of the item that a box was drawn around, found by its
+    /// text on the screen or else under the box. True when the text matched.
+    fn element_box<'a>(
+        &'a self,
+        _drawn: Rect,
+        _name: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<Option<(Rect, bool)>, DesktopError>> {
+        Box::pin(async { Ok(None) })
+    }
     /// What a key press would reach now, never its name or content.
     fn focus_kind(&self) -> BoxFuture<'_, Result<FocusKind, DesktopError>> {
         Box::pin(async { Ok(FocusKind::Unknown) })

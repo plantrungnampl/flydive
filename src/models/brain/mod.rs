@@ -184,7 +184,7 @@ pub(in crate::models) fn base_instructions(
             " Do what the user asked without asking for permission first. \
             Ask only when you need information that you cannot find out yourself with the tools. \
             Check tool results before reporting success. \
-            When the user asks to find, see or be shown something and it is on the screen, mark it with one annotate call, a box around it and a short label beside it. Give the answer in words too. \
+            When the user asks to find, see or be shown something and it is on the screen, mark it with one annotate call, a box around it with its text as name, and a short label beside it. Give the answer in words too. \
             Open a web address with semantic_action open_url. Do not type it into an address bar and press Enter. \
             When a step fails or is refused, only that step failed. Find out why, then choose a different way to the same goal yourself instead of repeating it. \
             If three different ways fail, stop and tell the user what you tried and what is left to do. \
@@ -388,7 +388,7 @@ mod base_instruction_tests {
             Do what the user asked without asking for permission first. \
             Ask only when you need information that you cannot find out yourself with the tools. \
             Check tool results before reporting success. \
-            When the user asks to find, see or be shown something and it is on the screen, mark it with one annotate call, a box around it and a short label beside it. Give the answer in words too. \
+            When the user asks to find, see or be shown something and it is on the screen, mark it with one annotate call, a box around it with its text as name, and a short label beside it. Give the answer in words too. \
             Open a web address with semantic_action open_url. Do not type it into an address bar and press Enter. \
             When a step fails or is refused, only that step failed. Find out why, then choose a different way to the same goal yourself instead of repeating it. \
             If three different ways fail, stop and tell the user what you tried and what is left to do. \
