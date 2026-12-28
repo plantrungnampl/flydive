@@ -76,6 +76,9 @@ enum Completion {
     ),
 }
 
+/// How much earlier than our own timer a card may close itself.
+const CARD_CLOSE_SLACK: Duration = Duration::from_millis(500);
+
 /// An earlier input was not confirmed, and no screenshot was taken since.
 const AWAITING_OBSERVATION: &str = "awaiting_observation";
 
@@ -152,6 +155,7 @@ pub(super) struct Owner {
     auto_resumes: u8,
     progress: gate::ProgressGuard,
     verify_budget: work::VerifyBudget,
+    stalls: gate::StallGuard,
     decider_calls_saved: u64,
     bytes_avoided: u64,
     block: Option<block::BlockRun>,
@@ -186,7 +190,8 @@ pub(super) struct Owner {
     context: crate::context::SessionContext,
     replacement_summary: Option<String>,
     next_exchange: u64,
-    redirect_deadline: Option<Instant>,
+    /// The step deadline and the limit of the turn that a redirect replaces.
+    redirect_deadline: Option<(Instant, Instant)>,
     binding: SurfaceBinding,
     index: Box<crate::desktop::ObservationIndex>,
     started: Instant,
@@ -359,6 +364,7 @@ impl Owner {
             auto_resumes: 0,
             progress: gate::ProgressGuard::default(),
             verify_budget: work::VerifyBudget::default(),
+            stalls: gate::StallGuard::default(),
             decider_calls_saved: 0,
             bytes_avoided: 0,
             block: None,
@@ -482,8 +488,12 @@ impl Owner {
                 biased;
                 _ = async { tokio::time::sleep_until(deadline.unwrap()).await }, if deadline.is_some() => {
                     if has_pending {
-                        self.status.pause_cause = Some(PauseCause::Review(ReviewRejection::Expired));
-                        self.pause_with_error("Confirmation expired. The action was cancelled.").await;
+                        self.expire_review().await;
+                    } else if self.turn.as_ref().is_some_and(|turn| Instant::now() >= turn.limit) {
+                        self.pause_failure(
+                            "The command reached its time limit. Resume continues it.",
+                            FailureDetail::new(FailureStage::Brain, FailureKind::Deadline),
+                        ).await;
                     } else {
                         self.pause_failure(ModelError::DeadlineExceeded, FailureDetail::new(FailureStage::Brain, FailureKind::Deadline)).await;
                     }
@@ -984,7 +994,18 @@ impl Owner {
                 }
             }
             OverlayEvent::CancelClicked(id) => {
-                let _ = self.cancel_review(id).await;
+                // The card also closes itself when its time is up, a moment
+                // before our own timer. That is not the user's refusal.
+                let expired = self.pending.as_ref().is_some_and(|pending| {
+                    pending.prompt.review_id == id
+                        && pending.pin.is_some()
+                        && Instant::now() + CARD_CLOSE_SLACK >= pending.prompt.deadline
+                });
+                if expired {
+                    self.expire_review().await;
+                } else {
+                    let _ = self.cancel_review(id).await;
+                }
             }
             // Only the pending ACP request may consume this event. It can never
             // activate a desktop review, even if both UI identifiers coincide.
@@ -1296,7 +1317,9 @@ impl Owner {
                 let result = result.map(|pin| {
                     // Both the trusted presentation and its HUD update have returned.
                     let pending = self.pending.as_mut().expect("active proposal");
-                    pending.prompt.deadline = Instant::now() + self.config.review_timeout;
+                    let now = Instant::now();
+                    pending.prompt.deadline = now + pending.timeout;
+                    pending.shown = Some(now);
                     pending.pin = Some(pin);
                     if matches!(pending.update, Update::StillExport) {
                         self.still_notice = Some((StillExportNotice::Reviewing, Instant::now()));
@@ -1337,12 +1360,19 @@ impl Owner {
                     self.finish_step(reply, approval, Ok(failure));
                     return;
                 }
-                let halt = if progress.is_some_and(|progress| self.progress.record(progress)) {
-                    self.status.pause_cause = Some(PauseCause::NoProgress);
+                if let Some(progress) = &progress {
+                    self.keep_going(&reply, progress, &result);
+                }
+                let stuck = if progress.is_some_and(|progress| self.progress.record(progress)) {
                     Some(gate::INEFFECTIVE_REASON)
                 } else if self.verify_budget.exhausted(&result) {
-                    self.status.pause_cause = Some(PauseCause::NoProgress);
                     Some("Paused after three unsuccessful verifications")
+                } else {
+                    None
+                };
+                let halt = if let Some(reason) = stuck.filter(|_| !self.try_another_way(&reply)) {
+                    self.status.pause_cause = Some(PauseCause::NoProgress);
+                    Some(reason)
                 } else if matches!(result, Err(ControlError::Desktop(DesktopError::Cancelled))) {
                     Some("Desktop action cancelled")
                 } else {
@@ -1722,6 +1752,20 @@ impl Owner {
             self.refuse(&update, reply, result);
             return;
         }
+        if let Update::TaskList(list) = update {
+            if !from_brain || reply.tool.is_none() {
+                let error = ControlError::InvalidRequest("Unsupported action".into());
+                self.respond(reply, Err(error));
+                return;
+            }
+            self.status.next_seq += 1;
+            self.context.set_task_list(Some(list));
+            // Writing something down is not acting on the desktop.
+            let acted = self.command_acted;
+            self.respond(reply, Ok(self.ack()));
+            self.command_acted = acted;
+            return;
+        }
         if matches!(update, Update::Block(_))
             && (!self.config.action_block_enabled
                 || self.config.execution_mode == ExecutionMode::Guide)
@@ -2062,6 +2106,7 @@ impl Owner {
                 } else {
                     None
                 };
+                let seen = work.last.clone().filter(|_| before.is_none() && reply.tool.is_some());
                 let result = if let Some(attempt) = &fixed {
                     let result = work.fixed_gesture(before.as_ref().unwrap(), attempt).await;
                     work.last = None;
@@ -2079,6 +2124,19 @@ impl Owner {
                     && let Err(failure) = work.after(receipt).await
                 {
                     return Ok(failure);
+                }
+                if let (Some(seen), Some(now), ResultMsg::Executed { receipt, .. }) =
+                    (&seen, &work.last, &result)
+                {
+                    progress = Some(gate::ActionProgress::Looked {
+                        changed: seen.observation_id != now.observation_id
+                            && gate::progressed(seen, now),
+                        waited: if waits {
+                            receipt.completed_at.duration_since(receipt.started_at)
+                        } else {
+                            Duration::ZERO
+                        },
+                    });
                 }
                 if let Some(before) = before {
                     if fixed.is_some() && matches!(result, ResultMsg::AppliedUnverified { .. }) {

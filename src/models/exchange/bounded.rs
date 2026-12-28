@@ -210,6 +210,20 @@ type Sessions = Mutex<HashMap<String, Arc<Mutex<Transcript>>>>;
 // Owner's bounded fold (at most 2,000 characters, even for multibyte text).
 const REPLAY_HIGH_WATER: usize = 64 * 1024;
 
+// One long request must not outgrow the model's context either. Past the first
+// size, its oldest steps go until the second one is left. Doing it rarely
+// keeps the provider's prefix cache useful.
+const TURN_HIGH_WATER: usize = 128 * 1024;
+const TURN_LOW_WATER: usize = 64 * 1024;
+
+/// The waits before asking again after a lost connection, in the middle of a request.
+const RECONNECT_WAITS: [Duration; 4] = [
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+    Duration::from_secs(8),
+];
+
 #[derive(Clone)]
 pub(in crate::models) struct Client<C> {
     config: Settings,
@@ -238,6 +252,10 @@ struct Transcript {
     seq: u64,
     generation: Option<u64>,
     completed: usize,
+    /// Where each reply of the open turn starts in `messages`.
+    replies: Vec<usize>,
+    /// Replies of the open turn that were dropped to save room.
+    forgotten: usize,
 }
 
 /// Only items enter replay. Each attempt attaches the live frame to a fresh payload.
@@ -302,6 +320,9 @@ fn live_context(live: &LiveContext, item: &BrainInput) -> Option<String> {
                     Interruption::User => "by the user's own input",
                     Interruption::NoProgress => "because it made no progress",
                     Interruption::TimeLimit => "because it ran out of time",
+                    Interruption::Unanswered => {
+                        "because nobody answered the confirmation card for its next step. That step was not carried out"
+                    }
                 }
             };
             lines.push(format!(
@@ -320,6 +341,23 @@ fn live_context(live: &LiveContext, item: &BrainInput) -> Option<String> {
     }
     if earlier {
         lines.push("If the current objective adjusts, corrects or continues an earlier request, complete that request with the change, from the current screen and without repeating finished steps. If it is a separate task, ignore the earlier request.".into());
+    }
+    if let Some(list) = &live.task_list {
+        let texts = |done| {
+            let items = list.items.iter().filter(|item| item.done == done);
+            json!(items.map(|item| &item.text).collect::<Vec<_>>())
+        };
+        lines.push(format!(
+            "Your task list. Done: {}. Still to do: {}.",
+            texts(true),
+            texts(false)
+        ));
+        if !list.notes.is_empty() {
+            lines.push(format!("Your notes: {}", json!(list.notes)));
+        }
+    }
+    if live.stalled {
+        lines.push("Your last actions changed nothing that can be seen, or it is unknown whether they worked. Do not repeat them. Work out from the current screen why, and reach the goal another way. If you see no other way, stop and tell the user what is in the way.".into());
     }
     for (kind, text) in live.pins.entries() {
         lines.push(format!("{kind:?}: {}", json!(text)));
@@ -366,6 +404,7 @@ impl Transcript {
         if self.generation != Some(generation) || changed {
             // Never replay unanswered tools on a new generation.
             self.messages.truncate(self.completed);
+            self.open_turn();
             self.epoch.abort_staged();
             self.pending.clear();
             self.finish_rule = FinishOnSuccess::Never;
@@ -462,6 +501,7 @@ impl Transcript {
             self.still = config.still;
             self.messages.clear();
             self.completed = 0;
+            self.open_turn();
             self.replay_bytes = self.projection.as_ref().map_or(0, |s| s.summary.len());
             self.scene = Scene::default();
         }
@@ -487,6 +527,52 @@ impl Transcript {
             self.epoch.commit_staged();
         }
         self.completed = self.messages.len();
+        self.open_turn();
+    }
+
+    fn open_turn(&mut self) {
+        self.replies.clear();
+        self.forgotten = 0;
+    }
+
+    /// Drop the oldest steps of the open turn, but never the request itself.
+    /// A reply goes together with the results of its calls, so every call that
+    /// stays still has its answer.
+    fn trim_turn(&mut self) {
+        let size = |items: &[Value]| -> usize {
+            items
+                .iter()
+                .map(|item| serde_json::to_vec(item).expect("JSON values").len())
+                .sum()
+        };
+        let mut left = size(&self.messages[self.completed..]);
+        if left < TURN_HIGH_WATER {
+            return;
+        }
+        let mut drop = 0;
+        while left > TURN_LOW_WATER && drop + 1 < self.replies.len() {
+            left -= size(&self.messages[self.replies[drop]..self.replies[drop + 1]]);
+            drop += 1;
+        }
+        if drop == 0 {
+            return;
+        }
+        let (from, to) = (self.replies[0], self.replies[drop]);
+        self.messages.drain(from..to);
+        self.replies.drain(..drop);
+        for start in &mut self.replies {
+            *start -= to - from;
+        }
+        self.forgotten += drop;
+    }
+
+    fn forgotten_steps(&self) -> Option<String> {
+        (self.forgotten > 0).then(|| {
+            format!(
+                "The oldest {} steps of this request are no longer in this conversation. They were carried out. Go by the screen, and by your task list and notes if you wrote any.",
+                self.forgotten
+            )
+        })
     }
 
     /// Without this, a model reads an unchanged early frame as a failed action.
@@ -624,7 +710,12 @@ impl<C: Codec> Client<C> {
         let cfg = &self.config;
         let epoch = &history.epoch;
         let mut tools = declarations_for_mode(cfg.motor, epoch.mode(), cfg.blocks, cfg.still);
-        if C::CHAT && epoch.mode() != crate::control::ExecutionMode::Guide {
+        let guide = epoch.mode() == crate::control::ExecutionMode::Guide;
+        // Without an owner nothing would bring the list back.
+        if !guide && turn.owner.is_some() {
+            tools.push(tools::task_list_declaration());
+        }
+        if C::CHAT && !guide {
             tools::allow_finish_on_success(&mut tools);
         }
         let mut messages: Vec<_> = history
@@ -707,13 +798,33 @@ impl<C: Codec> Client<C> {
         events: &Events<BrainEvent>,
     ) -> Result<(), ModelError> {
         let config = &self.config;
+        let answered = turn.items.len();
         let mut recovery = Recovery::default();
+        // The first step reports a wrong address or a missing network at once.
+        let mut reconnects = if history.replies.is_empty() {
+            [].iter()
+        } else {
+            RECONNECT_WAITS.iter()
+        };
+        let mut again = false;
+        // Calls leave this loop only with a complete reply, so asking again
+        // cannot repeat an action.
         let (calls, updates, finish_rule, text) = loop {
-            let reply = match self
-                .complete(ctx, history, recovery.attempts() > 0, &turn, events)
-                .await
-            {
+            let result = self.complete(ctx, history, again, &turn, events).await;
+            again = true;
+            let reply = match result {
                 Ok(reply) => reply,
+                Err(e) if e.lost => {
+                    let Some(wait) = reconnects.next() else {
+                        return Err(e.error);
+                    };
+                    tracing::warn!(
+                        wait_secs = wait.as_secs(),
+                        "Model connection lost, asking again"
+                    );
+                    tokio::time::sleep(*wait).await;
+                    continue;
+                }
                 Err(e) if e.limited => {
                     recovery.retry(e.error)?;
                     tokio::time::sleep(std::time::Duration::from_millis(
@@ -766,7 +877,9 @@ impl<C: Codec> Client<C> {
         turn.check_response(&history.epoch)?;
         history.stage(item, &text);
         history.scene = turn.scene;
+        history.replies.push(history.messages.len() + answered);
         history.messages.extend(turn.items);
+        history.trim_turn();
         history.pending = calls;
         history.finish_rule = finish_rule;
         history.results.clear();
@@ -913,7 +1026,10 @@ impl<C: Codec> Brain for Client<C> {
                     scene: history.scene,
                     live: snapshot
                         .as_ref()
-                        .and_then(|s| live_context(&s.handover.live, &item)),
+                        .and_then(|s| live_context(&s.handover.live, &item))
+                        .into_iter()
+                        .chain(history.forgotten_steps())
+                        .reduce(|context, line| format!("{context}\n{line}")),
                     owner: exchange
                         .as_ref()
                         .zip(snapshot.as_ref().map(|s| &s.response)),

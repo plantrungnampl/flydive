@@ -6,6 +6,9 @@ use crate::recording::{RecordingState, RecordingStatus};
 use crate::ui_copy::*;
 use cosmic_text::{FontSystem, Weight};
 
+/// A Confirm card shows its remaining time only below this.
+const COUNTDOWN: std::time::Duration = std::time::Duration::from_secs(60);
+
 // Keep AppKit's bottom-left point coordinates out of the pixel layout.
 #[cfg(any(target_os = "macos", test))]
 pub(super) mod appkit_geometry {
@@ -62,7 +65,9 @@ impl PillState {
             return None;
         };
         let remaining = prompt.deadline.saturating_duration_since(now);
-        Some(remaining.as_secs() + u64::from(remaining.subsec_nanos() > 0))
+        // A card may wait for an hour. Count down only when it is about to close.
+        (remaining <= COUNTDOWN)
+            .then(|| remaining.as_secs() + u64::from(remaining.subsec_nanos() > 0))
     }
 }
 

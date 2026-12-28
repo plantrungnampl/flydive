@@ -97,6 +97,7 @@ impl Trace {
                     Update::SceneDelta { .. } => "scene_delta",
                     Update::SemanticAction { .. } => "semantic_action",
                     Update::StillExport => "still_export",
+                    Update::TaskList(_) => "task_list",
                 };
                 self.write(format_args!(
                     "event={kind} command_id={} seq={}",

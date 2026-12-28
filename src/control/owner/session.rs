@@ -19,7 +19,10 @@ pub(super) struct Turn {
     pub(super) still_requested: bool,
     pub(super) origin: ProposalOrigin,
     pub(super) answer: String,
+    /// For the step in progress. Progress renews it.
     pub(super) deadline: Instant,
+    /// For the whole request. Only time spent on a card moves it.
+    pub(super) limit: Instant,
     started: Instant,
     generation_id: u64,
     steps: Vec<HistoryStep>,
@@ -496,10 +499,7 @@ impl Owner {
         let suspend = match (state, self.status.pause_cause) {
             _ if self.command_origin == Some(CommandOrigin::Cli) => false,
             (Editing, _) => true,
-            (Paused, Some(PauseCause::Review(reason))) => !matches!(
-                reason,
-                ReviewRejection::Expired | ReviewRejection::Withdrawn
-            ),
+            (Paused, Some(PauseCause::Review(reason))) => reason != ReviewRejection::Withdrawn,
             (Paused, None) => out_of_time,
             (Paused, cause) => matches!(
                 cause,
@@ -538,7 +538,11 @@ impl Owner {
         };
         let redirect = state == Running && self.turn.is_some();
         let progress = redirect.then(|| std::mem::take(&mut self.progress));
-        self.redirect_deadline = self.turn.as_ref().filter(|_| redirect).map(|t| t.deadline);
+        self.redirect_deadline = self
+            .turn
+            .as_ref()
+            .filter(|_| redirect)
+            .map(|t| (t.deadline, t.limit));
         if matches!(state, Paused | Terminated | Editing) {
             let keep = match self.remote.edit_destination {
                 crate::host::CommandDestination::External(id) if state == Editing => Some(id),
@@ -653,6 +657,10 @@ impl Owner {
                     Interruption::NoProgress
                 } else if out_of_time {
                     Interruption::TimeLimit
+                } else if self.status.pause_cause
+                    == Some(PauseCause::Review(ReviewRejection::Expired))
+                {
+                    Interruption::Unanswered
                 } else {
                     Interruption::User
                 },
@@ -670,7 +678,11 @@ impl Owner {
                     origin,
                     text,
                     unfinished: self.context.unfinished.clone(),
+                    task_list: self.context.task_list.clone(),
                 });
+        } else if self.turn.is_some() {
+            // Nobody carries this request on, so its list must not reach another one.
+            self.context.set_task_list(None);
         }
         if forget || drained.is_err() {
             self.context.clear_unfinished();
@@ -890,12 +902,16 @@ impl Owner {
             });
             if self.redirect_deadline.is_none() {
                 self.verify_budget = work::VerifyBudget::default();
+                self.stalls = gate::StallGuard::default();
+                self.context.set_stalled(false);
             }
+            let (deadline, limit) = self.redirect_deadline.take().unwrap_or_else(|| {
+                let limit = Instant::now() + self.config.max_task;
+                (self.step_deadline(limit), limit)
+            });
             self.turn = Some(Turn {
-                deadline: self
-                    .redirect_deadline
-                    .take()
-                    .unwrap_or_else(|| Instant::now() + self.brain_timeout),
+                deadline,
+                limit,
                 origin,
                 answer: String::new(),
                 still_requested: false,
@@ -908,6 +924,82 @@ impl Owner {
             self.active_step = None;
             self.report = CommandReport::default();
         }
+    }
+
+    fn step_deadline(&self, limit: Instant) -> Instant {
+        (Instant::now() + self.brain_timeout).min(limit)
+    }
+
+    fn set_clock(&mut self, deadline: Instant, limit: Instant) {
+        if let Some(turn) = &mut self.turn {
+            turn.deadline = deadline.min(limit);
+            turn.limit = limit;
+            if let Some(brain) = self.dialogue.as_mut().filter(|brain| !brain.dormant) {
+                brain.deadline = Some(turn.deadline);
+            }
+        }
+    }
+
+    /// The Brain gets a full step again after one that changed something. Its
+    /// own waiting does not count, but looking at a still screen does.
+    pub(super) fn keep_going(
+        &mut self,
+        reply: &Destination,
+        progress: &gate::ActionProgress,
+        result: &Result<ResultMsg, ControlError>,
+    ) {
+        use gate::ActionProgress::{AwaitingCapture, Compared, Looked};
+        let Some((deadline, limit)) = self
+            .turn
+            .as_ref()
+            .filter(|_| self.model_step(reply))
+            .map(|turn| (turn.deadline, turn.limit))
+        else {
+            return;
+        };
+        let deadline = match progress {
+            Compared(true) | Looked { changed: true, .. } => self.step_deadline(limit),
+            Looked { waited, .. } => deadline + *waited,
+            Compared(false) | AwaitingCapture { .. } => return,
+        };
+        self.set_clock(deadline, limit);
+        if matches!(progress, Compared(true))
+            && matches!(
+                result,
+                Ok(ResultMsg::Executed { .. }
+                    | ResultMsg::Verified(Evidence {
+                        verdict: Verdict::Confirmed { .. },
+                        ..
+                    }))
+            )
+        {
+            self.verify_budget = work::VerifyBudget::default();
+            self.stalls = gate::StallGuard::default();
+            self.context.set_stalled(false);
+        }
+    }
+
+    /// Time that the user took to answer a card is not the request's own.
+    pub(super) fn exclude_from_turn(&mut self, time: Duration) {
+        if let Some((deadline, limit)) = self.turn.as_ref().map(|t| (t.deadline, t.limit)) {
+            self.set_clock(deadline + time, limit + time);
+        }
+    }
+
+    /// Actions in a row led nowhere. Tell the Brain and let it go on, a few
+    /// times. A realtime Brain is not told, so it stops at once.
+    pub(super) fn try_another_way(&mut self, reply: &Destination) -> bool {
+        if !self.model_step(reply)
+            || self.block.is_some()
+            || self.models.capabilities.brain_audio_input
+            || !self.stalls.retry()
+        {
+            return false;
+        }
+        self.progress = gate::ProgressGuard::default();
+        self.verify_budget = work::VerifyBudget::default();
+        self.context.set_stalled(true);
+        true
     }
 
     pub(super) fn acquire_voice_grant(&mut self) -> Result<(), ControlError> {
@@ -1250,6 +1342,7 @@ pub(super) struct Suspended {
     pub origin: CommandOrigin,
     pub text: String,
     pub unfinished: Vec<crate::context::session::UnfinishedRequest>,
+    pub task_list: Option<crate::context::TaskList>,
 }
 
 /// Observations and waits change nothing, so repeating them is harmless.
@@ -1393,6 +1486,7 @@ fn action_name(update: &Update) -> &'static str {
         Update::Block(_) => "action_block",
         Update::SceneDelta { .. } => "annotate",
         Update::StillExport => "save_screenshot",
+        Update::TaskList(_) => "task_list",
         Update::Begin(_) | Update::Delta(_) | Update::Cancelled(_) => "stream",
     }
 }

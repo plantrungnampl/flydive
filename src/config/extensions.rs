@@ -115,6 +115,8 @@ mod tests {
         // An older binary rejects keys it does not know.
         assert_eq!(app.control.auto_resume_secs, 0);
         assert!(!saved.contains("auto_resume_secs"));
+        assert_eq!(app.control.max_task_minutes, 60);
+        assert!(!saved.contains("max_task_minutes"));
         assert_eq!(app.control.pointer, crate::config::PointerMode::Virtual);
         assert!(!saved.contains("pointer ="));
         for section in SECTIONS {
@@ -161,6 +163,7 @@ mod tests {
             [control]
             max_hold_ms = 1000
             auto_resume_secs = 60
+            max_task_minutes = 1440
             pointer = "system"
         "#,
         )
@@ -174,6 +177,8 @@ mod tests {
             "[control]\nmax_hold_ms=0",
             "[control]\nmax_hold_ms=1001",
             "[control]\nauto_resume_secs=61",
+            "[control]\nmax_task_minutes=0",
+            "[control]\nmax_task_minutes=1441",
             "[control]\npointer='mouse'",
             "[frame_tap]\nmax_fps=0",
             "[frame_tap]\nmax_fps=31",

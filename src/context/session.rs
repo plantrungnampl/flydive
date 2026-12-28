@@ -16,6 +16,28 @@ pub enum Interruption {
     /// Its last actions changed nothing on screen.
     NoProgress,
     TimeLimit,
+    /// Nobody answered its confirmation card.
+    Unanswered,
+}
+
+/// What the Brain wrote down about a long request. It outlives the older
+/// steps of the conversation and an interruption, but not the request.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TaskList {
+    pub items: Vec<TaskItem>,
+    pub notes: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TaskItem {
+    pub text: String,
+    pub done: bool,
+}
+
+impl TaskList {
+    pub const MAX_ITEMS: usize = 40;
+    pub const MAX_ITEM_CHARS: usize = 200;
+    pub const MAX_NOTES_CHARS: usize = 2_000;
 }
 
 /// A local request that was cut short, with the kinds of action that landed.
@@ -92,6 +114,9 @@ pub struct SessionContext {
     pub pins: Vec<PinnedAnchor>,
     pub conversation: SessionMemory,
     pub tasks: Vec<TaskRecord>,
+    pub task_list: Option<TaskList>,
+    /// The last actions of the current request led nowhere.
+    pub stalled: bool,
     pub memory: Option<MemorySnapshot>,
     pub local_evictions: u64,
     // Only replacements invalidate an installed prefix. Ordinary commits,
@@ -201,9 +226,25 @@ impl SessionContext {
         self.context_revision += 1;
     }
 
+    /// The task list belongs to these requests, so it goes with them.
     pub fn clear_unfinished(&mut self) {
+        self.set_task_list(None);
         if !self.unfinished.is_empty() {
             self.unfinished.clear();
+            self.context_revision += 1;
+        }
+    }
+
+    pub fn set_task_list(&mut self, list: Option<TaskList>) {
+        if self.task_list != list {
+            self.task_list = list;
+            self.context_revision += 1;
+        }
+    }
+
+    pub fn set_stalled(&mut self, stalled: bool) {
+        if self.stalled != stalled {
+            self.stalled = stalled;
             self.context_revision += 1;
         }
     }

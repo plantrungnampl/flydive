@@ -45,6 +45,8 @@ Limits:
 
 ## When Enter asks
 
+This section is about the Enter that FlyDive presses. Your own Enter approves a Confirm card, except when neither mouse nor keyboard was touched for a minute: the first Enter then does nothing, so that a card you have not seen yet is not approved by accident. The app behind does not get it either. Press Enter again, or click the button.
+
 In a chat, a form or a terminal, Enter sends or runs something, so FlyDive shows a Confirm card first. On a drawing board it only finishes a line. In standard mode, FlyDive asks UI Automation what has the keyboard focus and presses Enter without a card only when all of this is true:
 
 - The focus is on a web page itself or on a plain area of it, in Chrome, Edge or an app built on the same engine.

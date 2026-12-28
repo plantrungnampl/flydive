@@ -32,6 +32,7 @@ verify = { provider = "shared", model = "deepseek-reasoner" }
 model_timeout_secs = 60
 action_block_enabled = false
 # auto_resume_secs = 3    # continue once you stop using the mouse and keyboard; 0 waits for you
+# max_task_minutes = 60   # the longest one command may work, 1 to 1440; Resume continues it
 # pointer = "virtual"     # Windows: virtual (FlyDive has its own pointer) or system (it moves yours)
 unknown_text_focus = "block"
 interrupt_on_external_input = false

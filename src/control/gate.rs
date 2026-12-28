@@ -27,6 +27,29 @@ pub(super) enum ActionProgress {
         is_move: bool,
         before: Box<Observation>,
     },
+    /// A look or a wait, which sends no input.
+    Looked {
+        changed: bool,
+        waited: Duration,
+    },
+}
+
+/// How often a model that is stuck may try another way before FlyDive stops.
+const MAX_STALLS: u8 = 2;
+
+/// How many times in a row a request got stuck. An action that works resets it.
+#[derive(Default)]
+pub(super) struct StallGuard {
+    stalls: u8,
+}
+
+impl StallGuard {
+    /// Whether the model may try another way instead of stopping here.
+    pub fn retry(&mut self) -> bool {
+        let retry = self.stalls < MAX_STALLS;
+        self.stalls = self.stalls.saturating_add(1);
+        retry
+    }
 }
 
 impl ProgressGuard {
@@ -66,6 +89,13 @@ impl ProgressGuard {
             ActionProgress::Compared(value) => value,
             ActionProgress::AwaitingCapture { is_move, before } => {
                 self.pending = Some((is_move, *before));
+                return false;
+            }
+            // The effect of an earlier action can take a moment to show.
+            ActionProgress::Looked { changed, .. } => {
+                if changed {
+                    self.ineffective = 0;
+                }
                 return false;
             }
         };
@@ -809,9 +839,11 @@ pub(super) fn effect(update: &Update) -> Effect {
             | Action::Label { .. }
             | Action::Clear => Effect::ReadOnly,
         },
-        Update::Begin(_) | Update::Delta(_) | Update::Cancelled(_) | Update::SceneDelta { .. } => {
-            Effect::ReadOnly
-        }
+        Update::Begin(_)
+        | Update::Delta(_)
+        | Update::Cancelled(_)
+        | Update::SceneDelta { .. }
+        | Update::TaskList(_) => Effect::ReadOnly,
     }
 }
 

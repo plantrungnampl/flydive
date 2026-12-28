@@ -310,6 +310,9 @@ impl StillExportNotice {
 pub enum Update {
     #[serde(skip)]
     StillExport,
+    /// The Brain's own list for a long request. Never touches the desktop.
+    #[serde(skip)]
+    TaskList(crate::context::TaskList),
     Begin(Kind),
     Delta(Fragment),
     Ready(Action),
@@ -330,6 +333,7 @@ impl std::fmt::Debug for Update {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Self::StillExport { .. } => "Update::StillExport",
+            Self::TaskList { .. } => "Update::TaskList",
             Self::Begin { .. } => "Update::Begin",
             Self::Delta { .. } => "Update::Delta",
             Self::Ready { .. } => "Update::Ready",
@@ -860,6 +864,9 @@ pub(crate) fn is_false(value: &bool) -> bool {
 pub struct ControlConfig {
     pub max_hold_ms: u16,
     pub auto_resume_secs: u16,
+    /// Ends a command even while it makes progress. Also how long a card for
+    /// one of its steps may wait for the user.
+    pub max_task: Duration,
     pub policy: crate::config::PolicySettings,
     pub privacy: crate::config::PrivacySettings,
     pub session_events: crate::config::SessionEventSettings,
@@ -919,6 +926,7 @@ impl From<&crate::config::ControlSettings> for ControlConfig {
         Self {
             max_hold_ms: settings.max_hold_ms,
             auto_resume_secs: settings.auto_resume_secs,
+            max_task: Duration::from_secs(60 * u64::from(settings.max_task_minutes)),
             policy: Default::default(),
             privacy: Default::default(),
             session_events: Default::default(),
