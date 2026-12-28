@@ -169,8 +169,8 @@ Every pull request diff (including tests, build scripts, workflows, and agent in
 
 - Fork PR CI runs in `.github/workflows/ci.yml` with `contents: read` and `persist-credentials: false`, with zero signing or release credentials.
 - No `pull_request_target` workflow exists. Scheduled triage (`pr-gate.yml`, `stale.yml`) performs API-only operations without checking out PR code.
-- Windows release signing is isolated to its dedicated job inside `.github/workflows/release.yml`, separate from build jobs and publication.
-- Workflow supply-chain hardening: all 11 tag-based GitHub Actions across the five workflow files are pinned to immutable 40-character commit SHAs (`dtolnay/rust-toolchain@stable` continues tracking upstream Rust stable patches), and `pages.yml` scopes `pages: write` and `id-token: write` strictly to its `deploy` job.
+- `.github/workflows/release.yml` uses no signing credentials. Only its two publish jobs have `contents: write`, and they run only for a pushed `v*` tag. They upload archives that separate build jobs made with `contents: read`.
+- Workflow supply-chain hardening: all 10 tag-based GitHub Actions across the six workflow files are pinned to immutable 40-character commit SHAs (`dtolnay/rust-toolchain@stable` continues tracking upstream Rust stable patches), and `pages.yml` scopes `pages: write` and `id-token: write` strictly to its `deploy` job.
 
 ## Official distribution channels, code signing, and audit status
 
@@ -178,7 +178,7 @@ Official FlyDive binaries, install scripts, and `SHA256SUMS` are published only 
 
 ### Current signing and audit status
 
-- **Windows code signing**: FlyDive builds are not signed. `.github/workflows/release.yml` still carries the SignPath settings of the DeskDive project, which FlyDive cannot use; replace or remove them before the first release. Verify Windows builds via `SHA256SUMS`.
+- **Windows code signing**: FlyDive builds are not signed, so SmartScreen may warn about them. Verify Windows builds via `SHA256SUMS`.
 - **macOS code signing**: macOS binaries are currently unsigned and not notarized. Clear quarantine with `xattr -d com.apple.quarantine` after verifying `SHA256SUMS`, or build from source.
 - **Third-party security audit**: FlyDive has not yet completed a paid independent third-party penetration test. All source code, dependency lockfiles, threat-model documentation, and regression suites are open for public audit.
 
