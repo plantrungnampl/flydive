@@ -686,6 +686,21 @@ pub(super) fn risky_item(item: &crate::desktop::MenuItem) -> bool {
     item.name.is_empty() || destructive(&item.name) || closes(&item.name)
 }
 
+/// The risky menu item that this key chooses, for the card: "Press u" does not
+/// say what the user is asked to approve.
+pub(super) fn chosen_item<'a>(update: &Update, dialog: &'a FocusedDialog) -> Option<&'a str> {
+    let Update::Ready(Action::Key { .. }) = update else {
+        return None;
+    };
+    let key = typed(update)?.0.chars().flat_map(char::to_lowercase).next();
+    dialog
+        .menu
+        .iter()
+        .find(|item| item.key.is_some() && item.key == key && risky_item(item))
+        .map(|item| item.name.as_str())
+        .filter(|name| !name.is_empty())
+}
+
 /// A letter chooses a menu item by its access key. After more than one, a
 /// submenu can be open that nobody has looked at.
 fn menu_accepts(text: &str, menu: &[crate::desktop::MenuItem]) -> bool {

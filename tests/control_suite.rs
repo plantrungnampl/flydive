@@ -10741,6 +10741,9 @@ async fn each_step_of_a_block_sees_the_menu_that_the_step_before_opened() {
     .await
     .unwrap();
     assert_eq!(io.applied.lock().unwrap().len(), 1);
+    // The card names the item and not only the key.
+    let details = io.last_review().details;
+    assert_eq!(details.target.as_deref(), Some("Shut down"));
 }
 
 /// Edge closed every tab of the user from its tab menu, without a card.

@@ -300,11 +300,16 @@ impl SafetyAdmission {
             // One after the other: the program must answer the password check
             // within its short limit, and a second lookup would slow it down.
             work.entry = Some(work.wait(work.desktop.text_entry_evidence()).await?);
-            accepts_loss = gate::typed(update).is_some()
-                && work
-                    .dialog()
-                    .await?
-                    .is_some_and(|dialog| gate::typing_accepts(update, &dialog));
+            if gate::typed(update).is_some()
+                && let Some(dialog) = work.dialog().await?
+            {
+                accepts_loss = gate::typing_accepts(update, &dialog);
+                if let (Some(attempt), Some(name)) =
+                    (&work.attempt, gate::chosen_item(update, &dialog))
+                {
+                    let _ = attempt.control.set(name.to_owned());
+                }
+            }
         } else if let Some(name) = gate::clicked_name(update) {
             accepts_loss = work.answer_loses(name).await?;
         }
