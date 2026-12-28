@@ -1589,7 +1589,7 @@ fn failed_actions_are_explained_without_their_content() {
         let expected = [
             ("text", "desktop_error"),
             ("click", "not_confirmed"),
-            ("semantic_action", "invalid_request"),
+            ("semantic_action", "unsupported"),
             ("key", "press_unconfirmed"),
             ("click", "stale_observation"),
         ]
