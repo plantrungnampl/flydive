@@ -22,7 +22,8 @@ use crate::{
         FocusedDialog, FocusedInput, LABEL_CLOSES, LABEL_TAB, MenuItem, Rect, SemanticSnapshot,
         WindowIdentity,
         semantic::{
-            FOCUS_TIMEOUT, SemanticNode, SemanticProvider, SnapshotBuilder, SnapshotLimits,
+            ENTRY_TIMEOUT, FOCUS_TIMEOUT, SemanticNode, SemanticProvider, SnapshotBuilder,
+            SnapshotLimits,
         },
     },
     subprocess::{
@@ -143,7 +144,7 @@ impl Client {
     async fn exchange(&self, mut query: Query) -> Result<(u64, Reply), HelperError> {
         let started = Instant::now();
         let (kind, timeout) = match &query {
-            Query::FocusedEntry => (HelperKind::SemanticEntry, STATELESS_TIMEOUT),
+            Query::FocusedEntry => (HelperKind::SemanticEntry, ENTRY_TIMEOUT),
             // A slow helper start may take longer. Neither holds back a password check.
             Query::FocusedInput | Query::FocusedDialog | Query::LabelAt(..) => {
                 (HelperKind::SemanticEntry, 2 * STATELESS_TIMEOUT)
@@ -399,7 +400,7 @@ mod native {
             };
         let sampled = started.elapsed().as_micros() as u64;
         let reply = match request {
-            Query::FocusedEntry => focused_entry(&uia),
+            Query::FocusedEntry => settled(|| focused_entry(&uia)),
             Query::FocusedInput => focused_input(&uia),
             Query::FocusKind => focus_kind(&uia),
             Query::FocusedDialog => dialog_or_menu(&uia),
@@ -528,26 +529,53 @@ mod native {
         )))
     }
 
+    /// Ask again while the focus moves. A browser builds its accessibility tree
+    /// on the first question, and until then nothing in it has the focus.
+    fn settled<T>(mut look: impl FnMut() -> Result<T, EntryReason>) -> Result<T, EntryReason> {
+        const COLD: Duration = Duration::from_millis(800);
+        let started = Instant::now();
+        loop {
+            match look() {
+                Err(
+                    EntryReason::FocusChanged
+                    | EntryReason::NoKeyboardFocus
+                    | EntryReason::OtherProgram,
+                ) if started.elapsed() < COLD => {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                result => return result,
+            }
+        }
+    }
+
+    #[test]
+    fn a_moving_focus_is_asked_again_and_nothing_else_is() {
+        let mut answers = vec![
+            Ok(1),
+            Err(EntryReason::OtherProgram),
+            Err(EntryReason::NoKeyboardFocus),
+            Err(EntryReason::FocusChanged),
+        ];
+        assert_eq!(settled(|| answers.pop().unwrap()), Ok(1));
+        let mut asked = 0;
+        let refused: Result<(), _> = settled(|| {
+            asked += 1;
+            Err(EntryReason::Unsupported)
+        });
+        assert_eq!((refused, asked), (Err(EntryReason::Unsupported), 1));
+        let moving: Result<(), _> = settled(|| Err(EntryReason::FocusChanged));
+        assert_eq!(moving, Err(EntryReason::FocusChanged));
+    }
+
     /// Reads the focus twice: a click just before can still be moving it.
     fn focus_kind(uia: &IUIAutomation) -> Result<Reply, EntryReason> {
         const AGAIN: Duration = Duration::from_millis(200);
-        /// A browser builds its accessibility tree on the first question, and
-        /// until then nothing in it has the focus.
-        const COLD: Duration = Duration::from_millis(800);
-        let started = Instant::now();
         let (_, window) = win32::foreground_identity().ok_or(EntryReason::NoValue)?;
         let look = || {
             let focus = unsafe { uia.GetFocusedElement() }.map_err(reason)?;
             kind_of_focus(uia, &focus, &window).map(|kind| (focus, kind))
         };
-        let (focus, kind) = loop {
-            match look() {
-                Err(EntryReason::FocusChanged) if started.elapsed() < COLD => {
-                    std::thread::sleep(AGAIN / 4);
-                }
-                result => break result?,
-            }
-        };
+        let (focus, kind) = settled(look)?;
         if kind != FocusKind::Page {
             return Ok(Reply::Focus(kind));
         }
@@ -1107,11 +1135,13 @@ mod native {
         let protected = boolean(uia, &focus, UIA_IsPasswordPropertyId, || true)?;
         // Retain a positive finding even if subsequent focus checks would fail.
         if !protected {
-            if !boolean(uia, &focus, UIA_HasKeyboardFocusPropertyId, || true)?
-                || Some(unsafe { focus.CurrentProcessId() }.map_err(reason)? as u32)
-                    != window.process_id
+            if !boolean(uia, &focus, UIA_HasKeyboardFocusPropertyId, || true)? {
+                return Err(EntryReason::NoKeyboardFocus);
+            }
+            if Some(unsafe { focus.CurrentProcessId() }.map_err(reason)? as u32)
+                != window.process_id
             {
-                return Err(EntryReason::FocusChanged);
+                return Err(EntryReason::OtherProgram);
             }
             let current = unsafe { uia.GetFocusedElement() }.map_err(reason)?;
             if !unsafe { uia.CompareElements(&focus, &current) }
@@ -1264,6 +1294,8 @@ mod tests {
             EntryReason::QueryFailed,
             EntryReason::Timeout,
             EntryReason::FocusChanged,
+            EntryReason::NoKeyboardFocus,
+            EntryReason::OtherProgram,
         ] {
             let result = Reply::Unavailable(reason).into_entry(17).unwrap();
             assert_eq!(result.sample.state, EntryState::Unavailable);

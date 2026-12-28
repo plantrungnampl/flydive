@@ -470,7 +470,18 @@ impl Driver for Win32Desktop {
             {
                 TextEntryEvidence::Clear.sampled_in(entry.window)
             }
-            _ => TextEntryEvidence::Unavailable,
+            unclear => {
+                // Fixed codes only, never the window or the field.
+                let reason = match &unclear {
+                    Ok(entry) => entry
+                        .sample
+                        .reason
+                        .map_or("window_changed".into(), |reason| format!("{reason:?}")),
+                    Err(error) => error.to_string(),
+                };
+                tracing::warn!(target: "flydive::control", reason, "entry_unavailable");
+                TextEntryEvidence::Unavailable
+            }
         })
     }
 

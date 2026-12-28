@@ -62,6 +62,10 @@ pub enum EntryReason {
     QueryFailed,
     NoValue,
     FocusChanged,
+    /// The focused element says that it does not have the keyboard focus.
+    NoKeyboardFocus,
+    /// The focused element belongs to another program than the front window.
+    OtherProgram,
     Excluded,
 }
 
@@ -125,6 +129,11 @@ pub struct SnapshotLimits {
 /// A browser answers slowly while it builds its accessibility tree, and the
 /// focus is read twice. When the time is up, the user is asked.
 pub const FOCUS_TIMEOUT: Duration = Duration::from_millis(1500);
+
+/// Text goes out only after this check, so a slow answer must not read as a
+/// refusal. Windows starts a process for it, and a virus scanner can hold that
+/// back for more than a second.
+pub const ENTRY_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// Adapters must yield during native calls, use independent workers for the
 /// two methods and apply protection before returning flat snapshot nodes.
@@ -444,7 +453,7 @@ impl SemanticProvider for SemanticCoordinator {
     fn focused_entry(&self) -> BoxFuture<'_, Result<EntryEvidence, DesktopError>> {
         Box::pin(
             self.entry
-                .run(STATELESS_TIMEOUT, || self.provider.focused_entry()),
+                .run(ENTRY_TIMEOUT, || self.provider.focused_entry()),
         )
     }
 
@@ -686,6 +695,36 @@ mod tests {
         tokio::time::advance(STATELESS_TIMEOUT).await;
         assert!(coordinator.snapshot(BINDING, 8, &[], LIMITS).await.is_err());
         assert_eq!(provider.calls.load(Ordering::Relaxed), 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_slow_password_check_is_answered_and_a_stalled_one_is_refused() {
+        struct Slow(Duration);
+        impl SemanticProvider for Slow {
+            fn snapshot<'a>(
+                &'a self,
+                _: SurfaceBindingRef,
+                _: u64,
+                _: &'a [String],
+                _: SnapshotLimits,
+            ) -> BoxFuture<'a, Result<SemanticSnapshot, DesktopError>> {
+                Box::pin(std::future::pending())
+            }
+            fn focused_entry(&self) -> BoxFuture<'_, Result<EntryEvidence, DesktopError>> {
+                Box::pin(async {
+                    tokio::time::sleep(self.0).await;
+                    Provider::default().focused_entry().await
+                })
+            }
+        }
+        // Measured on a PC whose virus scanner checks every new process.
+        let slow = SemanticCoordinator::new(Arc::new(Slow(Duration::from_millis(1500))));
+        assert_eq!(
+            slow.focused_entry().await.unwrap().sample.state,
+            EntryState::Protected
+        );
+        let stalled = SemanticCoordinator::new(Arc::new(Slow(Duration::from_secs(60))));
+        assert!(stalled.focused_entry().await.is_err());
     }
 
     #[tokio::test(start_paused = true)]
