@@ -294,7 +294,7 @@ async fn launch(
             linux_desktop(command, &app.control)?
         };
         #[cfg(not(target_os = "linux"))]
-        let native = desktop::platform_desktop()?;
+        let native = desktop::platform_desktop_with_settings(&app.control)?;
         native
     };
     desktop.configure_exclusions(&app.privacy.excluded_apps)?;
