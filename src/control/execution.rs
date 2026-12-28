@@ -509,6 +509,13 @@ impl Work {
                 .await?
             {
                 CheckResult::Changed => return Err(a.refuse(RefusalCode::StaleTarget)),
+                // Opening an app or a page lands in no window. With no active
+                // window it is the only way on, unless Windows itself asks.
+                CheckResult::Unavailable
+                    if matches!(
+                        live.action,
+                        PolicyAction::Native(ResolvedStep::LaunchApp(_) | ResolvedStep::OpenUrl(_))
+                    ) && self.desktop.system_prompt() == Some(false) => {}
                 CheckResult::Unavailable => return Err(a.refuse(RefusalCode::PreflightUnavailable)),
                 CheckResult::Desktop => return Err(a.refuse(RefusalCode::OutsideWindow)),
                 CheckResult::Matched => {}

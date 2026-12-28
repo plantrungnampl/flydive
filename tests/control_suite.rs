@@ -3697,6 +3697,37 @@ async fn an_opened_address_gets_time_to_appear_before_the_screenshot() {
     control.stop().await.unwrap();
 }
 
+/// With no active window nothing can be checked. Every step was refused then,
+/// and FlyDive could not get out by itself.
+#[cfg(windows)]
+#[tokio::test]
+async fn without_an_active_window_a_page_opens_and_other_steps_stay_refused() {
+    use flydive::desktop::CheckResult::{Changed, Unavailable};
+    let page = || semantic("open_url", "https://example.com/");
+    let key = Update::Ready(Action::Key {
+        chord: vec!["Tab".into()],
+    });
+    for (check, prompt, step, opens) in [
+        (Unavailable, false, page(), true),
+        (Unavailable, true, page(), false),
+        (Changed, false, page(), false),
+        (Unavailable, false, key, false),
+    ] {
+        let io = Arc::new(Harness::default());
+        let control = io.start().await;
+        io.preflight.lock().unwrap().push_back(check);
+        io.prompt.store(prompt, Ordering::Relaxed);
+        let result = submit(&control, step).await;
+        assert_eq!(
+            matches!(result, Ok(ResultMsg::Verified(_))),
+            opens,
+            "{check:?} {prompt} {result:?}"
+        );
+        assert!(io.applied.lock().unwrap().is_empty());
+        control.stop().await.unwrap();
+    }
+}
+
 /// A verifier that never confirms, and can make the following captures fail.
 struct Unsure(Arc<Harness>, bool);
 
