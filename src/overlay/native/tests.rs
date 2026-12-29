@@ -465,6 +465,40 @@ fn scene_origin_is_independent_of_workspace_origin() {
     );
 }
 
+/// The line of a box runs along the edge of the pixels it names.
+#[test]
+fn a_box_is_painted_on_the_pixels_it_names() {
+    let mut s = scene(PillState::Ready);
+    s.shapes = vec![OverlayShape::Box {
+        bounds: Rect {
+            x: SCREEN.x + 60,
+            y: 80,
+            width: 100,
+            height: 40,
+        },
+    }];
+    let image = Renderer::new()
+        .render(
+            &s,
+            SCREEN,
+            SCREEN,
+            &HudPresentation::None,
+            DEFAULT_TOP_OFFSET,
+        )
+        .unwrap();
+    let origin = (60, 80);
+    let painted = |x: i32, y: i32| {
+        let (x, y) = ((origin.0 + x) as u32, (origin.1 + y) as u32);
+        image.canvas.pixel(x, y).unwrap().alpha() > 0
+    };
+    for (x, y) in [(0, 20), (100, 20), (50, 0), (50, 40)] {
+        assert!(painted(x, y), "no line at {x},{y}");
+    }
+    for (x, y) in [(-12, 20), (112, 20), (50, -12), (50, 52), (50, 20)] {
+        assert!(!painted(x, y), "painted at {x},{y}");
+    }
+}
+
 #[test]
 fn safe_area_inset_shifts_only_the_pill_while_preserving_top_offset_and_canvas() {
     let mut s = scene(PillState::Running);

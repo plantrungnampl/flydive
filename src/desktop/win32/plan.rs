@@ -262,6 +262,7 @@ pub fn mouse_input(hit: &str, root: &str) -> MouseInput {
         "InputSiteWindowClass",
         "WinUIDesktopWin32WindowClass",
         "XamlExplorerHostIslandWindow",
+        "Xaml_WindowedPopupClass",
         "CASCADIA_HOSTING_WINDOW_CLASS",
     ];
     if automation.iter().any(|class| hit.starts_with(class)) {
@@ -412,9 +413,9 @@ pub fn symbol_keys(code: i16, held: impl Fn(u16) -> bool) -> Option<Vec<u16>> {
 
 /// Only publish a complete snapshot. EnumWindows can fail after calling the
 /// collector, when a partial list could make an ambiguous target look unique.
-pub fn enumerate_windows(
-    enumerate: impl FnOnce(&mut Vec<FocusCandidate>) -> i32,
-) -> Result<Vec<FocusCandidate>, DesktopError> {
+pub fn enumerate_windows<T>(
+    enumerate: impl FnOnce(&mut Vec<T>) -> i32,
+) -> Result<Vec<T>, DesktopError> {
     let mut windows = Vec::new();
     if enumerate(&mut windows) == 0 {
         return Err(DesktopError::Backend(format!(
@@ -452,15 +453,21 @@ pub fn activation_result(
     )))
 }
 
-/// A single installed application or a local executable, never a command line.
+/// A single installed application, a local executable or a page of Windows
+/// Settings, never a command line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AppTarget<'a> {
     Name(&'a str),
     Executable(&'a str),
+    Settings(&'a str),
 }
 
 pub fn app_target(input: &str) -> Result<AppTarget<'_>, DesktopError> {
-    let invalid = || DesktopError::InvalidInput("Expected an application name or .exe path".into());
+    let invalid = || {
+        DesktopError::InvalidInput(
+            "Expected an application name, an .exe path or an ms-settings: link".into(),
+        )
+    };
     let text = input.trim();
     let value = text
         .strip_prefix('"')
@@ -484,6 +491,21 @@ pub fn app_target(input: &str) -> Result<AppTarget<'_>, DesktopError> {
             .all(|part| !matches!(part, "" | "." | ".."))
     {
         return Ok(AppTarget::Name(value));
+    }
+    if let Some((scheme, page)) = value.split_once(':')
+        && scheme.eq_ignore_ascii_case("ms-settings")
+        && page
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+    {
+        return Ok(AppTarget::Settings(value));
+    }
+    // The Start menu lists it under a translated name.
+    if ["settings", "windows settings"]
+        .iter()
+        .any(|name| value.trim().eq_ignore_ascii_case(name))
+    {
+        return Ok(AppTarget::Settings("ms-settings:"));
     }
     if value.contains(['/', '\\', ':']) {
         let bytes = value.as_bytes();
@@ -563,6 +585,11 @@ pub fn executable(
         .or_else(|| registered(&exe))
 }
 
+pub(crate) const SETTINGS_EXE: &str = "SystemSettings.exe";
+/// The window that Windows draws around a packaged app, and its process.
+pub const FRAME_CLASS: &str = "ApplicationFrameWindow";
+pub const FRAME_EXE: &str = "ApplicationFrameHost.exe";
+
 /// Identify launch candidates by process, never by a page title or shared
 /// window class. A unique candidate still needs a foreground ID check.
 pub fn pick_launch_window<'a>(
@@ -572,6 +599,7 @@ pub fn pick_launch_window<'a>(
     let exe = match app_target(target)? {
         AppTarget::Executable(path) => executable_basename(path),
         AppTarget::Name(name) => executable_name(name),
+        AppTarget::Settings(_) => Some(SETTINGS_EXE.to_owned()),
     };
     let Some(exe) = exe else {
         return Ok(FocusMatch::None);
@@ -965,6 +993,19 @@ mod tests {
             app_target("org.example!App").unwrap(),
             AppTarget::Name("org.example!App")
         );
+        for page in [
+            "ms-settings:",
+            "ms-settings:printers",
+            "MS-Settings:display",
+        ] {
+            assert_eq!(app_target(page).unwrap(), AppTarget::Settings(page));
+        }
+        for name in ["Settings", "windows settings"] {
+            assert_eq!(
+                app_target(name).unwrap(),
+                AppTarget::Settings("ms-settings:")
+            );
+        }
         for invalid in [
             "",
             "-h",
@@ -976,6 +1017,10 @@ mod tests {
             r"C:\test.cmd",
             r"C:\app.exe -arg",
             r"C:\app:other.exe",
+            "ms-settings:printers?x=1",
+            "ms-settings:a b",
+            "ms-settings-other:page",
+            "search-ms:query",
         ] {
             assert!(app_target(invalid).is_err(), "{invalid:?}");
         }

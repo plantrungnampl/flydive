@@ -294,7 +294,7 @@ async fn launch(
             linux_desktop(command, &app.control)?
         };
         #[cfg(not(target_os = "linux"))]
-        let native = desktop::platform_desktop()?;
+        let native = desktop::platform_desktop_with_settings(&app.control)?;
         native
     };
     desktop.configure_exclusions(&app.privacy.excluded_apps)?;
@@ -1508,6 +1508,10 @@ fn dispatch(mut cli: Cli) -> Result<(), Error> {
         let _ = writeln!(io::stderr(), "Log file: {}", path.display());
     }
     tracing::debug!(target: "flydive::cli", "logging_started");
+    if guard.file().is_some() {
+        // A warning, so that the default level keeps it: a log file outlives a build.
+        tracing::warn!(target: "flydive::cli", build = env!("FLYDIVE_BUILD"), "flydive_started");
+    }
     #[cfg(target_os = "macos")]
     let result = if needs_appkit(&cli) {
         flydive::overlay::run_with_appkit(move || start(cli, bootstrap))?
@@ -1545,8 +1549,7 @@ fn install_logging(
             settings.max_file_bytes = 0;
         }
         Some(
-            Command::Ui
-            | Command::Daemon(DaemonCommand::Stop | DaemonCommand::Status)
+            Command::Daemon(DaemonCommand::Stop | DaemonCommand::Status)
             | Command::Session(_)
             | Command::Record { .. }
             | Command::Mcp { .. },
@@ -1558,6 +1561,7 @@ fn install_logging(
         Err(logging::InitError::Io(e))
             if stopping
                 || default_file
+                || (role == ProcessRole::Ui && overrides.file.is_none())
                 || (role != ProcessRole::Daemon && e.kind() == io::ErrorKind::AddrInUse) =>
         {
             if stopping {

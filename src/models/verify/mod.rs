@@ -131,12 +131,39 @@ pub(super) fn evaluate(check: &Check, roi: Option<Rect>) -> Verdict {
     }
 }
 
+/// Pixel changes cannot establish the identity of a menu or dialog. Let the
+/// visual verifier (when configured) or the next model turn examine the frame.
+fn expects_popup(effect: &str) -> bool {
+    let effect = effect.to_lowercase();
+    effect.split(|c: char| !c.is_alphanumeric()).any(|word| {
+        matches!(
+            word,
+            "menu" | "submenu" | "popup" | "dialog" | "dialogue" | "modal" | "dropdown" | "popover"
+        )
+    }) || [
+        "pop-up",
+        "drop-down",
+        "hộp thoại",
+        "danh sách thả xuống",
+        "cửa sổ bật lên",
+        "菜单",
+        "選單",
+        "对话框",
+        "對話方塊",
+    ]
+    .iter()
+    .any(|term| effect.contains(term))
+}
+
 fn pixel_change(check: &Check, explicit: Option<Rect>) -> Verdict {
     let Some(roi) = explicit.or(check.target_roi) else {
         return unknown();
     };
     let mut gate = FrameGate::default();
     match gate.compare_roi(&check.before, &check.after, roi) {
+        RoiComparison::MeaningfulChange if expects_popup(&check.expected_effect) => Verdict::Uncertain {
+            reason: "The target changed. Check the screenshot to see whether the requested menu or dialog appeared.".into(),
+        },
         RoiComparison::MeaningfulChange => Verdict::Confirmed {
             reason: "Region changed".into(),
         },

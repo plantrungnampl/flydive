@@ -71,7 +71,9 @@ impl GeminiLive {
     ) -> Value {
         let mut setup = json!({
             "model":self.model, "generationConfig":self.generation_config(),
-            "inputAudioTranscription":{}, "outputAudioTranscription":{}
+            "inputAudioTranscription":{}, "outputAudioTranscription":{},
+            // Without it Google ends a session with screenshots after 2 minutes.
+            "contextWindowCompression":{"slidingWindow":{}}
         });
         let parts: Vec<_> = instruction_parts(prefix, self.stable_prefix, base)
             .into_iter()
@@ -81,9 +83,18 @@ impl GeminiLive {
             setup["systemInstruction"] = json!({"parts":parts});
         }
         if let Some(tools) = tools.filter(|list| !list.is_empty()) {
-            setup["tools"] = json!([{"functionDeclarations":gemini_declarations(tools)}]);
+            setup["tools"] = json!([{"functionDeclarations":gemini_declarations(tools, self.waits_for_tools())}]);
         }
         setup
+    }
+
+    /// By default these models go on before a tool has answered. Other Live
+    /// models always wait, or refuse the setting.
+    fn waits_for_tools(&self) -> bool {
+        matches!(
+            self.model.as_str(),
+            "models/gemini-4-live" | "models/gemini-live-1" | "models/gemini-3.8-live"
+        )
     }
 
     fn generation_config(&self) -> Value {
@@ -128,9 +139,12 @@ impl Live {
     }
 }
 
-fn gemini_declarations(mut tools: Vec<Value>) -> Vec<Value> {
+fn gemini_declarations(mut tools: Vec<Value>, blocking: bool) -> Vec<Value> {
     for decl in &mut tools {
         tools::strip_additional_properties(decl);
+        if blocking {
+            decl["behavior"] = "BLOCKING".into();
+        }
     }
     tools
 }
@@ -390,6 +404,38 @@ mod tests {
     }
 
     #[test]
+    fn a_session_outlasts_two_minutes_and_known_models_wait_for_each_tool() {
+        let prefix = EpochSnapshot {
+            execution_mode: ExecutionMode::Standard,
+            anchors: Default::default(),
+            summary: String::new(),
+            memory: None,
+        };
+        for (model, behavior) in [
+            ("models/gemini-4-live", json!("BLOCKING")),
+            ("models/gemini-3.8-live-extended-thinking", Value::Null),
+        ] {
+            let wire = GeminiLive {
+                model: model.into(),
+                stable_prefix: false,
+                media_resolution: None,
+            };
+            let tools = history::declarations_for_mode(
+                MotorMode::Direct,
+                prefix.execution_mode,
+                true,
+                true,
+            );
+            let setup = wire.request(&prefix, Some(tools), None);
+            assert!(setup["contextWindowCompression"]["slidingWindow"].is_object());
+            let tools = setup["tools"][0]["functionDeclarations"]
+                .as_array()
+                .unwrap();
+            assert!(!tools.is_empty() && tools.iter().all(|t| t["behavior"] == behavior));
+        }
+    }
+
+    #[test]
     fn gemini_declarations_omit_additional_properties_across_modes() {
         fn has_additional_properties(value: &Value) -> bool {
             match value {
@@ -413,8 +459,10 @@ mod tests {
                 ExecutionMode::DryRun,
                 ExecutionMode::Guide,
             ] {
-                let decls =
-                    gemini_declarations(history::declarations_for_mode(motor, mode, true, true));
+                let decls = gemini_declarations(
+                    history::declarations_for_mode(motor, mode, true, true),
+                    false,
+                );
                 assert!(!decls.is_empty());
                 for decl in &decls {
                     assert!(

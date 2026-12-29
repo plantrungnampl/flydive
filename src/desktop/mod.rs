@@ -20,6 +20,7 @@ pub mod kwin;
 pub(crate) mod macos;
 mod path;
 pub mod preflight;
+pub(crate) mod press;
 pub mod semantic;
 pub mod viewport;
 #[cfg(all(target_os = "linux", feature = "wayland"))]
@@ -137,6 +138,14 @@ pub(crate) const BROWSER_SHORTCUTS: (&str, [&str; 2], [&str; 2]) = if cfg!(targe
     ("Ctrl", ["Alt", "Left"], ["Alt", "Right"])
 };
 
+/// The control is the X of a tab or of a main window. Its own name often only
+/// says "Close", like the X of any pop-up in a web page.
+pub const LABEL_CLOSES: &str = "close window";
+/// The point is on a tab, but not on a button in it.
+pub const LABEL_TAB: &str = "tab item";
+/// The control is a switch in Windows Settings.
+pub const LABEL_SETTING: &str = "system setting";
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TextEntryEvidence {
     Clear,
@@ -155,6 +164,16 @@ pub enum TextEntryEvidence {
 pub enum FocusKind {
     /// A web page itself: no text field, control or dialog.
     Page,
+    /// An address bar or a search box. Enter opens or looks something up.
+    Search,
+    /// The text of a document in an editor. Enter starts a new line.
+    Text,
+    /// A cell of a sheet. Enter moves on, Delete empties every selected cell.
+    Cell,
+    /// A button, link or list item whose name says nothing risky. Enter presses it.
+    Item,
+    /// The same with a risky name, or a switch of Windows Settings.
+    Risky,
     Field,
     Control,
     Dialog,
@@ -166,6 +185,11 @@ impl FocusKind {
     pub const fn code(self) -> &'static str {
         match self {
             Self::Page => "page",
+            Self::Search => "search",
+            Self::Text => "text",
+            Self::Cell => "cell",
+            Self::Item => "item",
+            Self::Risky => "risky",
             Self::Field => "field",
             Self::Control => "control",
             Self::Dialog => "dialog",
@@ -333,18 +357,46 @@ pub trait DesktopBackend: Send + Sync {
         Box::pin(async { Ok(TextEntryEvidence::Unavailable) })
     }
     /// The accessible name of the control at a physical pixel. None when it
-    /// has none, or when the platform cannot tell. Never log it.
+    /// has none, or when the platform cannot tell. Never log it. A line of its
+    /// own, `LABEL_CLOSES`, `LABEL_TAB` or `LABEL_SETTING`, says what the name does not.
     fn label_at(&self, _point: (i32, i32)) -> BoxFuture<'_, Result<Option<String>, DesktopError>> {
+        Box::pin(async { Ok(None) })
+    }
+    /// The exact place of the item that a box was drawn around, found by its
+    /// text on the screen or else under the box. True when the text matched.
+    fn element_box<'a>(
+        &'a self,
+        _drawn: Rect,
+        _name: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<Option<(Rect, bool)>, DesktopError>> {
         Box::pin(async { Ok(None) })
     }
     /// What a key press would reach now, never its name or content.
     fn focus_kind(&self) -> BoxFuture<'_, Result<FocusKind, DesktopError>> {
         Box::pin(async { Ok(FocusKind::Unknown) })
     }
-    /// The dialog that has the keyboard focus. None when there is none, or when
-    /// the platform cannot tell. Never log it.
+    /// The dialog that has the keyboard focus, and any open menu. None when
+    /// there is neither, or when the platform cannot tell. Never log it.
     fn focused_dialog(&self) -> BoxFuture<'_, Result<Option<FocusedDialog>, DesktopError>> {
         Box::pin(async { Ok(None) })
+    }
+    /// Whether a window is still shown where a screenshot found it. None when
+    /// the platform cannot tell.
+    fn window_stayed(&self, _window: &WindowInfo) -> Option<bool> {
+        None
+    }
+    /// The Run box, when it is the foreground window, or when its OK button is
+    /// at the physical pixel. None as well when the platform has none.
+    fn run_box(&self, _press: Option<(i32, i32)>) -> Option<RunBox> {
+        None
+    }
+    /// A dialog containing the hit control can differ from keyboard focus.
+    /// Backends without hit-based accessibility retain their focus fallback.
+    fn dialog_at(
+        &self,
+        _point: (i32, i32),
+    ) -> BoxFuture<'_, Result<Option<FocusedDialog>, DesktopError>> {
+        self.focused_dialog()
     }
     /// Where the focused text field is, never what it holds. None when unknown.
     fn focused_input(&self) -> BoxFuture<'_, Option<FocusedInput>> {
@@ -391,6 +443,25 @@ pub trait DesktopBackend: Send + Sync {
     fn focus_window_by_id(&self, _id: &str) -> BoxFuture<'_, Result<bool, DesktopError>> {
         Box::pin(async { Ok(false) })
     }
+    /// Every top-level window, also hidden and untitled ones. None when the
+    /// backend cannot tell.
+    fn window_identities(
+        &self,
+    ) -> BoxFuture<'_, Result<Option<Vec<WindowIdentity>>, DesktopError>> {
+        Box::pin(async { Ok(None) })
+    }
+    /// Ask exactly this window to close, as its X button does. It may refuse or
+    /// ask the user something. False when the window no longer exists.
+    fn close_window<'a>(
+        &'a self,
+        _window: &'a WindowIdentity,
+    ) -> BoxFuture<'a, Result<bool, DesktopError>> {
+        Box::pin(async {
+            Err(DesktopError::Unavailable(
+                "Closing windows unavailable".into(),
+            ))
+        })
+    }
     /// The caller validates HTTP(S). Keep the full URL intact and recheck
     /// cancellation on the STA worker immediately before ShellExecuteExW.
     /// Cancellation across the OS call must return Uncertain.
@@ -416,7 +487,7 @@ pub struct CaptureRequest {
 }
 
 /// It has no `Debug`, because it holds text from the screen.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FocusedDialog {
     /// What the dialog says, without the content of its text fields.
     pub text: String,
@@ -424,6 +495,26 @@ pub struct FocusedDialog {
     pub focus: Option<String>,
     /// A text field has the focus, so letters are only typed into it.
     pub field: bool,
+    /// The items of the open menus, which take the keys before any window does.
+    pub menu: Vec<MenuItem>,
+}
+
+/// The Run box of Windows. It has no `Debug`, because it holds text from the
+/// screen. Never log it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct RunBox {
+    /// What it would run. Empty when that cannot be read.
+    pub command: String,
+    /// Its text box has the keyboard, so letters are only typed into it.
+    pub field: bool,
+}
+
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MenuItem {
+    /// Empty when a menu is open but cannot be read.
+    pub name: String,
+    /// The letter that chooses it, in lower case. None when unknown.
+    pub key: Option<char>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -55,8 +55,10 @@ pub(super) struct Work {
     pub topology: u64,
     pub semantic: Option<Arc<SemanticBinding>>,
     pub policy: Arc<execution::Policy>,
+    pub opened: Arc<std::sync::Mutex<opened::OpenedWindows>>,
     pub pacing: ActionPacing,
     pub post_action: PostAction,
+    pub watch_popup: bool,
     pub entry: Option<TextEntryEvidence>,
     pub desktop: Arc<dyn DesktopBackend>,
     pub verify: Arc<dyn Verify>,
@@ -121,12 +123,26 @@ impl Work {
         Ok((center, bounds))
     }
 
+    pub(super) fn check_press_source(
+        source: &Observation,
+        current: &Observation,
+        point: (i32, i32),
+    ) -> Result<(), RefusalCode> {
+        use crate::desktop::CheckResult;
+        match crate::desktop::press::check(source, current, point) {
+            CheckResult::Matched => Ok(()),
+            CheckResult::Changed | CheckResult::Desktop => Err(RefusalCode::StaleTarget),
+            CheckResult::Unavailable => Err(RefusalCode::PreflightUnavailable),
+        }
+    }
+
     /// Re-sample off the input loop, before policy and again after confirmation.
-    /// The press edge still uses only the ordinary lightweight native preflight.
+    /// The actual press still checks native geometry and local screen evidence.
     pub(super) async fn check_nodes(
         &self,
         update: &Update,
         frame: &Observation,
+        source: Option<&Observation>,
     ) -> Result<bool, RefusalCode> {
         use RefusalCode::{ProtectedEntry, StaleContext, StaleTarget};
         let binding = self.semantic.as_ref().ok_or(StaleContext)?;
@@ -144,6 +160,7 @@ impl Work {
         {
             return Err(StaleTarget);
         }
+        let mut review = false;
         for id in update.node_ids() {
             let (center, bounds) = self.node_location(id, frame.bounds)?;
             let visible = window.visible_frame_bounds.unwrap_or(window.outer_bounds);
@@ -161,6 +178,7 @@ impl Work {
             {
                 return Err(StaleTarget);
             }
+            review |= self.runs(update, Some(point)) == Some(true);
         }
         let live = self
             .wait(binding.source.snapshot())
@@ -169,7 +187,6 @@ impl Work {
         if live.sampled_mono_us < sample.sampled_mono_us || live.window != sample.window {
             return Err(StaleTarget);
         }
-        let mut review = false;
         for id in update.node_ids() {
             let node = live
                 .nodes
@@ -182,26 +199,107 @@ impl Work {
             if !sample.nodes.contains(node) {
                 return Err(StaleTarget);
             }
-            let name = node.name.as_deref();
-            review |= name.is_some_and(gate::destructive)
-                || (name.is_some_and(gate::accepts)
-                    && self
-                        .loss_dialog()
-                        .await
-                        .map_err(|_| StaleContext)?
-                        .is_some());
+            let (center, _) = self.node_location(id, frame.bounds)?;
+            let point = center.to_pixel(frame.bounds).map_err(|_| StaleTarget)?;
+            // A dialog can cover a button without removing it from the
+            // accessibility tree or changing its identity and bounds.
+            if matches!(
+                update,
+                Update::Ready(Action::Click { .. } | Action::Drag { .. })
+            ) {
+                if let Some(source) = source {
+                    Self::check_press_source(source, frame, point)?;
+                }
+                if let Ok(Some(label)) = self.wait(self.desktop.label_at(point)).await {
+                    if gate::conflicting_hit(node.name.as_deref(), &label) {
+                        return Err(StaleTarget);
+                    }
+                    review |= gate::changes_setting(&label)
+                        || (matches!(
+                            update,
+                            Update::Ready(Action::Click {
+                                button: MouseButton::Middle,
+                                ..
+                            })
+                        ) && gate::on_tab(&label));
+                }
+            }
+            review |= self
+                .review_button(node.name.as_deref(), Some(point))
+                .await
+                .map_err(|_| StaleContext)?;
         }
         Ok(review)
     }
 
-    /// The dialog in front, if it asks whether to delete or discard something.
-    /// A failed lookup changes nothing. Never log what it says.
-    pub(super) async fn loss_dialog(&self) -> Result<Option<FocusedDialog>, ControlError> {
+    /// Keep a failed accessibility query distinct from a successful lookup
+    /// with no dialog. Only the latter can clear an unknown icon for a click.
+    pub(super) async fn review_button(
+        &self,
+        label: Option<&str>,
+        point: Option<(i32, i32)>,
+    ) -> Result<bool, ControlError> {
+        let label = label.unwrap_or_default();
+        if gate::destructive(label) || gate::closes(label) || gate::changes_setting(label) {
+            return Ok(true);
+        }
+        if self.binding.kind != crate::surface::SurfaceKind::Native {
+            return Ok(false);
+        }
+        match self.probe_dialog(point).await {
+            Ok(Some(dialog)) => Ok(gate::answer_loses(label, &dialog)),
+            // A bare Yes or OK does not identify what it will accept.
+            // The Run box has a separate check tied to its exact command.
+            Ok(None) => {
+                Ok(gate::accepts(label)
+                    && (point.is_some() || self.desktop.run_box(None).is_none()))
+            }
+            Err(ControlError::Desktop(DesktopError::Cancelled)) => {
+                Err(DesktopError::Cancelled.into())
+            }
+            Err(ControlError::Desktop(_)) => {
+                tracing::info!(target: "flydive::control", "dialog_unknown");
+                Ok(true)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Whether to ask before this step runs what the Run box holds. None when it
+    /// runs nothing. The card and the last check read the same command.
+    pub(super) fn runs(&self, update: &Update, press: Option<(i32, i32)>) -> Option<bool> {
+        if self.binding.kind != crate::surface::SurfaceKind::Native {
+            return None;
+        }
+        let open = self.desktop.run_box(press)?;
+        let types = press.is_none() && gate::typed(update).is_some();
+        if types && open.field {
+            return None;
+        }
+        let asks = !gate::routine_run(update, &open.command);
+        if let Some(attempt) = &self.attempt {
+            let _ = attempt.run.set((press, open.command));
+        }
+        Some(asks)
+    }
+
+    async fn probe_dialog(
+        &self,
+        point: Option<(i32, i32)>,
+    ) -> Result<Option<FocusedDialog>, ControlError> {
+        let probe = match point {
+            Some(point) => self.desktop.dialog_at(point),
+            None => self.desktop.focused_dialog(),
+        };
+        self.wait(probe).await
+    }
+
+    /// Advisory keyboard context. Clicks use the stricter review above.
+    pub(super) async fn dialog(&self) -> Result<Option<FocusedDialog>, ControlError> {
         if self.binding.kind != crate::surface::SurfaceKind::Native {
             return Ok(None);
         }
-        match self.wait(self.desktop.focused_dialog()).await {
-            Ok(dialog) => Ok(dialog.filter(|dialog| gate::loses(&dialog.text))),
+        match self.probe_dialog(None).await {
             Err(ControlError::Desktop(DesktopError::Cancelled)) => {
                 Err(DesktopError::Cancelled.into())
             }
@@ -209,7 +307,7 @@ impl Work {
                 tracing::info!(target: "flydive::control", "dialog_unknown");
                 Ok(None)
             }
-            Err(error) => Err(error),
+            other => other,
         }
     }
 
@@ -347,13 +445,53 @@ impl Work {
 
     // A failed refresh after an input cannot leave its original frame current.
     pub async fn after(&mut self, receipt: Receipt) -> Result<Observation, ResultMsg> {
-        self.last = None;
-        self.capture(self.capture_request.clone())
-            .await
+        let before = self.last.take();
+        let mut tries = if before
+            .as_ref()
+            .is_some_and(|frame| frame.active_window.is_some())
+        {
+            3
+        } else {
+            0
+        };
+        let mut watch = std::mem::take(&mut self.watch_popup)
+            .then_some(before)
+            .flatten();
+        loop {
+            let capture = self.capture_request.clone();
+            let frame = if let Some(before) = watch.take() {
+                let until = (receipt.completed_at + Duration::from_millis(450)).min(
+                    self.ctx
+                        .deadline
+                        .checked_sub(Duration::from_millis(100))
+                        .unwrap_or(self.ctx.deadline),
+                );
+                <dyn DesktopBackend>::with_popup_watch(
+                    before,
+                    self.pointed,
+                    until,
+                    self.capture(capture),
+                )
+                .await
+            } else {
+                self.capture(capture).await
+            }
             .map_err(|err| ResultMsg::AppliedUnverified {
                 receipt,
                 reason: format!("Action executed. Capture failed: {err}"),
-            })
+            })?;
+            // While Windows changes the window in front there is none for a
+            // moment. Later steps cannot be checked against such a screenshot.
+            if frame.active_window.is_some()
+                || tries == 0
+                || native::pause(self, native::POLL).await.is_err()
+            {
+                return Ok(frame);
+            }
+            // Do not reuse an intermediate frame if the next capture fails.
+            self.last = None;
+            tries -= 1;
+        }
     }
 
     /// A step refused because the screen changed must not leave the model with
@@ -371,9 +509,11 @@ impl Work {
                     | RefusalCode::PreflightUnavailable
                     | RefusalCode::OutsideWindow
             )
-        ) && self.capture(self.capture_request.clone()).await.is_err()
-        {
-            tracing::warn!(target: "flydive::control", "refresh_after_refusal_failed");
+        ) {
+            self.last = None;
+            if self.capture(self.capture_request.clone()).await.is_err() {
+                tracing::warn!(target: "flydive::control", "refresh_after_refusal_failed");
+            }
         }
     }
 
@@ -492,6 +632,7 @@ impl Work {
         let result = if let Some(pin) = pin {
             self.wait(<dyn DesktopBackend>::with_target(
                 pin,
+                frame,
                 deadline,
                 sent.clone(),
                 action,
@@ -599,6 +740,7 @@ impl Work {
                     }
                     "launch_app" => ResolvedStep::LaunchApp(target.clone()),
                     "focus_window" => ResolvedStep::FocusWindow(target.clone()),
+                    "close_window" => native::window_to_close(self, target).await?,
                     "clipboard_paste" if target.is_empty() => ResolvedStep::Key {
                         chord: self.desktop.paste_chord(),
                     },
@@ -612,7 +754,7 @@ impl Work {
                     },
                     _ => {
                         return Err(ControlError::InvalidRequest(
-                            "Unsupported semantic action".into(),
+                            super::UNSUPPORTED_INTENT.into(),
                         ));
                     }
                 }
@@ -835,6 +977,13 @@ impl Work {
         telemetry::scope_motion(self.execute_inner(update, instant, pin, before_out)).await
     }
 
+    /// What a launch brought up, for the model. Never log it: a window title
+    /// can be private.
+    async fn opened_note(&self, before: &Option<opened::Before>) -> Option<String> {
+        let front = self.last.as_ref()?.active_window.as_ref();
+        Some(native::describe_new_windows(self, before.as_ref()?, front).await)
+    }
+
     async fn before_native(
         &self,
         frame: &Observation,
@@ -910,7 +1059,7 @@ impl Work {
             })
         ) {
             let frame = self.capture(self.capture_request.clone()).await?;
-            if let Err(code) = self.check_nodes(&update, &frame).await {
+            if let Err(code) = self.check_nodes(&update, &frame, None).await {
                 return Ok(ResultMsg::Failed(code.label().into()));
             }
         }
@@ -970,8 +1119,30 @@ impl Work {
         let started_at = Instant::now();
         let mut predicate = None;
         let mut resolved_window_id: Option<String> = None;
+        let mut windows_before = None;
         let mut grounded = false;
         let mut effect = String::new();
+        let opens = cfg!(windows)
+            && !instant
+            && self.post_action != PostAction::ClientManaged
+            && before.active_window.is_some()
+            && matches!(&update, Update::Ready(Action::Key { chord }) if opens_window(chord));
+        self.watch_popup = match &update {
+            Update::Ready(Action::Click { .. } | Action::Move { .. }) => true,
+            Update::Ready(Action::Key { chord }) => {
+                chord.iter().any(|key| {
+                    matches!(
+                        key.to_ascii_lowercase().as_str(),
+                        "menu" | "apps" | "contextmenu" | "f10" | "win" | "super"
+                    )
+                }) || (chord.iter().any(|key| key.eq_ignore_ascii_case("alt"))
+                    && chord.iter().any(|key| key.eq_ignore_ascii_case("down")))
+            }
+            Update::SemanticAction { intent, .. } => {
+                intent.eq_ignore_ascii_case("click") || gate::destructive(intent)
+            }
+            _ => false,
+        };
         let (receipt, target_roi) = match update {
             Update::SemanticAction {
                 intent,
@@ -1050,7 +1221,11 @@ impl Work {
                                 }
                                 FocusMatch::Ambiguous(matches) => {
                                     return Ok(ResultMsg::Failed(
-                                        crate::desktop::focus::format_ambiguous(&target, &matches),
+                                        crate::desktop::focus::format_ambiguous(
+                                            "focus_window",
+                                            &target,
+                                            &matches,
+                                        ),
                                     ));
                                 }
                                 FocusMatch::None => {
@@ -1100,6 +1275,7 @@ impl Work {
                             }
                             _ => &target,
                         };
+                        windows_before = native::windows_before(self).await;
                         self.before_native(&before, None, None).await?;
                         let dispatch = native::dispatch(self, name, resolved_target).await?;
                         self.attempt.as_ref().unwrap().mark(id, dispatch);
@@ -1125,13 +1301,23 @@ impl Work {
                                 cap.source == InterventionSource::Win32LowLevelHook
                             });
                         if name == "launch_app" && win32 {
+                            // Looking too early would find only an older
+                            // window of the same app.
+                            if let Some(before) = &windows_before {
+                                native::await_new_window(self, before).await;
+                            }
                             // Its shorter deadline must not cancel the whole step.
                             let ctx = self.ctx.clone();
                             self.ctx.cancellation_token = ctx.cancellation_token.child_token();
                             let result = native::reconcile_foreground(self, &target, receipt).await;
                             self.ctx = ctx;
                             let error = match result {
-                                Ok(evidence) => return Ok(ResultMsg::Verified(evidence)),
+                                Ok(mut evidence) => {
+                                    if let Some(note) = self.opened_note(&windows_before).await {
+                                        evidence.verdict = evidence.verdict.with_note(&note);
+                                    }
+                                    return Ok(ResultMsg::Verified(evidence));
+                                }
                                 Err(error) => error,
                             };
                             // The app may be on the screen anyway. Without a new
@@ -1139,14 +1325,50 @@ impl Work {
                             if self.capture(self.capture_request.clone()).await.is_err() {
                                 tracing::warn!(target: "flydive::control", "capture_after_launch_failed");
                             }
-                            return Ok(ResultMsg::AppliedUnverified {
-                                receipt,
-                                reason: format!(
-                                    "Launch dispatched. Foreground unverified: {error}"
-                                ),
-                            });
+                            let mut reason =
+                                format!("Launch dispatched. Foreground unverified: {error}");
+                            if let Some(note) = self.opened_note(&windows_before).await {
+                                reason = format!("{reason}. {note}");
+                            }
+                            return Ok(ResultMsg::AppliedUnverified { receipt, reason });
                         }
                         (receipt, None)
+                    }
+                    "close_window" => {
+                        let step = pin.or_else(|| self.attempt.as_ref()?.resolved.get());
+                        let Some(ResolvedStep::CloseWindow { window, .. }) =
+                            step.map(|pin| pin.step.clone())
+                        else {
+                            return Err(ControlError::Unavailable);
+                        };
+                        let attempt = self.attempt.clone().ok_or(ControlError::Unavailable)?;
+                        self.before_native(&before, Some(&window.id), None).await?;
+                        // Without a card, the user may have used it just now.
+                        if pin.is_none() && !self.opened.lock().unwrap().owns(&window) {
+                            attempt.mark(id, DispatchDisposition::NotDispatched);
+                            return Err(attempt.refuse(RefusalCode::StaleTarget));
+                        }
+                        if !self.wait(self.desktop.close_window(&window)).await? {
+                            attempt.mark(id, DispatchDisposition::NotDispatched);
+                            return Ok(ResultMsg::Failed("That window is no longer open".into()));
+                        }
+                        attempt.mark(id, DispatchDisposition::Dispatched);
+                        let receipt = Receipt {
+                            observation_id: id,
+                            started_at,
+                            completed_at: Instant::now(),
+                        };
+                        let verdict = native::await_closed(self, &window).await;
+                        let after = match self.after(receipt).await {
+                            Ok(frame) => frame,
+                            Err(failure) => return Ok(failure),
+                        };
+                        return Ok(ResultMsg::Verified(Evidence {
+                            observation_id: after.observation_id,
+                            verdict,
+                            elapsed: started_at.elapsed(),
+                            completed_at: Some(receipt.completed_at),
+                        }));
                     }
                     name if name == "click" || gate::destructive(name) => {
                         let query = if target.trim().is_empty() {
@@ -1162,7 +1384,7 @@ impl Work {
                         grounded = true;
                         self.drive_fresh(&mut before, goal, vec![], pin).await?
                     }
-                    _ => return Ok(ResultMsg::Failed("Unsupported semantic action".into())),
+                    _ => return Ok(ResultMsg::Failed(super::UNSUPPORTED_INTENT.into())),
                 }
             }
             Update::Ready(Action::Key { chord }) => {
@@ -1181,6 +1403,10 @@ impl Work {
             ),
             Update::Ready(action) => {
                 effect = match &action {
+                    Action::Click {
+                        button: MouseButton::Right,
+                        ..
+                    } => "The context menu opened.",
                     Action::Click { .. } => "The requested target was clicked.",
                     Action::Drag { via, .. } if !via.is_empty() => {
                         "The drag along the path took effect, for example as a drawn line."
@@ -1205,6 +1431,19 @@ impl Work {
             }
             _ => return Ok(ResultMsg::Failed("Unsupported action".into())),
         };
+        // A screenshot from before the new window would need a second look. The
+        // step still needs time for that screenshot.
+        if opens
+            && native::settle_foreground(
+                self,
+                &before,
+                SETTLE_KEY.min(self.ctx.deadline.saturating_duration_since(Instant::now()) / 2),
+            )
+            .await
+            .is_err()
+        {
+            tracing::debug!(target: "flydive::control", "settle_foreground_stopped");
+        }
         if instant || effect.is_empty() || self.post_action == PostAction::ClientManaged {
             let grounding =
                 grounded.then(|| receipt.started_at.saturating_duration_since(started_at));
@@ -1229,6 +1468,7 @@ impl Work {
         };
         let observation_id = after.observation_id;
         let arrived = arrived_app(&before, &after);
+        let opened = self.opened_note(&windows_before).await;
         let captured = Instant::now();
         let evidence = VerifyTrace {
             action: self.trace,
@@ -1278,6 +1518,10 @@ impl Work {
             Some(app) => verdict.with_note(&format!("The app in front is now {app:?}.")),
             None => verdict,
         };
+        let verdict = match opened {
+            Some(note) => verdict.with_note(&note),
+            None => verdict,
+        };
         Ok(ResultMsg::Verified(Evidence {
             observation_id,
             verdict,
@@ -1313,6 +1557,17 @@ impl VerifyTrace {
 /// window brings up.
 const SETTLE_OPEN: Duration = Duration::from_millis(1500);
 const SETTLE_CLICK: Duration = Duration::from_millis(600);
+const SETTLE_KEY: Duration = Duration::from_millis(600);
+
+/// Keys that often bring another window to the front: Enter and any shortcut
+/// with the Windows key.
+fn opens_window(chord: &[String]) -> bool {
+    chord.iter().any(|key| {
+        ["enter", "return", "win", "windows", "super", "meta", "cmd"]
+            .iter()
+            .any(|name| key.eq_ignore_ascii_case(name))
+    })
+}
 
 /// The app that came to the front between two frames. Its name is shown on the
 /// screen anyway. Titles stay out, since they can carry private content.

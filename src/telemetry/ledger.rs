@@ -1,4 +1,5 @@
 use std::{
+    collections::HashMap,
     fs,
     io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write},
     path::PathBuf,
@@ -74,7 +75,9 @@ fn valid_usage(r: &UsageRecord) -> bool {
 
 pub struct JsonlLedger {
     base_dir: PathBuf,
-    access: Mutex<()>,
+    // Serializes file access and remembers the last invalid row count
+    // per ledger so polling Live and Activity does not flood the log.
+    access: Mutex<HashMap<&'static str, usize>>,
 }
 
 impl JsonlLedger {
@@ -88,7 +91,7 @@ impl JsonlLedger {
         private_fs::create_private_dir(&base_dir)?;
         Ok(Self {
             base_dir,
-            access: Mutex::new(()),
+            access: Mutex::new(HashMap::new()),
         })
     }
 
@@ -130,7 +133,7 @@ impl JsonlLedger {
     // all-history lookup never probes every day back to the Unix epoch.
     fn read<T: DeserializeOwned>(
         &self,
-        kind: &str,
+        kind: &'static str,
         days: usize,
         validate: impl Fn(&T, &str) -> bool,
     ) -> io::Result<Vec<T>> {
@@ -145,7 +148,7 @@ impl JsonlLedger {
         let first = date(today.saturating_sub((days - 1) as u64));
         let last = date(today);
         let prefix = format!("{kind}-");
-        let _lock = self
+        let mut previous = self
             .access
             .lock()
             .map_err(|_| io::Error::other("Ledger lock poisoned"))?;
@@ -178,7 +181,9 @@ impl JsonlLedger {
                 }
             }
         }
-        if skipped > 0 {
+        let changed = previous.insert(kind, skipped) != Some(skipped);
+        drop(previous);
+        if skipped > 0 && changed {
             tracing::warn!(kind, skipped, "Skipped invalid ledger records");
         }
         Ok(rows)

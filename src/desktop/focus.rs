@@ -15,10 +15,14 @@ pub struct FocusCandidate {
 impl FocusCandidate {
     pub(super) fn excluded(&self, apps: &[String]) -> bool {
         super::semantic::app_excluded(apps, || self.app.as_deref())
-            || self
-                .class
-                .as_deref()
-                .is_some_and(|name| super::semantic::app_excluded(apps, || Some(name)))
+            || self.class.as_deref().is_some_and(|name| {
+                // `app` can name the Settings app inside the frame instead.
+                super::semantic::app_excluded(apps, || Some(name))
+                    || name == super::win32_plan::FRAME_CLASS
+                        && super::semantic::app_excluded(apps, || {
+                            Some(super::win32_plan::FRAME_EXE)
+                        })
+            })
     }
 }
 
@@ -152,7 +156,7 @@ pub fn pick_focus_window<'a>(candidates: &'a [FocusCandidate], target: &str) -> 
     FocusMatch::from_candidates(matches)
 }
 
-pub fn format_ambiguous(target: &str, matches: &[&FocusCandidate]) -> String {
+pub fn format_ambiguous(intent: &str, target: &str, matches: &[&FocusCandidate]) -> String {
     let listed: Vec<String> = matches
         .iter()
         .take(5)
@@ -164,7 +168,7 @@ pub fn format_ambiguous(target: &str, matches: &[&FocusCandidate]) -> String {
         String::new()
     };
     format!(
-        "Ambiguous focus_window target \"{target}\"; matching windows: {}{extra}. Pass a more exact window title or window ID.",
+        "Ambiguous {intent} target \"{target}\"; matching windows: {}{extra}. Pass a more exact window title or window ID.",
         listed.join(", ")
     )
 }
@@ -426,7 +430,7 @@ mod tests {
         match pick_focus_window(&identical_titles, "Untitled") {
             FocusMatch::Ambiguous(matches) => {
                 assert_eq!(matches.len(), 2);
-                let message = format_ambiguous("Untitled", &matches);
+                let message = format_ambiguous("focus_window", "Untitled", &matches);
                 assert!(message.contains("\"Untitled\" (id: 0x10)"), "{message}");
                 assert!(message.contains("\"Untitled\" (id: 0x20)"), "{message}");
             }
@@ -610,5 +614,19 @@ mod tests {
             pick_focus_window(&cyrillic, "заметки"),
             FocusMatch::Unique(&cyrillic[1])
         );
+    }
+
+    #[test]
+    fn an_exclusion_of_the_frame_or_the_settings_app_covers_its_window() {
+        let window = candidate(
+            "0x1",
+            "Settings",
+            Some("SystemSettings.exe"),
+            Some("ApplicationFrameWindow"),
+        );
+        for app in ["ApplicationFrameHost.exe", "systemsettings.exe"] {
+            assert!(window.excluded(&[app.into()]), "{app}");
+        }
+        assert!(!window.excluded(&["notes.exe".into()]));
     }
 }

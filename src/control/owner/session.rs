@@ -198,6 +198,7 @@ impl Owner {
         self.session_tag = crate::logging::session_tag();
         self.protected_input = false;
         self.context.reset();
+        *self.opened.lock().unwrap() = Default::default();
         self.replacement_summary = None;
         self.remote = external::Remote::new(
             &self.status.session_id,
@@ -613,6 +614,7 @@ impl Owner {
         self.last = None;
         self.client_observation = None;
         self.annotations = None;
+        self.marked_window = None;
         self.remote
             .transition(crate::host::ExternalTurnState::Cancelled);
         self.remote.view = None;
@@ -1265,6 +1267,18 @@ impl Owner {
             session_tag = self.session_tag.as_str(), turn = self.turn_id, "action_failed");
     }
 
+    /// Which rule asks the user. Never the step's own words.
+    pub(super) fn log_card(&self) {
+        if self.protected_input {
+            return;
+        }
+        let (action, step) = self.action.unwrap_or(("none", 0));
+        let rule = self.attempt.as_ref().and_then(|a| a.rule.get());
+        tracing::warn!(target: "flydive::control",
+            action, step, rule = rule.copied().unwrap_or("none"),
+            session_tag = self.session_tag.as_str(), turn = self.turn_id, "confirm_needed");
+    }
+
     /// An approval that could not be used. Codes only.
     pub(super) fn log_rejection(&self, reason: ReviewRejection) {
         if self.protected_input {
@@ -1379,6 +1393,7 @@ impl Step {
             Update::SemanticAction { intent, .. } => match intent.to_ascii_lowercase().as_str() {
                 "open_url" | "launch_app" => A::Launch,
                 "focus_window" => A::Focus,
+                "close_window" => A::Close,
                 "clipboard_paste" => A::Text,
                 name if name == "click" || gate::destructive(name) => A::Click,
                 _ => return None,
@@ -1471,12 +1486,16 @@ fn action_name(update: &Update) -> &'static str {
             | Action::Label { .. } => "annotate",
         },
         // The model chooses the intent, so only known names are written.
-        Update::SemanticAction { intent, .. } => {
-            ["open_url", "launch_app", "focus_window", "clipboard_paste"]
-                .into_iter()
-                .find(|name| intent.eq_ignore_ascii_case(name))
-                .unwrap_or("semantic_action")
-        }
+        Update::SemanticAction { intent, .. } => [
+            "open_url",
+            "launch_app",
+            "focus_window",
+            "close_window",
+            "clipboard_paste",
+        ]
+        .into_iter()
+        .find(|name| intent.eq_ignore_ascii_case(name))
+        .unwrap_or("semantic_action"),
         Update::Block(_) => "action_block",
         Update::SceneDelta { .. } => "annotate",
         Update::StillExport => "save_screenshot",
@@ -1500,7 +1519,7 @@ fn failure_code(result: &Result<ResultMsg, ControlError>) -> StepFailure {
             "Desktop input is disabled in Guide mode"
             | "Desktop input not authorized in this mode"
             | "Action blocks are disabled" => F::ModeForbidden,
-            "Unsupported semantic action" | "Unsupported action" => F::Unsupported,
+            crate::control::UNSUPPORTED_INTENT | "Unsupported action" => F::Unsupported,
             "Review expired"
             | "Tool call cancelled before confirmation"
             | crate::ui_copy::ERR_DRIFT_CANCELLED => F::ReviewRejected,
@@ -1516,6 +1535,11 @@ fn failure_code(result: &Result<ResultMsg, ControlError>) -> StepFailure {
         Ok(_) => F::Failed,
         Err(ControlError::Blocked(_)) => F::SessionBlocked,
         Err(ControlError::ReviewRejected(_)) => F::ReviewRejected,
+        Err(ControlError::InvalidRequest(reason))
+            if reason == crate::control::UNSUPPORTED_INTENT =>
+        {
+            F::Unsupported
+        }
         Err(ControlError::InvalidRequest(_) | ControlError::InvalidRoi { .. }) => F::InvalidRequest,
         Err(ControlError::Desktop(error)) => match error {
             DesktopError::Preflight(code) => return StepFailure::Refused(*code),
@@ -1533,6 +1557,13 @@ fn failure_code(result: &Result<ResultMsg, ControlError>) -> StepFailure {
         }
     };
     StepFailure::Fault(fault)
+}
+
+pub(super) fn step_failed(result: &Result<ResultMsg, ControlError>) -> bool {
+    matches!(
+        step_disposition(result),
+        HistoryDisposition::Blocked | HistoryDisposition::Failed
+    )
 }
 
 fn step_disposition(result: &Result<ResultMsg, ControlError>) -> HistoryDisposition {

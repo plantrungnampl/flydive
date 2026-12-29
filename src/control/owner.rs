@@ -146,6 +146,8 @@ pub(super) struct Owner {
     audio: Option<Arc<dyn AudioBackend>>,
     models: ModelBundle,
     annotations: Option<Arc<AnnotationLayer>>,
+    /// The window that the newest drawing is on.
+    marked_window: Option<crate::desktop::WindowInfo>,
     /// Where this turn last acted or drew.
     spot: Option<Rect>,
     last_escape: Option<InputEvent>,
@@ -207,6 +209,7 @@ pub(super) struct Owner {
     unresolved: Vec<ledger::PendingReceipt>,
     reconcile_after: Option<Instant>,
     policy: Arc<Policy>,
+    opened: Arc<Mutex<super::opened::OpenedWindows>>,
     holding: Option<Arc<Attempt>>,
     release_retry_finished: bool,
     held: HeldInputs,
@@ -315,6 +318,7 @@ impl Owner {
             held: HeldInputs::default(),
             held_step: None,
             policy: Arc::new(Policy::new(&config, desktop.as_ref())),
+            opened: Default::default(),
             outcomes: broadcast::channel(16).0,
             budget,
             monitor: MonitorState::Healthy,
@@ -354,6 +358,7 @@ impl Owner {
             audio,
             models,
             annotations: None,
+            marked_window: None,
             spot: None,
             last_escape: None,
             motion: Default::default(),
@@ -413,6 +418,10 @@ impl Owner {
 
     fn set_monitor(&mut self, state: MonitorState) {
         self.motion.clear();
+        if state != MonitorState::Healthy {
+            // What the user does now goes unseen.
+            self.opened.lock().unwrap().user_input();
+        }
         self.monitor = state;
     }
 
@@ -477,6 +486,7 @@ impl Owner {
             let can_request = self.job.is_none() && self.browser_check.is_none();
             let has_work = self.has_work();
             let watch_prompt = sees_prompts && self.watches_prompt();
+            let watch_mark = self.marked_window.is_some() && self.idle_mark();
             let entry_watch = self.pending.as_mut().and_then(|p| p.entry_watch.as_mut());
             tokio::select! {
                 biased;
@@ -593,7 +603,13 @@ impl Owner {
                     Ok(()) => self.overlay.set_tray_availability(*tray_avail.borrow_and_update()),
                     Err(_) => watch_tray = false,
                 },
-                _ = prompt_check.tick(), if watch_prompt => self.check_prompt().await,
+                _ = prompt_check.tick(), if watch_prompt || watch_mark => {
+                    if watch_prompt {
+                        self.check_prompt().await;
+                    } else {
+                        self.check_mark().await;
+                    }
+                }
                 // Queued input and controls are read first, so the user always wins.
                 _ = async { tokio::time::sleep_until(auto_resume.unwrap()).await }, if auto_resume.is_some() => {
                     self.resume_after_stillness().await;
@@ -668,7 +684,7 @@ impl Owner {
                             (Some(marker), Completion::Submitted(reply, None, None, Ok(receipt))) => {
                                 // Motor-generated annotations did not pass through submit.
                                 match ControlValidation::shape(&marker) {
-                                    Ok(()) => self.annotate(reply, vec![marker], Some(receipt)),
+                                    Ok(()) => self.annotate(reply, vec![marker], vec![], Some(receipt)),
                                     Err(error) => self.finish_step(reply, None, Err(error)),
                                 }
                             }
@@ -1106,6 +1122,40 @@ impl Owner {
         self.refresh_local_panel();
     }
 
+    /// A finished command left its drawing on the screen. During a command only
+    /// the model removes it, because each change makes its next step stale.
+    fn idle_mark(&self) -> bool {
+        self.turn.is_none()
+            && self.job.is_none()
+            && self
+                .annotations
+                .as_ref()
+                .is_some_and(|layer| layer.owner == AnnotationOwner::Session)
+    }
+
+    /// Forget the drawing. The caller shows the scene without it.
+    fn drop_mark(&mut self) {
+        if self.annotations.take().is_some() {
+            self.status.scene_revision += 1;
+        }
+        self.marked_window = None;
+    }
+
+    async fn check_mark(&mut self) {
+        if let Some(window) = &self.marked_window
+            && self.desktop.window_stayed(window) == Some(false)
+        {
+            self.remove_mark().await;
+        }
+    }
+
+    async fn remove_mark(&mut self) {
+        self.drop_mark();
+        if let Err(error) = self.present().await {
+            self.report_error(error);
+        }
+    }
+
     pub(super) fn present(&self) -> BoxFuture<'_, Result<(), OverlayError>> {
         self.overlay.present_hud(self.scene(), self.hud_context())
     }
@@ -1423,6 +1473,11 @@ impl Owner {
                 let result = result.map(|annotations| {
                     if let Some(layer) = &annotations {
                         self.spot = canvas::spot(layer).or(self.spot);
+                        self.marked_window = self
+                            .last
+                            .as_ref()
+                            .and_then(|frame| frame.active_window.clone())
+                            .filter(|window| canvas::on_window(layer, window));
                     }
                     self.annotations = annotations;
                     self.status.scene_revision += 1;
@@ -1496,8 +1551,10 @@ impl Owner {
                 None => self.remote.semantic.clone(),
             },
             policy: self.policy.clone(),
+            opened: self.opened.clone(),
             pacing: self.config.pacing,
             post_action: PostAction::Automatic,
+            watch_popup: false,
             entry: None,
             verify: self.models.verify.clone(),
             motor: self.models.motor.clone(),
@@ -1841,7 +1898,11 @@ impl Owner {
             let block_obs = envelope
                 .observation_id
                 .or_else(|| self.local_observation_id());
-            let (run, first) = block::BlockRun::start(block, block_obs);
+            let source = self
+                .work_for(&reply)
+                .last
+                .filter(|o| Some(o.observation_id) == block_obs);
+            let (run, first) = block::BlockRun::start(block, block_obs, source);
             self.block = Some(run);
             first
         } else {
@@ -1856,6 +1917,10 @@ impl Owner {
         approval: Option<ReviewApproval>,
         mut result: Result<ResultMsg, ControlError>,
     ) {
+        let acts = self
+            .attempt
+            .as_ref()
+            .is_some_and(|attempt| attempt.effect.is_actuation());
         if self.pending.is_none() {
             if let (Some(brain), Some(command), Some(attempt)) =
                 (&self.dialogue, &reply.tool, &self.attempt)
@@ -1901,6 +1966,15 @@ impl Owner {
                 }
             }
         }
+        if reply.tool.is_some()
+            && !reply.external
+            && self.pending.is_none()
+            && acts
+            && session::step_failed(&result)
+            && let Some(brain) = &mut self.dialogue
+        {
+            brain.skip_queued();
+        }
         if let Some(approval) = approval {
             self.finish_review(approval, Some(reply), result);
         } else {
@@ -1937,9 +2011,14 @@ impl Owner {
         // Asking again about one step is neither a repetition nor optional.
         let asking_again = self.reconfirmed > 0;
         // An approval from before the interruption never covers its repetition.
+        // A key is judged again by where the focus is now, so an Enter that
+        // could send something still asks.
         let must_ask = asking_again
-            || (self.resumed && self.approved.iter().any(|a| gate::same_step(a, &update)));
+            || (self.resumed
+                && !matches!(update, Update::Ready(Action::Key { .. }))
+                && self.approved.iter().any(|a| gate::same_step(a, &update)));
         let admission = admission::SafetyAdmission {
+            block_source: self.block.as_ref().and_then(|run| run.source.clone()),
             review_id: self.status.next_seq - 1,
             repeated: !asking_again
                 && reply.tool.is_some()
@@ -1963,6 +2042,9 @@ impl Owner {
             }
             .await;
             if must_ask && matches!(result, Ok(AdmissionDecision::Allow)) {
+                if let Some(attempt) = &work.attempt {
+                    let _ = attempt.rule.set("asked_before");
+                }
                 result = Ok(AdmissionDecision::Review {
                     review_id: admission.review_id,
                 });
@@ -2054,7 +2136,11 @@ impl Owner {
             self.input_use = InputUse::Actuating;
         }
         if let Some(changes) = canvas::changes(&update) {
-            self.annotate(reply, changes, None);
+            let names = match update {
+                Update::SceneDelta { names, .. } => names,
+                _ => vec![],
+            };
+            self.annotate(reply, changes, names, None);
             return;
         }
         if !matches!(update, Update::Begin(_) | Update::Delta(_)) {
@@ -2172,6 +2258,15 @@ impl Owner {
                         }
                         let made_progress = gate::progressed_for(is_move, &before, after);
                         progress = Some(gate::ActionProgress::Compared(made_progress));
+                        if made_progress && reply.tool.is_some() && work.pointed.is_some()
+                            && work.binding.kind == crate::surface::SurfaceKind::Native
+                            && matches!(&result, ResultMsg::Verified(Evidence {
+                                verdict: Verdict::Uncertain { .. }, ..
+                            }))
+                            && crate::desktop::press::surface_changed(&before, &after.frame, work.pointed)
+                        {
+                            reply.popup_source = Some(Box::new(before));
+                        }
                     }
                 }
                 Ok(result)
@@ -2200,7 +2295,8 @@ impl Owner {
     fn annotate(
         &mut self,
         reply: Destination,
-        changes: Vec<OverlayShape>,
+        mut changes: Vec<OverlayShape>,
+        names: Vec<Option<String>>,
         receipt: Option<ResultMsg>,
     ) {
         let owner = self
@@ -2221,12 +2317,21 @@ impl Owner {
         scene.revision += 1;
         let mut work = self.work_for(&reply);
         self.active_command = reply.active_tool();
+        // Other clients give exact places of their own.
+        let by_model = reply.tool.is_some() && !reply.external && receipt.is_none();
+        let logged = by_model && !self.protected_input;
+        let (session_tag, turn) = (self.session_tag.clone(), self.turn_id);
         self.job = Some(Box::pin(async move {
+            let mut marks = vec![];
             let result = async {
                 if changes.is_empty() {
                     scene.shapes.clear();
                 } else {
-                    canvas::append(&mut scene, changes, &work.before().await?)?;
+                    let frame = work.before().await?;
+                    if by_model {
+                        marks = canvas::fit(&work, &mut changes, &names, frame.bounds).await;
+                    }
+                    canvas::append(&mut scene, changes, &frame)?;
                 }
                 let layer = (!scene.shapes.is_empty()).then(|| {
                     Arc::new(AnnotationLayer {
@@ -2248,6 +2353,9 @@ impl Owner {
                 Ok(layer)
             }
             .await;
+            if logged {
+                canvas::log(&marks, result.is_ok(), session_tag.as_str(), turn);
+            }
             (work, Completion::Annotated(reply, result, receipt))
         }));
     }

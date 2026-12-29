@@ -534,7 +534,7 @@ fn tools() -> Value {
     });
     let update = json!({"type":"object","minProperties":1,"maxProperties":1,"additionalProperties":false,
         "properties":{"ready":action,"semantic_action":{"type":"object","required":["intent","target","expected_effect"],
-            "properties":{"intent":{"type":"string","description":"Use open_url, launch_app, focus_window or clipboard_paste for native operations."},"target":text,"expected_effect":text}}}});
+            "properties":{"intent":{"type":"string","description":"Use open_url, launch_app, focus_window, close_window or clipboard_paste for native operations. close_window works on Windows."},"target":text,"expected_effect":text}}}});
     json!([
         {"name":"desktop_observe","description":"Capture a HUD-free JPEG. Optional roi crops virtual desktop pixels before max_size scaling. Keep using full source bounds for normalized desktop_act points.","inputSchema":{
             "type":"object","additionalProperties":false,"properties":{
@@ -1175,6 +1175,7 @@ impl Dispatcher<'_> {
         });
         let update = Update::SceneDelta {
             base_revision,
+            names: vec![],
             changes: annotation
                 .shapes
                 .into_iter()

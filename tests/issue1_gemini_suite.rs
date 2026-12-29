@@ -317,23 +317,7 @@ async fn live_rejects_out_of_range_click_then_runs_a_correction_on_the_same_sock
 async fn live_accepts_exact_integral_numbers_and_unambiguous_queries() {
     let mut live = Live::open().await;
     assert_eq!(
-        live.accepted(
-            "box",
-            json!({"bounds":{"x":-5.0,"y":0,"width":8.0,"height":1}}),
-            1
-        )
-        .await,
-        Update::Ready(Action::Box {
-            bounds: Rect {
-                x: -5,
-                y: 0,
-                width: 8,
-                height: 1
-            }
-        })
-    );
-    assert_eq!(
-        live.accepted("scroll", json!({"target":"Confirm","delta":-2.0}), 2)
+        live.accepted("scroll", json!({"target":"Confirm","delta":-2.0}), 1)
             .await,
         Update::Ready(Action::Scroll {
             target: Target::Query("Confirm".into()),
@@ -341,14 +325,14 @@ async fn live_accepts_exact_integral_numbers_and_unambiguous_queries() {
         })
     );
     assert_eq!(
-        live.accepted("wait", json!({"ms":10.0}), 3).await,
+        live.accepted("wait", json!({"ms":10.0}), 2).await,
         Update::Ready(Action::Wait(Duration::from_millis(10)))
     );
     assert_eq!(
         live.accepted(
             "click",
             json!({"target":{"query":"Ok"},"button":null,"count":null}),
-            4
+            3
         )
         .await,
         Update::Ready(Action::Click {
@@ -358,13 +342,13 @@ async fn live_accepts_exact_integral_numbers_and_unambiguous_queries() {
         })
     );
     assert_eq!(
-        live.accepted("inspect", json!({"target":null}), 5).await,
+        live.accepted("inspect", json!({"target":null}), 4).await,
         Update::Ready(Action::Inspect { target: None })
     );
 }
 
 #[tokio::test]
-async fn live_declares_normalized_points_pixel_bounds_and_integer_constraints() {
+async fn live_declares_normalized_points_and_integer_constraints() {
     let live = Live::open().await;
     let properties = |name: &str| {
         &live
@@ -386,10 +370,9 @@ async fn live_declares_normalized_points_pixel_bounds_and_integer_constraints() 
         assert_eq!(point["properties"][axis]["maximum"], 1);
     }
     assert_eq!(point, &properties("circle")["center"]);
-    assert_eq!(
-        properties("box")["bounds"]["properties"]["width"]["minimum"],
-        1
-    );
+    for corner in ["top_left", "bottom_right"] {
+        assert_eq!(point, &properties("box")[corner]);
+    }
     assert_eq!(properties("wait")["ms"]["minimum"], 0);
     assert!(properties("key")["chord"].get("minItems").is_none());
     assert!(
@@ -429,6 +412,47 @@ async fn live_only_counts_consecutive_bad_calls_and_stops_before_the_third_corre
     );
     assert!(!matches!(live.socket.next().await, Some(Ok(frame)) if frame.is_text()));
     assert!(live.events.next().await.is_none());
+}
+
+#[tokio::test]
+async fn a_live_box_covers_the_part_of_the_screen_that_was_shown() {
+    use flydive::{desktop::DesktopBackend, overlay::OverlayShape};
+    let mut ctx = live_context("box");
+    ctx.command_origin = Some(flydive::control::CommandOrigin::LocalText);
+    let (mut live, _) = Live::open_with_context(ctx).await;
+    assert!(matches!(
+        live.events.next().await,
+        Some(Ok(BrainEvent::EpochStarted { .. }))
+    ));
+    live.input
+        .unbounded_send(BrainInput::Text("Show me".into()))
+        .unwrap();
+    receive(&mut live.socket).await;
+    let frame = support::Harness::default()
+        .observe(Default::default())
+        .await
+        .unwrap();
+    let screen = frame.bounds;
+    live.input
+        .unbounded_send(BrainInput::Observation {
+            observation: frame,
+            scene_revision: 3,
+        })
+        .unwrap();
+    assert!(receive(&mut live.socket).await["realtimeInput"]["video"].is_object());
+    assert!(matches!(
+        live.events.next().await,
+        Some(Ok(BrainEvent::FrameDelivery { .. }))
+    ));
+    let args = json!({"top_left":{"x":0.25,"y":0.5},"bottom_right":{"x":0.5,"y":1}});
+    let corners: flydive::overlay::NormalizedRect = serde_json::from_value(args.clone()).unwrap();
+    let OverlayShape::Box { bounds } = corners.resolve(screen).unwrap() else {
+        unreachable!()
+    };
+    assert_eq!(
+        live.accepted("box", args, 1).await,
+        Update::Ready(Action::Box { bounds })
+    );
 }
 
 #[tokio::test]
@@ -598,15 +622,11 @@ async fn malformed_arguments_point_to_the_field_and_never_consume_a_sequence_num
             json!({"center":{"x":0,"y":0},"radius_px":0}),
             "radius_px",
         ),
+        ("box", json!({"top_left":{"x":0,"y":0}}), "bottom_right.x"),
         (
             "box",
-            json!({"bounds":{"x":-1,"y":0,"width":0,"height":2}}),
-            "width",
-        ),
-        (
-            "box",
-            json!({"bounds":{"x":0.3,"y":0,"width":1,"height":2}}),
-            "bounds.x",
+            json!({"top_left":{"x":0,"y":0},"bottom_right":{"x":1,"y":1}}),
+            "Inspect the screen",
         ),
         (
             "arrow",

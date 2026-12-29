@@ -227,7 +227,8 @@ fn precedence_is_per_setting() {
     );
     let out = checked(cmd.env("RUST_LOG", "off").output().unwrap());
     assert!(out.stderr.is_empty());
-    assert_eq!(fs::read_to_string(log).unwrap().lines().count(), 1);
+    // Both lines are from the first start.
+    assert_eq!(fs::read_to_string(log).unwrap().lines().count(), 2);
     checked(
         binary(home)
             .arg("--config")
@@ -248,6 +249,90 @@ fn precedence_is_per_setting() {
             .unwrap()
             .contains("file='logs/base.log' # retained")
     );
+}
+
+#[test]
+fn ui_polling_keeps_diagnostics_off_the_terminal() {
+    use flydive::telemetry::{HistoryRecord, JsonlLedger, TelemetryEvent, TelemetrySink};
+
+    const NAME: &str = "ui_polling_keeps_diagnostics_off_the_terminal";
+    const MODE: &str = "FLYDIVE_TEST_UI_LOG";
+    if std::env::var(CHILD).as_deref() == Ok(NAME) {
+        let home = std::env::home_dir().unwrap();
+        let mode = std::env::var(MODE).unwrap();
+        let settings = LoggingSettings {
+            file: Some("daemon.log".into()),
+            format: LogFormat::Jsonl,
+            max_file_bytes: if mode == "diskless" { 0 } else { 4096 },
+            ..Default::default()
+        };
+        let flags = LogOverrides {
+            file: (mode == "explicit").then(|| "chosen.log".into()),
+            ..Default::default()
+        };
+        let hook = std::panic::take_hook();
+        let guard = logging::install(&settings, &flags, ProcessRole::Ui).unwrap();
+        std::panic::set_hook(hook);
+        let ledger = JsonlLedger::new(home.join("telemetry")).unwrap();
+        let record = HistoryRecord {
+            timestamp_ms: 0,
+            session_id: uuid::Uuid::new_v4(),
+            generation_id: 1,
+            turn_id: 1,
+            state: control::SessionState::Ready,
+            elapsed_ms: 1,
+            steps: Default::default(),
+        };
+        ledger.record(TelemetryEvent::History(record)).unwrap();
+        let path = ledger.base_dir().join("history-1970-01-01.jsonl");
+        let good = fs::read(&path).unwrap();
+        for i in 0..3 {
+            if i == 2 {
+                fs::write(&path, &good).unwrap();
+                assert_eq!(ledger.history_records(usize::MAX).unwrap().len(), 1);
+            }
+            writeln!(
+                fs::OpenOptions::new().append(true).open(&path).unwrap(),
+                "{PRIVATE}"
+            )
+            .unwrap();
+            for _ in 0..4 {
+                assert_eq!(ledger.history_records(usize::MAX).unwrap().len(), 1);
+            }
+        }
+        tracing::warn!(target: "flydive::tui", "unrelated_ui_warning");
+        guard.shutdown();
+        return;
+    }
+    for mode in ["default", "explicit", "diskless"] {
+        let dir = tempdir().unwrap();
+        let out = checked(probe(NAME, dir.path()).env(MODE, mode).output().unwrap());
+        assert!(
+            out.stderr.is_empty(),
+            "{mode}: {:?}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let run = dir.path().join(".config/flydive/run");
+        assert!(!run.join("daemon.log.lock").exists());
+        if mode == "diskless" {
+            assert!(!run.exists());
+            continue;
+        }
+        let log = run.join(if mode == "explicit" {
+            "chosen.log"
+        } else {
+            "ui.log"
+        });
+        let text = fs::read_to_string(log).unwrap();
+        assert!(!text.contains(PRIVATE));
+        assert!(text.contains("unrelated_ui_warning"));
+        let counts: Vec<_> = records(&text)
+            .into_iter()
+            .filter(|e| e["fields"]["message"] == "Skipped invalid ledger records")
+            .map(|e| e["fields"]["skipped"].as_u64().unwrap())
+            .collect();
+        assert_eq!(counts, [1, 2, 1]);
+    }
 }
 
 #[cfg(unix)]
@@ -868,6 +953,11 @@ endpoint="http://{}/PRIVATE_CANARY/v1"
 async fn provider_error_canaries() {
     let (out, log) = provider(false, false).await;
     assert_eq!(out.status.code(), Some(1));
+    // The reason is there, without the provider's own words.
+    assert!(
+        log.contains(r#""reason":"Model transport failed: HTTP 400""#),
+        "{log}"
+    );
     assert!(
         !log.contains(PRIVATE) && !log.contains("127.0.0.1"),
         "{log}"
@@ -1229,10 +1319,9 @@ fn shutdown_is_bounded() {
             .stderr(Stdio::null())
             .spawn()
             .unwrap();
-        child
-            .stdin
-            .as_mut()
-            .unwrap()
+        // `wait` would close it, and the end of the input also ends the program.
+        let mut stdin = child.stdin.take().unwrap();
+        stdin
             .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}\n")
             .unwrap();
         let mut line = String::new();
@@ -1248,6 +1337,7 @@ fn shutdown_is_bounded() {
                 .success()
         );
         assert_eq!(child.wait().unwrap().code(), Some(130));
+        drop(stdin);
         assert!(fs::read_to_string(log).unwrap().contains("MCP ready"));
     }
 }
@@ -1414,7 +1504,7 @@ fn run_keeps_a_private_log_file_by_default() {
         binary(home)
             .arg("--config")
             .arg(cfg)
-            .args(["--log", "app=debug", "run", "--headless", "--text-only"])
+            .args(["run", "--headless", "--text-only"])
             .args(extra)
             .output()
             .unwrap()
@@ -1424,12 +1514,14 @@ fn run_keeps_a_private_log_file_by_default() {
     let log = home.join(".config/flydive/run/run.log");
     let out = run(home, "", &[]);
     let stderr = String::from_utf8_lossy(&out.stderr);
+    // At the default level the file names the build, once for each start.
+    let text = fs::read_to_string(&log).unwrap();
+    let build = format!("build={}", env!("FLYDIVE_BUILD"));
     assert!(
-        fs::read_to_string(&log)
-            .unwrap()
-            .contains("logging_started")
+        text.contains("flydive_started") && text.contains(&build),
+        "{text}"
     );
-    assert!(!stderr.contains("logging_started"), "{stderr}");
+    assert!(!stderr.contains("flydive_started"), "{stderr}");
     let shown = stderr
         .lines()
         .find_map(|line| line.strip_prefix("Log file: "))
@@ -1456,7 +1548,11 @@ fn run_keeps_a_private_log_file_by_default() {
             Some("chosen.log"),
         ),
         ("", &["--log-file", "flag.log"], Some("flag.log")),
-        ("[logging]\nmax_file_bytes=0\n", &[], None),
+        (
+            "[logging]\nmax_file_bytes=0\n",
+            &["--log", "app=debug"],
+            None,
+        ),
     ] {
         let dir = tempdir().unwrap();
         let out = run(dir.path(), settings, extra);
@@ -1577,7 +1673,7 @@ fn failed_actions_are_explained_without_their_content() {
         let expected = [
             ("text", "desktop_error"),
             ("click", "not_confirmed"),
-            ("semantic_action", "invalid_request"),
+            ("semantic_action", "unsupported"),
             ("key", "press_unconfirmed"),
             ("click", "stale_observation"),
         ]
@@ -1739,6 +1835,18 @@ fn pauses_and_rejected_approvals_are_logged_as_codes() {
         ]
         .map(|codes| codes.map(str::to_owned));
         assert_eq!(seen[..2], expected, "{log}");
+        let cards: Vec<_> = records(&log)
+            .into_iter()
+            .map(|r| r["fields"].clone())
+            .filter(|f| f["message"] == "confirm_needed")
+            .collect();
+        assert_eq!(cards.len(), 2, "{log}");
+        assert!(
+            cards
+                .iter()
+                .all(|f| f["action"] == "key" && f["rule"] == "delete"),
+            "{log}"
+        );
         return;
     }
     let path = PathBuf::from(std::env::var_os("LOG_PATH").unwrap());

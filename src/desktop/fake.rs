@@ -176,6 +176,10 @@ impl Driver for FakeDesktop {
         Ok(self.state.lock().unwrap().monitors.clone())
     }
 
+    fn press_probe(&self) -> bool {
+        true
+    }
+
     fn capture(&self, bounds: Rect) -> Result<RgbaImage, DesktopError> {
         let s = self.state.lock().unwrap();
         if bounds == s.desktop {
@@ -183,7 +187,13 @@ impl Driver for FakeDesktop {
         }
         let x = bounds.x.abs_diff(s.desktop.x);
         let y = bounds.y.abs_diff(s.desktop.y);
-        if !s.monitors.iter().any(|m| m.bounds == bounds) {
+        if bounds.x < s.desktop.x
+            || bounds.y < s.desktop.y
+            || x.checked_add(bounds.width)
+                .is_none_or(|right| right > s.desktop.width)
+            || y.checked_add(bounds.height)
+                .is_none_or(|bottom| bottom > s.desktop.height)
+        {
             return Err(DesktopError::Backend("capture geometry".into()));
         }
         Ok(image::imageops::crop_imm(&s.frame, x, y, bounds.width, bounds.height).to_image())

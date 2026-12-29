@@ -270,10 +270,33 @@ impl DesktopBackend for ActionFeedback {
         self.desktop.label_at(point)
     }
 
+    fn element_box<'a>(
+        &'a self,
+        drawn: Rect,
+        name: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<Option<(Rect, bool)>, DesktopError>> {
+        self.desktop.element_box(drawn, name)
+    }
+
+    fn dialog_at(
+        &self,
+        point: (i32, i32),
+    ) -> BoxFuture<'_, Result<Option<crate::desktop::FocusedDialog>, DesktopError>> {
+        self.desktop.dialog_at(point)
+    }
+
     fn focused_dialog(
         &self,
     ) -> BoxFuture<'_, Result<Option<crate::desktop::FocusedDialog>, DesktopError>> {
         self.desktop.focused_dialog()
+    }
+
+    fn window_stayed(&self, window: &crate::desktop::WindowInfo) -> Option<bool> {
+        self.desktop.window_stayed(window)
+    }
+
+    fn run_box(&self, press: Option<(i32, i32)>) -> Option<crate::desktop::RunBox> {
+        self.desktop.run_box(press)
     }
 
     fn focus_kind(&self) -> BoxFuture<'_, Result<crate::desktop::FocusKind, DesktopError>> {
@@ -432,6 +455,19 @@ impl DesktopBackend for ActionFeedback {
 
     fn focus_window_by_id(&self, id: &str) -> BoxFuture<'_, Result<bool, DesktopError>> {
         self.desktop.focus_window_by_id(id)
+    }
+
+    fn window_identities(
+        &self,
+    ) -> BoxFuture<'_, Result<Option<Vec<crate::desktop::WindowIdentity>>, DesktopError>> {
+        self.desktop.window_identities()
+    }
+
+    fn close_window<'a>(
+        &'a self,
+        window: &'a crate::desktop::WindowIdentity,
+    ) -> BoxFuture<'a, Result<bool, DesktopError>> {
+        self.desktop.close_window(window)
     }
 }
 

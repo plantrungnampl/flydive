@@ -1142,7 +1142,18 @@ fn acting_launch_modes_cannot_bypass_a_live_claim() {
         assert!(result.status.success(), "{mode}: {result:?}");
     }
     drop(claim);
-    DesktopClaim::try_acquire(&runtime).unwrap();
+    // On Unix, a program that another test is starting holds a copy of the lock
+    // until it runs its own code.
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        match DesktopClaim::try_acquire(&runtime) {
+            Ok(_) => break,
+            Err(ClaimError::Busy(_)) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(error) => panic!("{error}"),
+        }
+    }
 }
 
 #[tokio::test]

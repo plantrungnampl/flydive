@@ -183,6 +183,9 @@ impl DesktopBackend for Native {
             )
         })
     }
+    fn label_at(&self, point: (i32, i32)) -> BoxFuture<'_, Result<Option<String>, DesktopError>> {
+        self.io.label_at(point)
+    }
     fn check_app_exclusion(&self, _: Rect, _: &[String]) -> CheckResult {
         if self.exclusion.load(Ordering::SeqCst) {
             CheckResult::Matched

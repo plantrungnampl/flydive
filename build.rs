@@ -1,4 +1,29 @@
 fn main() {
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .args(args)
+            .output()
+            .ok()
+            .filter(|out| out.status.success())
+            .and_then(|out| String::from_utf8(out.stdout).ok())
+            .map(|text| text.trim().to_owned())
+    };
+    // The version stays the same between releases, the commit does not.
+    let commit = git(&["describe", "--always", "--dirty", "--exclude=*"]);
+    println!(
+        "cargo:rustc-env=FLYDIVE_BUILD={}+{}",
+        std::env::var("CARGO_PKG_VERSION").expect("missing CARGO_PKG_VERSION"),
+        commit.as_deref().unwrap_or("unknown")
+    );
+    println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=src");
+    // Every commit and checkout appends to this file, in a worktree too.
+    if let Some(log) = git(&["rev-parse", "--git-path", "logs/HEAD"])
+        && std::path::Path::new(&log).exists()
+    {
+        println!("cargo:rerun-if-changed={log}");
+    }
+
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         let file = "src/desktop/macos/screenshot.m";
         println!("cargo:rerun-if-changed={file}");
@@ -60,8 +85,6 @@ fn embed_windows_version_info() {
     {
         use std::path::PathBuf;
         use std::process::Command;
-
-        println!("cargo:rerun-if-changed=build.rs");
 
         let parse_part = |name: &str| -> u16 {
             std::env::var(name)

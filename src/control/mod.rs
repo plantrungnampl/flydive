@@ -19,6 +19,7 @@ mod instant;
 mod lineage;
 mod motion;
 mod native;
+mod opened;
 mod owner;
 pub mod policy;
 pub mod validation;
@@ -33,6 +34,8 @@ pub use canvas::{AnnotationLayer, AnnotationLifecycle, AnnotationOwner};
 pub use claim::{ClaimError, DesktopClaim};
 pub use gate::Effect;
 pub(crate) use gate::vietnamese_risk;
+#[cfg(windows)]
+pub(crate) use gate::{names_a_search, risky_press, routine_press, runs_command};
 pub use hold::{
     HeldGroup, HeldInput, HeldInputState, HeldInputs, HeldKeys, HoldSpec, HoldState, Modifier,
 };
@@ -278,6 +281,8 @@ pub enum Kind {
 pub type Fragment = String;
 pub type Reason = String;
 
+pub(crate) const UNSUPPORTED_INTENT: &str =
+    "Unsupported intent. Use open_url, launch_app, focus_window, close_window or clipboard_paste";
 pub(crate) const STILL_EXPORT_UNAVAILABLE: &str = "Still export unavailable";
 
 /// Local operator feedback only. A notice never contains the exported artifact.
@@ -320,6 +325,9 @@ pub enum Update {
     SceneDelta {
         base_revision: u64,
         changes: Vec<OverlayShape>,
+        /// The text on the screen that the box at this index is drawn around.
+        #[serde(skip)]
+        names: Vec<Option<String>>,
     },
     SemanticAction {
         intent: String,
@@ -460,6 +468,11 @@ pub enum ResolvedStep {
     LaunchApp(String),
     OpenUrl(String),
     FocusWindow(String),
+    /// Pinned, so that the approval covers exactly the window on the card.
+    CloseWindow {
+        window: crate::desktop::WindowIdentity,
+        title: String,
+    },
 }
 
 impl std::fmt::Debug for ResolvedStep {
@@ -476,6 +489,7 @@ impl std::fmt::Debug for ResolvedStep {
             Self::LaunchApp { .. } => "ResolvedStep::LaunchApp",
             Self::OpenUrl { .. } => "ResolvedStep::OpenUrl",
             Self::FocusWindow { .. } => "ResolvedStep::FocusWindow",
+            Self::CloseWindow { .. } => "ResolvedStep::CloseWindow",
         })
     }
 }

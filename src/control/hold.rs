@@ -365,6 +365,7 @@ impl Work {
         let binding = self.binding;
         let cancel = self.ctx.cancellation_token.clone();
         let attempt = a.clone();
+        let source = frame.clone();
         tokio::spawn(async move {
             let a = &attempt;
             let bound = a.bound.get().unwrap();
@@ -474,8 +475,16 @@ impl Work {
                 let token = a.release.clone();
                 *a.phase.lock().unwrap() = HoldState::Pressing;
                 let pin = pin.clone();
-                let mut down =
-                    tokio::spawn(async move { driver.press_group(group, pin, token).await });
+                let mut down = tokio::spawn(async move {
+                    <dyn DesktopBackend>::with_target(
+                        pin.clone(),
+                        &source,
+                        deadline,
+                        Arc::default(),
+                        driver.press_group(group, pin, token),
+                    )
+                    .await
+                });
                 let result = tokio::select! {
                     biased;
                     reply=&mut down=>Some(reply),

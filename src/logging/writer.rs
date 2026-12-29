@@ -13,7 +13,7 @@ use std::{
 };
 
 use super::{
-    LogFormat,
+    LogFormat, ProcessRole,
     record::{LINE_BYTES, Record},
     redact,
 };
@@ -95,9 +95,13 @@ pub(super) fn start(
     path: Option<&Path>,
     limit: u64,
     format: LogFormat,
+    role: ProcessRole,
 ) -> io::Result<(Queue, Worker)> {
     match path {
         Some(path) if limit > 0 => spawn(RotatingFile::open(path, limit)?, format),
+        // stderr shares the alternate screen. A busy log or diskless mode
+        // must never let the background writer draw over a rendered frame.
+        _ if role == ProcessRole::Ui => spawn(io::sink(), format),
         _ => spawn(io::stderr(), format),
     }
 }

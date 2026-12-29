@@ -34,6 +34,8 @@ struct Desktop {
     entry: Mutex<Option<TextEntryEvidence>>,
     entry_samples: Mutex<std::collections::VecDeque<TextEntryEvidence>>,
     entry_source: Option<InterventionSource>,
+    /// Like the real check: slow, one at a time, and it tells when one begins.
+    entry_slot: Option<(tokio::sync::Mutex<()>, tokio::sync::Notify)>,
     keyboard: bool,
     hit_started: Option<tokio::sync::Notify>,
 }
@@ -71,6 +73,17 @@ impl DesktopBackend for Desktop {
     }
     fn text_entry_evidence(&self) -> BoxFuture<'_, Result<TextEntryEvidence, DesktopError>> {
         Box::pin(async {
+            let _slot = match &self.entry_slot {
+                Some((slot, started)) => {
+                    let Ok(slot) = slot.try_lock() else {
+                        return Ok(TextEntryEvidence::Unavailable);
+                    };
+                    started.notify_one();
+                    tokio::time::sleep(Duration::from_millis(150)).await;
+                    Some(slot)
+                }
+                None => None,
+            };
             Ok(self
                 .entry_samples
                 .lock()
@@ -377,6 +390,30 @@ async fn reviewed_text_rechecks_each_character_and_revokes_on_first_change() {
     })
     .await;
     assert!(paste().await.is_err());
+}
+
+#[tokio::test]
+async fn an_approval_during_the_background_password_check_still_types() {
+    let desktop = Arc::new(Desktop {
+        entry_slot: Some(Default::default()),
+        ..Default::default()
+    });
+    let control = desktop.start(Arc::new(NoopDecider)).await;
+    let id = review(&control, Update::Ready(Action::Text("one\ntwo".into()))).await;
+    let started = &desktop.entry_slot.as_ref().unwrap().1;
+    // Forget the checks from before the card, then wait for the next one.
+    let _ = timeout(Duration::from_millis(1), started.notified()).await;
+    timeout(Duration::from_secs(2), started.notified())
+        .await
+        .unwrap();
+    let mut outcomes = control.review_outcomes();
+    desktop.io.confirm(id);
+    let (_, outcome) = timeout(Duration::from_secs(5), outcomes.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(outcome.is_ok(), "{outcome:?}");
+    assert!(!desktop.io.applied.lock().unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -1264,8 +1301,14 @@ async fn vietnamese_risks_match_whole_phrases_in_the_gate_and_the_local_decider(
         ("Kính gửi anh Nam", Allow),
         ("Kính gửi anh Nam. Gửi ngay", Review),
     ] {
-        let update = Update::Ready(Action::Text(text.into()));
-        assert_eq!(decide(update).await.unwrap(), expected, "{text}");
+        assert_eq!(
+            decide(support::query_click(text)).await.unwrap(),
+            expected,
+            "{text}"
+        );
+        // Typed words are only text.
+        let typed = Update::Ready(Action::Text(text.into()));
+        assert_eq!(decide(typed).await.unwrap(), Allow, "{text}");
     }
     // The disabled route allows everything. The mandatory gate still applies.
     let desktop = Arc::new(Desktop::default());
@@ -2067,11 +2110,8 @@ async fn standard_mode_opens_a_plain_web_address_without_asking() {
             "https://excalidraw.com/",
             Review,
         ),
-        (
-            ExecutionMode::Standard,
-            "https://example.com/delete",
-            Review,
-        ),
+        // The fixed rule asks about this one, see below.
+        (ExecutionMode::Standard, "https://example.com/delete", Allow),
         (
             ExecutionMode::Standard,
             "https://user:pw@example.com/",

@@ -53,6 +53,7 @@ async fn stale_generation_or_scene_is_rejected_without_side_effects() {
             envelope(&status),
             Update::SceneDelta {
                 base_revision: status.scene_revision + 1,
+                names: vec![],
                 changes: vec![],
             },
         ),
@@ -130,6 +131,207 @@ async fn dormant_control() -> (Arc<Harness>, ControlHandle) {
     brain.unbounded_send(BrainEvent::Finished).unwrap();
     until_state(&control, SessionState::Listening).await;
     (io, control)
+}
+
+/// The user reads a mark after the answer, so it outlives the command. It goes
+/// once it can point at the wrong thing.
+#[tokio::test]
+async fn a_mark_outlives_its_command_until_it_can_mislead() {
+    let mark = || Update::SceneDelta {
+        base_revision: 0,
+        names: vec![],
+        changes: vec![
+            OverlayShape::Box {
+                bounds: Rect {
+                    x: 40,
+                    y: 40,
+                    width: 100,
+                    height: 30,
+                },
+            },
+            OverlayShape::Label {
+                at: NormPoint { x: 0.5, y: 0.5 },
+                text: "Here".into(),
+            },
+        ],
+    };
+    let button = |on_overlay| InputKind::Button {
+        button: MouseButton::Left,
+        pressed: true,
+        on_overlay,
+    };
+    for (case, removes, live) in [
+        ("motion", false),
+        ("key", false),
+        ("click on FlyDive", false),
+        ("nothing", false),
+        ("click", true),
+        ("wheel", true),
+        ("window", true),
+        ("command", true),
+        ("retained command", true),
+    ]
+    .into_iter()
+    // A stateless brain ends in Ready, a live one keeps listening.
+    .flat_map(|(case, removes)| [(case, removes, false), (case, removes, true)])
+    .filter(|(case, _, live)| *live || *case != "retained command")
+    {
+        let (io, idle) = if live {
+            (duplex_harness(), SessionState::Listening)
+        } else {
+            (Arc::new(Harness::default()), SessionState::Ready)
+        };
+        let control = io.start().await;
+        control.command("show me".into()).await.unwrap();
+        until_inputs(&io, 2).await;
+        let mut update = mark();
+        if let Update::SceneDelta { base_revision, .. } = &mut update {
+            *base_revision = control.status().await.unwrap().scene_revision;
+        }
+        queue_brain_update(&io, &control, update).await;
+        let shapes = || io.scenes.lock().unwrap().last().unwrap().shapes.len();
+        timeout(Duration::from_secs(2), async {
+            while shapes() == 0 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("no mark");
+        let brain = io.brains.lock().unwrap()[0].1.clone();
+        if case == "retained command" {
+            brain
+                .unbounded_send(BrainEvent::EpochStarted {
+                    connection_id: flydive::models::ConnectionId(1),
+                    prompt_epoch: flydive::models::brain::history::EpochId(1),
+                })
+                .unwrap();
+        }
+        brain.unbounded_send(BrainEvent::Finished).unwrap();
+        until_state(&control, idle).await;
+        assert_eq!(shapes(), 2, "{case}: the end of the command removed it");
+        match case {
+            "motion" => io.physical(InputKind::Motion { dx: 90.0, dy: 90.0 }),
+            "key" => io.physical(InputKind::Key {
+                key: "PrintScreen".into(),
+                pressed: true,
+            }),
+            "click on FlyDive" => io.physical(button(true)),
+            "click" => io.physical(button(false)),
+            "wheel" => io.physical(InputKind::Scroll { delta: 1 }),
+            "window" => io.window_moved.store(true, Ordering::Relaxed),
+            "command" | "retained command" => control.command("next".into()).await.unwrap(),
+            _ => {}
+        }
+        if removes {
+            timeout(Duration::from_secs(2), async {
+                while shapes() != 0 {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            })
+            .await
+            .unwrap_or_else(|_| panic!("{case}: still shown"));
+        } else {
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            assert_eq!(shapes(), 2, "{case}");
+        }
+    }
+}
+
+/// The model names what it marks. The box goes around the real item, and the
+/// label goes with it.
+#[tokio::test]
+async fn a_box_is_fitted_to_the_item_it_names() {
+    let asked = Rect {
+        x: 40,
+        y: 40,
+        width: 100,
+        height: 30,
+    };
+    let item = Rect {
+        x: 60,
+        y: 80,
+        width: 50,
+        height: 20,
+    };
+    for (found, drawn) in [
+        (
+            Some(Some(item)),
+            Rect {
+                x: 56,
+                y: 76,
+                width: 58,
+                height: 28,
+            },
+        ),
+        (Some(None), asked),
+        (None, asked),
+    ] {
+        let io = Arc::new(Harness::default());
+        *io.item.lock().unwrap() = found;
+        let control = io.start().await;
+        control.command("show me".into()).await.unwrap();
+        until_inputs(&io, 2).await;
+        let at = NormPoint { x: 0.5, y: 0.5 };
+        let mark = Update::SceneDelta {
+            base_revision: control.status().await.unwrap().scene_revision,
+            names: vec![Some("Save".into()), None],
+            changes: vec![
+                OverlayShape::Box { bounds: asked },
+                OverlayShape::Label {
+                    at,
+                    text: "Here".into(),
+                },
+            ],
+        };
+        queue_brain_update(&io, &control, mark).await;
+        let shapes = timeout(Duration::from_secs(2), async {
+            loop {
+                let shapes = io.scenes.lock().unwrap().last().unwrap().shapes.clone();
+                if !shapes.is_empty() {
+                    return shapes;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("no mark");
+        assert_eq!(*io.looked_up.lock().unwrap(), [Some("Save".to_owned())]);
+        assert_eq!(shapes[0], OverlayShape::Box { bounds: drawn });
+        let OverlayShape::Label { at: label, .. } = shapes[1] else {
+            panic!("no label");
+        };
+        if found == Some(Some(item)) {
+            let screen = Rect {
+                x: -20,
+                y: 10,
+                width: 640,
+                height: 480,
+            };
+            assert_eq!(label.to_pixel(screen).unwrap(), (56, 110));
+        } else {
+            assert_eq!(label, at);
+        }
+    }
+}
+
+/// While Windows changes the window in front there is none for a moment. The
+/// next step could not be checked against such a screenshot.
+#[tokio::test]
+async fn a_screenshot_after_a_step_waits_for_a_window_in_front() {
+    let io = Arc::new(Harness::default());
+    let control = io.start().await;
+    control.command("go on".into()).await.unwrap();
+    until_inputs(&io, 2).await;
+    for (missing, shots) in [(0, 1), (2, 3), (9, 4)] {
+        let before = io.captures.load(Ordering::Relaxed);
+        io.no_front.store(missing, Ordering::Relaxed);
+        let key = Update::Ready(Action::Key {
+            chord: vec!["Tab".into()],
+        });
+        let result = brain_submit(&io, &control, key).await;
+        assert!(matches!(result, ResultMsg::Executed { .. }), "{result:?}");
+        assert_eq!(io.captures.load(Ordering::Relaxed) - before, shots);
+    }
 }
 
 #[tokio::test]
@@ -1694,7 +1896,7 @@ async fn timeout_does_not_execute_and_late_confirmation_cannot_revive_review() {
     let control = io.start().await;
     let id = review(
         &control,
-        Update::Ready(Action::Text("sudo rm -rf dir".into())),
+        Update::Ready(Action::Text("sudo rm -rf dir\n".into())),
     )
     .await;
     tokio::time::advance(config().review_timeout - Duration::from_millis(1)).await;
@@ -1747,9 +1949,10 @@ async fn destructive_intents_labels_shell_commands_and_chords_only_allow_locate_
         semantic("Purchase", "order"),
         semantic("delete_file", "archive"),
         semantic("grant_permission", "share"),
-        semantic("clipboard_paste", "mkfs.ext4 /dev/example"),
-        Update::Ready(Action::Text("dd if=example of=target".into())),
-        Update::Ready(Action::Text("chmod 777 file".into())),
+        semantic("clipboard_paste", "mkfs.ext4 /dev/example\n"),
+        Update::Ready(Action::Text("dd if=example of=target\n".into())),
+        semantic("launch_app", "Example Setup"),
+        semantic("open_url", "https://example.org/items/delete"),
         Update::Ready(Action::Key {
             chord: vec!["CTRL".into(), "Backspace".into()],
         }),
@@ -2574,6 +2777,89 @@ async fn final_speech_starts_brain_and_review_returns_only_the_confirmed_tool_re
     );
 }
 
+/// The text for the Run box was refused, but the Enter that the model had sent
+/// with it still ran the old command in that box.
+#[tokio::test]
+async fn a_failed_step_takes_the_steps_sent_with_it() {
+    let io = duplex_harness();
+    let control = io.start().await;
+    let mic = io.microphones.lock().unwrap()[0].clone();
+    mic.unbounded_send(vec![2]).unwrap();
+    mic.unbounded_send(vec![3]).unwrap();
+    until_inputs(&io, 2).await;
+    let (_, events) = io.brains.lock().unwrap()[0].clone();
+    let mut header = envelope(&control.status().await.unwrap());
+    let mut send = |id: &str, update| {
+        header.command_id = id.into();
+        events
+            .unbounded_send(BrainEvent::Update {
+                envelope: header.clone(),
+                update,
+            })
+            .unwrap();
+        header.seq += 1;
+    };
+    let press = || {
+        Update::Ready(Action::Key {
+            chord: vec!["Down".into()],
+        })
+    };
+    send(
+        "fails",
+        Update::SemanticAction {
+            intent: "summon".into(),
+            target: "a window".into(),
+            expected_effect: "opened".into(),
+        },
+    );
+    send("queued", press());
+    send("look", Update::Ready(Action::Inspect { target: None }));
+    let results = || {
+        let inputs = io.brain_inputs.lock().unwrap();
+        inputs
+            .iter()
+            .filter_map(|input| match input {
+                BrainInput::ToolResult { command_id, result } => {
+                    Some((command_id.clone(), result.clone()))
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let until_results = async |count: usize| {
+        timeout(Duration::from_secs(2), async {
+            while results().len() < count {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        results()
+    };
+    let told = until_results(3).await;
+    assert!(matches!(&told[0], (id, ResultMsg::Failed(_)) if id == "fails"));
+    assert!(
+        matches!(&told[1], (id, ResultMsg::Nack { reason, .. }) if id == "queued" && reason.starts_with("Not run"))
+    );
+    assert!(matches!(&told[2], (id, ResultMsg::Executed { .. }) if id == "look"));
+    assert!(io.applied.lock().unwrap().is_empty());
+
+    // The model has read all of that, so its next step is a new decision.
+    let status = control.status().await.unwrap();
+    let mut header = envelope(&status);
+    header.command_id = "decided".into();
+    events
+        .unbounded_send(BrainEvent::Update {
+            envelope: header,
+            update: press(),
+        })
+        .unwrap();
+    let told = until_results(4).await;
+    assert!(matches!(&told[3], (id, ResultMsg::Executed { .. }) if id == "decided"));
+    assert_eq!(io.applied.lock().unwrap().len(), 1);
+    control.stop().await.unwrap();
+}
+
 #[tokio::test]
 async fn duplex_speech_forwards_pcm_and_barge_in_flushes_playback() {
     let io = duplex_harness();
@@ -3318,6 +3604,7 @@ async fn locate_is_read_only_and_scene_deltas_append_until_a_clear() {
     };
     let delta = Update::SceneDelta {
         base_revision: first.scene_revision,
+        names: vec![],
         changes: vec![arrow.clone()],
     };
     control
@@ -3597,6 +3884,31 @@ async fn a_step_refused_for_a_changed_screen_returns_a_fresh_frame_and_is_not_re
 }
 
 #[tokio::test]
+async fn a_failed_refresh_after_stale_target_does_not_resend_the_refused_screen() {
+    let io = Arc::new(Harness::default());
+    let control = io.start().await;
+    control.command("write".into()).await.unwrap();
+    until_inputs(&io, 2).await;
+    let first = control.status().await.unwrap();
+    assert!(first.observation_id.is_some());
+    io.preflight
+        .lock()
+        .unwrap()
+        .push_back(flydive::desktop::CheckResult::Changed);
+    io.fail_capture.store(true, Ordering::Relaxed);
+    queue_brain_update(&io, &control, press(&["Tab"])).await;
+    until_inputs(&io, 3).await;
+    let status = control.status().await.unwrap();
+    assert_eq!(status.observation_id, None);
+    assert!(io.applied.lock().unwrap().is_empty());
+    let inputs = io.brain_inputs.lock().unwrap();
+    assert!(
+        matches!(&inputs[2], BrainInput::ToolResult { result: ResultMsg::Failed(reason), .. } if reason == "stale_target")
+    );
+    assert_eq!(inputs.len(), 3);
+}
+
+#[tokio::test]
 async fn a_click_that_brings_up_another_app_tells_the_model_which_one() {
     let io = Arc::new(Harness::default());
     let control = io.start().await;
@@ -3695,6 +4007,37 @@ async fn an_opened_address_gets_time_to_appear_before_the_screenshot() {
     let waited = after.captured_at - evidence.completed_at.unwrap();
     assert!(waited >= Duration::from_secs(1), "{waited:?}");
     control.stop().await.unwrap();
+}
+
+/// With no active window nothing can be checked. Every step was refused then,
+/// and FlyDive could not get out by itself.
+#[cfg(windows)]
+#[tokio::test]
+async fn without_an_active_window_a_page_opens_and_other_steps_stay_refused() {
+    use flydive::desktop::CheckResult::{Changed, Unavailable};
+    let page = || semantic("open_url", "https://example.com/");
+    let key = Update::Ready(Action::Key {
+        chord: vec!["Tab".into()],
+    });
+    for (check, prompt, step, opens) in [
+        (Unavailable, false, page(), true),
+        (Unavailable, true, page(), false),
+        (Changed, false, page(), false),
+        (Unavailable, false, key, false),
+    ] {
+        let io = Arc::new(Harness::default());
+        let control = io.start().await;
+        io.preflight.lock().unwrap().push_back(check);
+        io.prompt.store(prompt, Ordering::Relaxed);
+        let result = submit(&control, step).await;
+        assert_eq!(
+            matches!(result, Ok(ResultMsg::Verified(_))),
+            opens,
+            "{check:?} {prompt} {result:?}"
+        );
+        assert!(io.applied.lock().unwrap().is_empty());
+        control.stop().await.unwrap();
+    }
 }
 
 /// A verifier that never confirms, and can make the following captures fail.
@@ -10494,7 +10837,7 @@ async fn a_click_by_point_asks_when_the_control_has_a_risky_name() {
 #[tokio::test]
 async fn a_click_by_point_runs_on_a_harmless_or_unknown_control() {
     // An empty name stands for a lookup that failed.
-    let harmless = ["Mở", "Save", "", "Yes", "Hủy", "Hủy bỏ", "取消", "Cancel"].map(Some);
+    let harmless = ["Mở", "Save", "", "Hủy", "Hủy bỏ", "取消", "Cancel"].map(Some);
     for label in harmless.into_iter().chain([None]) {
         for update in by_point() {
             let io = Arc::new(Harness::default());
@@ -10521,6 +10864,7 @@ fn dialog(text: &str, focus: &str, field: bool) -> Option<FocusedDialog> {
         text: text.into(),
         focus: (!field).then(|| focus.into()),
         field,
+        menu: vec![],
     })
 }
 
@@ -10593,16 +10937,486 @@ async fn accepting_a_delete_dialog_asks_in_every_language() {
 #[tokio::test]
 async fn declining_or_another_dialog_does_not_ask() {
     let update = || by_point().into_iter().next().unwrap();
-    for label in ["No", "Cancel", "Không", "Hủy", "否(N)", "取消"] {
+    for label in [
+        "No",
+        "&No",
+        "Cancel",
+        "Không",
+        "Hủy",
+        "Huỷ bỏ",
+        "否(N)",
+        "取消",
+    ] {
         assert!(
             !asks(label, dialog(LOSS, "", false), update()).await,
             "{label}"
         );
     }
-    for other in [None, dialog("Save your changes?", "", false)] {
-        assert!(!asks("Yes", other.clone(), update()).await);
-        assert!(!asks("OK", other, update()).await);
+    let other = dialog("Save your changes?", "", false);
+    assert!(!asks("Yes", other.clone(), update()).await);
+    assert!(!asks("More details", other.clone(), update()).await);
+    assert!(!asks("OK", other, update()).await);
+}
+
+#[tokio::test]
+async fn unclear_buttons_and_data_loss_require_review() {
+    let update = || by_point().into_iter().next().unwrap();
+    // Require context for a bare acceptance. A readable harmless prompt
+    // stays routine, as does an ordinary icon outside a dialog.
+    for label in ["Yes", "OK", "Có", "Vâng"] {
+        assert!(asks(label, None, update()).await, "{label}");
+        assert!(
+            asks(label, dialog("", label, false), update()).await,
+            "{label}"
+        );
+        assert!(
+            !asks(label, dialog("Show preview?", label, false), update()).await,
+            "{label}"
+        );
     }
+    assert!(!asks("Button1", None, update()).await);
+    assert!(asks("Button1", dialog("", "", false), update()).await);
+    // Yes keeps the work here.
+    let save = dialog("Save changes? Unsaved changes will be lost.", "", false);
+    assert!(!asks("Yes", save, update()).await);
+    for (label, question) in [
+        ("", LOSS),
+        ("✓", LOSS),
+        ("Button1", LOSS),
+        ("Icon 2", "Các thay đổi chưa lưu sẽ bị mất. Tiếp tục?"),
+        ("Không lưu", "Save your changes?"),
+        ("Vâng", "Bạn có muốn xóa mục này không?"),
+        ("Có", "Các thay đổi chưa lưu sẽ bị mất. Tiếp tục?"),
+        ("Có", "Tệp đã tồn tại. Bạn có muốn ghi đè không?"),
+        ("Thay thế", "Tệp đã tồn tại."),
+        ("Replace", "A file with that name already exists."),
+        ("Yes to all", "Permanently delete these files?"),
+        ("Co", "Ban co muon xoa muc nay khong?"),
+        (
+            "Yes",
+            "This file already exists. Do you want to replace it?",
+        ),
+        ("OK", "Empty the Recycle Bin?"),
+        ("はい", "このファイルを削除しますか？"),
+    ] {
+        assert!(
+            asks(label, dialog(question, "", false), update()).await,
+            "{label}: {question}"
+        );
+    }
+    assert!(asks("", dialog(LOSS, "", false), query_click("Button1")).await);
+}
+
+#[tokio::test]
+async fn popup_guard_failed_hit_test_is_not_evidence_that_the_dialog_is_gone() {
+    for label in [Some("OK"), Some("Có"), Some("Button1"), Some(""), None] {
+        let io = Arc::new(Harness::default());
+        *io.label.lock().unwrap() = label.map(Into::into);
+        // A successful focus lookup would report a harmless, unrelated dialog.
+        *io.dialog.lock().unwrap() = dialog("Save your changes?", "Save", false);
+        io.fail_dialog.store(true, Ordering::Relaxed);
+        let control = io.start().await;
+        control.observe(CaptureRequest::default()).await.unwrap();
+        review(&control, by_point().into_iter().next().unwrap()).await;
+        assert!(io.applied.lock().unwrap().is_empty(), "{label:?}");
+        let _ = control.stop().await;
+    }
+}
+
+#[tokio::test]
+async fn popup_guard_unknown_answer_cannot_discard_work() {
+    let update = || by_point().into_iter().next().unwrap();
+    for (label, question) in [
+        ("", "Save your changes?"),
+        ("Button1", "Lưu thay đổi?"),
+        ("✓", "Save changes?"),
+        ("Tiến hành", LOSS),
+        ("Do it", "Replace this file?"),
+    ] {
+        assert!(
+            asks(label, dialog(question, "", false), update()).await,
+            "{label:?} {question}"
+        );
+    }
+    for label in ["Cancel", "Hủy", "Huỷ bỏ", "取消", "&No", "Không"] {
+        assert!(
+            !asks(label, dialog(LOSS, "", false), update()).await,
+            "{label}"
+        );
+    }
+    assert!(asks("No", dialog("Save your changes?", "", false), update()).await);
+    assert!(!asks("Yes", dialog("Save your changes?", "", false), update()).await);
+}
+
+#[tokio::test]
+async fn the_dialog_under_the_pointer_can_differ_from_keyboard_focus() {
+    for label in [Some("Có"), None] {
+        let io = Arc::new(Harness::default());
+        *io.label.lock().unwrap() = label.map(Into::into);
+        *io.dialog.lock().unwrap() = dialog("Save your changes?", "Save", false);
+        *io.hit_dialog.lock().unwrap() = dialog(LOSS, "", false);
+        let control = io.start().await;
+        control.observe(CaptureRequest::default()).await.unwrap();
+        review(&control, by_point().into_iter().next().unwrap()).await;
+        assert!(io.applied.lock().unwrap().is_empty());
+        let _ = control.stop().await;
+    }
+}
+
+/// The user decides whether unsaved work may be lost.
+#[tokio::test]
+async fn closing_without_saving_asks() {
+    let update = || by_point().into_iter().next().unwrap();
+    for text in [
+        "Save your changes?",
+        "Do you want to save changes to Untitled?",
+        "Bạn có muốn lưu thay đổi không?",
+        "是否保存对文档的更改？",
+    ] {
+        for (label, expected) in [
+            ("No", true),
+            ("&No", true),
+            ("Không", true),
+            ("否(N)", true),
+            ("Don't save", true),
+            ("Don’t Save", true),
+            ("Do&n't Save", true),
+            ("Không lưu", true),
+            ("不保存", true),
+            ("Save", false),
+            ("Yes", false),
+            ("Cancel", false),
+        ] {
+            let found = asks(label, dialog(text, "", false), update()).await;
+            assert_eq!(found, expected, "{text} {label}");
+        }
+        for (update, focus, expected) in [
+            (press(&["n"]), "Save", true),
+            (press(&["alt", "n"]), "Save", true),
+            (press(&["space"]), "Don't save", true),
+            (press(&["space"]), "No", true),
+            (press(&["space"]), "Save", false),
+            (press(&["s"]), "Save", false),
+            (press(&["escape"]), "Save", false),
+        ] {
+            let found = asks("", dialog(text, focus, false), update.clone()).await;
+            assert_eq!(found, expected, "{text} {update:?} {focus}");
+        }
+    }
+}
+
+/// The Win+X menu shut the PC down after one letter, without a card.
+#[tokio::test]
+async fn a_letter_that_chooses_a_risky_menu_item_asks() {
+    let menu = |items: &[(&str, Option<char>)]| {
+        Some(FocusedDialog {
+            menu: items
+                .iter()
+                .map(|&(name, key)| flydive::desktop::MenuItem {
+                    name: name.into(),
+                    key,
+                })
+                .collect(),
+            ..Default::default()
+        })
+    };
+    let power = menu(&[
+        ("Sign out", Some('i')),
+        ("Sleep", Some('s')),
+        ("Shut down", Some('u')),
+        ("Restart", Some('r')),
+    ]);
+    for (keys, expected) in [
+        (&["u"][..], true),
+        (&["U"], true),
+        (&["shift", "r"], true),
+        (&["i"], true),
+        (&["space"], true),
+        (&["s"], false),
+        (&["escape"], false),
+        (&["down"], false),
+    ] {
+        assert_eq!(
+            asks("", power.clone(), press(keys)).await,
+            expected,
+            "{keys:?}"
+        );
+    }
+    let text = |text: &str| Update::Ready(Action::Text(text.into()));
+    assert!(asks("", power.clone(), text("u")).await);
+    assert!(asks("", power.clone(), text("su")).await);
+    // The name under the click cannot be read.
+    let click = || {
+        Update::Ready(Action::Click {
+            target: Target::Point(NormPoint { x: 0.5, y: 0.5 }),
+            button: MouseButton::Left,
+            count: 1,
+        })
+    };
+    assert!(asks("", power.clone(), click()).await);
+    assert!(!asks("", menu(&[("Copy", None)]), click()).await);
+    assert!(!asks("Sleep", power, click()).await);
+    assert!(asks("Shut down", None, click()).await);
+    // Without access keys any letter can choose the item.
+    let unknown = menu(&[("Close other tabs", None), ("New tab", None)]);
+    assert!(asks("", unknown, press(&["o"])).await);
+    // A menu that is open and cannot be read.
+    assert!(asks("", menu(&[("", None)]), press(&["s"])).await);
+    assert!(!asks("", menu(&[("Copy", None), ("Paste", None)]), press(&["c"])).await);
+}
+
+#[tokio::test]
+async fn each_step_of_a_block_sees_the_menu_that_the_step_before_opened() {
+    let io = Arc::new(Harness::default());
+    *io.next_dialog.lock().unwrap() = Some(FocusedDialog {
+        menu: vec![flydive::desktop::MenuItem {
+            name: "Shut down".into(),
+            key: Some('u'),
+        }],
+        ..Default::default()
+    });
+    let control = io
+        .start_with_config(ControlConfig {
+            action_block_enabled: true,
+            ..config()
+        })
+        .await;
+    control.observe(CaptureRequest::default()).await.unwrap();
+    let envelope = envelope(&control.status().await.unwrap());
+    let key = |key: &str| ActionBlockStep::PressKey {
+        chord: vec![key.into()],
+    };
+    let block = ActionBlock::new(vec![key("down"), key("u")]).unwrap();
+    let handle = control.clone();
+    let running = tokio::spawn(async move { handle.submit(envelope, Update::Block(block)).await });
+    timeout(Duration::from_secs(5), async {
+        while control.status().await.unwrap().state != SessionState::Reviewing {
+            assert!(!running.is_finished());
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(io.applied.lock().unwrap().len(), 1);
+    // The card names the item and not only the key.
+    let details = io.last_review().details;
+    assert_eq!(details.target.as_deref(), Some("Shut down"));
+}
+
+/// Edge closed every tab of the user from its tab menu, without a card.
+#[tokio::test]
+async fn closing_a_tab_or_a_window_asks_and_a_popup_does_not() {
+    let click = |button| {
+        Update::Ready(Action::Click {
+            target: Target::Point(NormPoint { x: 0.25, y: 0.75 }),
+            button,
+            count: 1,
+        })
+    };
+    for (label, expected) in [
+        ("Close tab\tCtrl+W", true),
+        ("Close other tabs", true),
+        ("Close tabs to the right", true),
+        ("Close window", true),
+        ("Close all windows", true),
+        ("Đóng thẻ", true),
+        ("Đóng các thẻ khác", true),
+        ("Đóng cửa sổ", true),
+        ("关闭其他标签页", true),
+        ("Tab schließen", true),
+        ("Close\nclose window", true),
+        ("Đóng\nclose window", true),
+        ("Shut down", true),
+        ("Update and restart", true),
+        ("Restart now", true),
+        ("更新并关机", true),
+        ("Sign out", true),
+        ("Tắt máy", true),
+        ("Sleep", false),
+        ("How to restart Windows", false),
+        ("Close", false),
+        ("Đóng", false),
+        ("How to close all tabs in Edge", false),
+        ("New tab to the right", false),
+        ("Example\ntab item", false),
+    ] {
+        let found = asks(label, None, click(MouseButton::Left)).await;
+        assert_eq!(found, expected, "{label}");
+    }
+    assert!(asks("Example\ntab item", None, click(MouseButton::Middle)).await);
+    assert!(!asks("A link", None, click(MouseButton::Middle)).await);
+    assert!(asks("", None, query_click("Close other tabs")).await);
+    assert!(asks("", None, press(&["ctrl", "f4"])).await);
+}
+
+fn window(id: u64, title: &'static str, process: u32, visible: bool) -> FakeWindow {
+    FakeWindow {
+        id,
+        title,
+        process,
+        visible,
+    }
+}
+
+/// Window 0 is in front and belongs to the user.
+async fn with_windows(windows: Vec<FakeWindow>) -> (Arc<Harness>, ControlHandle) {
+    let io = Arc::new(Harness::default());
+    *io.windows.lock().unwrap() = Some(windows);
+    let control = io.start().await;
+    (io, control)
+}
+
+#[tokio::test]
+async fn closing_a_window_of_the_user_asks_and_names_it() {
+    let (io, control) = with_windows(vec![
+        window(0, "Draft", 1, true),
+        window(5, "Report - Word", 2, true),
+    ])
+    .await;
+    let id = review(&control, semantic("close_window", "Report - Word")).await;
+    let details = io.last_review().details;
+    assert_eq!(details.action, flydive::overlay::ReviewAction::CloseWindow);
+    assert_eq!(details.target.as_deref(), Some("Report - Word"));
+    assert_eq!(details.application.as_deref(), Some("app.exe"));
+    assert!(io.closes.lock().unwrap().is_empty());
+    io.confirm(id);
+    until_logged(&io, "close").await;
+    assert_eq!(*io.closes.lock().unwrap(), ["5"]);
+}
+
+/// Windows can give the number of a closed window to another program.
+#[tokio::test]
+async fn an_approval_does_not_cover_another_window_with_the_same_id() {
+    let (io, control) = with_windows(vec![
+        window(0, "Draft", 1, true),
+        window(5, "Report", 2, true),
+    ])
+    .await;
+    let id = review(&control, semantic("close_window", "Report")).await;
+    io.windows.lock().unwrap().as_mut().unwrap()[1].process = 3;
+    io.confirm(id);
+    until_logged(&io, "close").await;
+    assert!(io.closes.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn close_window_reports_what_it_cannot_do() {
+    let (io, control) = with_windows(vec![
+        window(5, "Report", 2, true),
+        window(6, "Report", 2, true),
+    ])
+    .await;
+    for (target, expected) in [("Report", "close_window"), ("Missing", "no window matches")] {
+        let error = submit(&control, semantic("close_window", target))
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains(expected), "{error}");
+    }
+    assert!(io.closes.lock().unwrap().is_empty());
+}
+
+/// Only on Windows does `open_url` go through the backend.
+#[cfg(windows)]
+mod opened {
+    use super::*;
+
+    async fn open(windows: Vec<FakeWindow>, brings: FakeWindow) -> (Arc<Harness>, ControlHandle) {
+        let (io, control) = with_windows(windows).await;
+        *io.brings.lock().unwrap() = Some(brings);
+        let result = submit(&control, semantic("open_url", "https://example.com/"))
+            .await
+            .unwrap();
+        let text = result.wire_payload().to_string();
+        assert!(text.contains("ew window"), "{text}");
+        (io, control)
+    }
+
+    #[tokio::test]
+    async fn a_window_that_flydive_opened_closes_without_a_card() {
+        let (io, control) = open(
+            vec![window(0, "Draft", 1, true)],
+            window(5, "Example", 2, true),
+        )
+        .await;
+        let result = submit(&control, semantic("close_window", "Example"))
+            .await
+            .unwrap();
+        assert!(
+            matches!(&result, ResultMsg::Verified(e) if matches!(e.verdict, Verdict::Confirmed { .. })),
+            "{result:?}"
+        );
+        assert_eq!(*io.closes.lock().unwrap(), ["5"]);
+    }
+
+    #[tokio::test]
+    async fn a_window_that_stays_open_is_left_to_the_user() {
+        let (io, control) = open(
+            vec![window(0, "Draft", 1, true)],
+            window(5, "Example", 2, true),
+        )
+        .await;
+        io.stays_open.store(true, Ordering::Relaxed);
+        let result = submit(&control, semantic("close_window", "Example"))
+            .await
+            .unwrap();
+        assert!(
+            matches!(&result, ResultMsg::Verified(e) if matches!(e.verdict, Verdict::Uncertain { .. })),
+            "{result:?}"
+        );
+        assert_eq!(*io.closes.lock().unwrap(), ["5"]);
+    }
+
+    #[tokio::test]
+    async fn a_window_that_was_only_hidden_before_asks() {
+        let (io, control) = open(
+            vec![window(0, "Draft", 1, true), window(5, "Example", 2, false)],
+            window(5, "Example", 2, true),
+        )
+        .await;
+        review(&control, semantic("close_window", "Example")).await;
+        assert!(io.closes.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_window_that_the_user_has_used_asks() {
+        for external in [false, true] {
+            let (io, control) = open(
+                vec![window(0, "Draft", 1, true)],
+                window(5, "Example", 2, true),
+            )
+            .await;
+            let click = InputKind::Button {
+                button: MouseButton::Left,
+                pressed: true,
+                on_overlay: false,
+            };
+            if external {
+                io.external(click);
+            } else {
+                io.physical(click);
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            if control.status().await.unwrap().state != SessionState::Ready {
+                control.resume().await.unwrap();
+            }
+            review(&control, semantic("close_window", "Example")).await;
+            assert!(io.closes.lock().unwrap().is_empty());
+        }
+    }
+}
+
+/// The card has to say what it is about to close.
+#[tokio::test]
+async fn the_card_for_a_risky_control_shows_its_name() {
+    let io = Arc::new(Harness::default());
+    *io.label.lock().unwrap() = Some("Close other tabs".into());
+    let control = io.start().await;
+    control.observe(CaptureRequest::default()).await.unwrap();
+    review(&control, by_point()[0].clone()).await;
+    assert_eq!(
+        io.last_review().details.target.as_deref(),
+        Some("Close other tabs")
+    );
 }
 
 #[tokio::test]
@@ -10611,6 +11425,8 @@ async fn keys_that_accept_a_delete_dialog_ask() {
     for (update, focus, field, expected) in [
         (press(&["space"]), "Yes", false, true),
         (press(&["space"]), "", false, true),
+        (press(&["space"]), "Button1", false, true),
+        (press(&["space"]), "Huỷ bỏ", false, false),
         (press(&["space"]), "No", false, false),
         (press(&["y"]), "No", false, true),
         (press(&["alt", "y"]), "No", false, true),
@@ -10626,10 +11442,8 @@ async fn keys_that_accept_a_delete_dialog_ask() {
     ] {
         let found = asks("", dialog(LOSS, focus, field), update.clone()).await;
         assert_eq!(found, expected, "{update:?} {focus:?} {field}");
-        // The same keys are ordinary anywhere else.
-        for other in [None, dialog("Save your changes?", focus, field)] {
-            assert!(!asks("", other, update.clone()).await, "{update:?}");
-        }
+        // The same keys are ordinary where no dialog is open.
+        assert!(!asks("", None, update.clone()).await, "{update:?}");
     }
 }
 
@@ -10651,6 +11465,250 @@ async fn enter_runs_without_a_card_when_a_web_page_itself_has_the_focus() {
         assert_eq!(control.status().await.unwrap().review_id, None);
         assert!(!io.applied.lock().unwrap().is_empty(), "{result:?}");
     }
+}
+
+async fn asks_in(focus: Option<FocusKind>, open: Option<FocusedDialog>, update: Update) -> bool {
+    let io = Arc::new(Harness::default());
+    *io.focus.lock().unwrap() = focus;
+    *io.dialog.lock().unwrap() = open;
+    let control = io.start().await;
+    control.observe(CaptureRequest::default()).await.unwrap();
+    let asked = matches!(submit(&control, update).await, Ok(ResultMsg::Nack { .. }));
+    assert_eq!(asked, control.status().await.unwrap().review_id.is_some());
+    assert_eq!(asked, io.applied.lock().unwrap().is_empty());
+    asked
+}
+
+fn run_box(command: &str, field: bool) -> Option<flydive::desktop::RunBox> {
+    Some(flydive::desktop::RunBox {
+        command: command.into(),
+        field,
+    })
+}
+
+/// "Press Return" did not say that it would run what the box still held.
+#[tokio::test]
+async fn the_run_box_asks_with_its_command_unless_that_only_opens_a_known_tool() {
+    let ok = || {
+        Update::Ready(Action::Click {
+            target: Target::Point(NormPoint { x: 0.5, y: 0.5 }),
+            button: MouseButton::Left,
+            count: 1,
+        })
+    };
+    let named = || Update::SemanticAction {
+        intent: "click".into(),
+        target: "OK".into(),
+        expected_effect: "opened".into(),
+    };
+    let steps = |command: &'static str| {
+        [
+            (press(&["Enter"]), run_box(command, true)),
+            (press(&["Return"]), run_box(command, false)),
+            (press(&["Space"]), run_box(command, false)),
+            (ok(), run_box(command, false)),
+        ]
+    };
+    for (command, asks) in [
+        ("winver", false),
+        (" Notepad.exe ", false),
+        ("ms-settings:printers", false),
+        ("control printers", false),
+        ("cmd", true),
+        ("cmd /c del C:\\one", true),
+        ("powershell", true),
+        ("notepad C:\\one.txt", true),
+        ("C:\\one\\winver.exe", true),
+        ("control one.cpl", true),
+        ("ms-settings:printers & calc", true),
+        ("shell:startup", true),
+        ("unknown", true),
+        // Unreadable.
+        ("", true),
+    ] {
+        for (update, open) in steps(command) {
+            let io = Arc::new(Harness::default());
+            *io.run_box.lock().unwrap() = open;
+            *io.focus.lock().unwrap() = Some(FocusKind::Unknown);
+            let label = format!("{command:?} {update:?}");
+            let control = io.start().await;
+            control.observe(CaptureRequest::default()).await.unwrap();
+            let result = submit(&control, update).await;
+            assert_eq!(
+                matches!(result, Ok(ResultMsg::Nack { .. })),
+                asks,
+                "{label}"
+            );
+            if asks && !command.is_empty() {
+                let card = io.last_review();
+                assert_eq!(
+                    card.details.action,
+                    flydive::overlay::ReviewAction::Run {
+                        command: command.into()
+                    }
+                );
+            }
+        }
+    }
+    for (update, field, asks) in [
+        // As administrator, or with other text than the box holds now.
+        (press(&["Ctrl", "Shift", "Enter"]), true, true),
+        (Update::Ready(Action::Text("winver\n".into())), true, true),
+        (press(&["w"]), false, true),
+        (named(), true, false),
+        // These only edit the command.
+        (
+            Update::Ready(Action::Text("cmd /c one".into())),
+            true,
+            false,
+        ),
+        (press(&["Space"]), true, false),
+        (press(&["Backspace"]), true, false),
+        (press(&["Delete"]), true, false),
+    ] {
+        let io = Arc::new(Harness::default());
+        *io.run_box.lock().unwrap() = run_box("winver", field);
+        *io.focus.lock().unwrap() = Some(FocusKind::Unknown);
+        let label = format!("{update:?}");
+        let control = io.start().await;
+        control.observe(CaptureRequest::default()).await.unwrap();
+        let asked = submit(&control, update.clone()).await;
+        assert_eq!(
+            control.status().await.unwrap().review_id.is_some(),
+            asks,
+            "{label} {asked:?}"
+        );
+        // The box does not hold this text yet, so its command is not the one.
+        if let Update::Ready(Action::Text(_)) = &update
+            && asks
+        {
+            assert!(matches!(
+                io.last_review().details.action,
+                flydive::overlay::ReviewAction::Text { .. }
+            ));
+        }
+    }
+}
+
+/// Windows can complete a typed command after it was read.
+#[tokio::test]
+async fn a_run_box_that_changed_since_the_check_is_not_run() {
+    let io = Arc::new(Harness::default());
+    *io.run_box.lock().unwrap() = run_box("cmd", true);
+    *io.focus.lock().unwrap() = Some(FocusKind::Unknown);
+    let control = io.start().await;
+    control.observe(CaptureRequest::default()).await.unwrap();
+    submit(&control, press(&["Enter"])).await.unwrap();
+    let review = control.status().await.unwrap().review_id.unwrap();
+    *io.run_box.lock().unwrap() = run_box("cmd /c one", true);
+    let _ = click_confirm(&io, &control, review).await;
+    assert!(io.applied.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn enter_and_delete_ask_only_where_something_can_be_sent_or_lost() {
+    use FocusKind::*;
+    let lines = || Update::Ready(Action::Text("one\ntwo\n".into()));
+    // Whether Enter, text with line breaks and Delete ask.
+    for (focus, expected) in [
+        (Some(Search), [false, true, false]),
+        (Some(Cell), [false, false, true]),
+        (Some(Risky), [true, true, true]),
+        (Some(Text), [false, false, false]),
+        (Some(Item), [false, true, true]),
+        (Some(Page), [false, true, true]),
+        (Some(Field), [true, true, false]),
+        (Some(Control), [true, true, true]),
+        (Some(Dialog), [true, true, true]),
+        (Some(Unknown), [true, true, true]),
+        (None, [true, true, true]),
+    ] {
+        let updates = [press(&["Enter"]), lines(), press(&["Delete"])];
+        for (update, expected) in updates.into_iter().zip(expected) {
+            let label = format!("{focus:?} {update:?}");
+            assert_eq!(asks_in(focus, None, update).await, expected, "{label}");
+        }
+    }
+    // One search at a time, and no command for the Start menu.
+    for (typed, expected) in [
+        ("weather\n", false),
+        ("example.com/news\r\n", false),
+        ("https://example.com/news\n", false),
+        ("weather\nnews\n", true),
+        ("shutdown /s /t 0\n", true),
+        ("restart\n", true),
+        ("Tắt máy\n", true),
+        ("setup.exe\n", true),
+        ("C:/tools/clean.bat\n", true),
+    ] {
+        let update = Update::Ready(Action::Text(typed.into()));
+        let found = asks_in(Some(Search), None, update).await;
+        assert_eq!(found, expected, "{typed:?}");
+    }
+    for (focus, expected) in [(Risky, true), (Control, false), (Page, false)] {
+        assert_eq!(
+            asks_in(Some(focus), None, press(&["space"])).await,
+            expected
+        );
+    }
+    // A dialog that deletes something listens for Enter too.
+    for focus in [Search, Text, Item] {
+        let open = dialog(LOSS, "", false);
+        assert!(asks_in(Some(focus), open, press(&["Enter"])).await);
+    }
+    // The default button of a dialog can do something else than the item.
+    let plain = || dialog("Print", "", false);
+    assert!(asks_in(Some(Item), plain(), press(&["Enter"])).await);
+    assert!(!asks_in(Some(Search), plain(), press(&["Enter"])).await);
+    // Clears the data of a browser.
+    let clear = press(&["ctrl", "shift", "Delete"]);
+    assert!(asks_in(Some(Field), None, clear).await);
+}
+
+#[tokio::test]
+async fn routine_words_do_not_ask_and_risky_steps_still_do() {
+    let text = |text: &str| Update::Ready(Action::Text(text.into()));
+    for update in [
+        text("please send the format and reset the password"),
+        text("rm -rf build"),
+        // Elsewhere this would open a real browser.
+        #[cfg(windows)]
+        semantic("open_url", "https://example.org/search?q=delete+a+file"),
+    ] {
+        assert!(!asks("", None, update.clone()).await, "{update:?}");
+    }
+    let click = || by_point()[0].clone();
+    for label in [
+        "Send",
+        "Post",
+        "Post\nPost",
+        "Reply",
+        "Place order",
+        "Place your order",
+        "Sign out",
+        "Delete",
+        "Discard draft",
+        "Buy now",
+        "Install",
+        "Shut down",
+        "Close other tabs",
+        "Gửi",
+        "Night light\nsystem setting",
+    ] {
+        assert!(asks(label, None, click()).await, "{label}");
+    }
+    for label in [
+        "Terminal",
+        "Printers",
+        "Installed apps",
+        "Search",
+        "Format cells",
+        "Blog post",
+    ] {
+        assert!(!asks(label, None, click()).await, "{label}");
+    }
+    let replace = dialog("The file already exists. Replace it?", "Yes", false);
+    assert!(asks("Yes", replace, click()).await);
 }
 
 #[tokio::test]
