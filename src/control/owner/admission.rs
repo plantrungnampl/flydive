@@ -167,7 +167,9 @@ impl SafetyAdmission {
         ) {
             Ok(admission) => {
                 // Keeps the first rule, so this names only a card of the policy's own.
-                let _ = attempt.rule.set("policy");
+                if matches!(admission, AdmissionDecision::Review { .. }) {
+                    let _ = attempt.rule.set("policy");
+                }
                 Ok(admission)
             }
             Err(code) => {

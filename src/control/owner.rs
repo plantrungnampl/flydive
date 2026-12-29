@@ -2011,8 +2011,12 @@ impl Owner {
         // Asking again about one step is neither a repetition nor optional.
         let asking_again = self.reconfirmed > 0;
         // An approval from before the interruption never covers its repetition.
+        // A key is judged again by where the focus is now, so an Enter that
+        // could send something still asks.
         let must_ask = asking_again
-            || (self.resumed && self.approved.iter().any(|a| gate::same_step(a, &update)));
+            || (self.resumed
+                && !matches!(update, Update::Ready(Action::Key { .. }))
+                && self.approved.iter().any(|a| gate::same_step(a, &update)));
         let admission = admission::SafetyAdmission {
             block_source: self.block.as_ref().and_then(|run| run.source.clone()),
             review_id: self.status.next_seq - 1,
