@@ -439,7 +439,10 @@ fn declines(label: &str) -> bool {
     label.lines().any(|line| {
         let line = line.replace('&', "");
         let name = spaced(line.split(['(', '（']).next().unwrap_or_default());
-        matches!(name.trim(), "no" | "không" | "否")
+        matches!(
+            name.trim(),
+            "no" | "no to all" | "không" | "khong" | "否" | "いいえ" | "nein" | "non" | "нет"
+        )
     })
 }
 

@@ -156,7 +156,8 @@ impl From<io::Error> for InitError {
     }
 }
 
-/// Resolve without creating a file or directory. None selects stderr.
+/// Resolve without creating a file or directory. With no file, the full-screen
+/// console stays quiet and other roles log to stderr.
 pub fn resolve_target_path(
     settings: &LoggingSettings,
     overrides: &LogOverrides,
@@ -172,32 +173,41 @@ pub fn resolve_target_path(
             .clone()
             .map_or_else(|| config_dir().map(|p| p.join("run")), Ok)
     };
-    let Some(file) = overrides
+    let file = overrides
         .file
         .as_deref()
-        .or_else(|| settings.file.as_deref().map(Path::new))
-    else {
-        return if role == ProcessRole::Daemon {
-            Ok(Some(run_dir()?.join("daemon.log")))
-        } else {
-            Ok(None)
-        };
+        .or_else(|| settings.file.as_deref().map(Path::new));
+    let path = match file {
+        None => None,
+        Some(p) if p.file_name().is_none() => return Err(io::ErrorKind::InvalidInput.into()),
+        Some(p) if p.parent() == Some(Path::new("")) => Some(run_dir()?.join(p)),
+        Some(p) if overrides.file.is_none() && p.is_relative() => Some(
+            overrides
+                .base_dir
+                .clone()
+                .map_or_else(config_dir, Ok)?
+                .join(p),
+        ),
+        Some(p) => Some(p.to_owned()),
     };
-    if file.file_name().is_none() {
-        return Err(io::ErrorKind::InvalidInput.into());
+    match role {
+        ProcessRole::Daemon if path.is_none() => Ok(Some(run_dir()?.join("daemon.log"))),
+        ProcessRole::Ui if overrides.file.is_none() => {
+            // The TUI owns the terminal. Never take the daemon's configured log lock.
+            let ui = run_dir()?.join("ui.log");
+            let reserved = path.as_deref().is_some_and(|configured| {
+                if cfg!(windows)
+                    && let (Ok(a), Ok(b)) =
+                        (std::path::absolute(configured), std::path::absolute(&ui))
+                {
+                    return a.as_os_str().eq_ignore_ascii_case(b.as_os_str());
+                }
+                configured == ui
+            });
+            Ok((!reserved).then_some(ui))
+        }
+        _ => Ok(path),
     }
-    let path = if file.parent() == Some(Path::new("")) {
-        run_dir()?.join(file)
-    } else if overrides.file.is_none() && file.is_relative() {
-        overrides
-            .base_dir
-            .clone()
-            .map_or_else(config_dir, Ok)?
-            .join(file)
-    } else {
-        file.to_owned()
-    };
-    Ok(Some(path))
 }
 
 pub type InitResult = Result<Guard, InitError>;
@@ -215,7 +225,7 @@ impl Guard {
         self.warning
     }
 
-    /// The open log file. None means stderr.
+    /// The open log file, if file logging is active.
     pub fn file(&self) -> Option<&Path> {
         self.file.as_deref()
     }
@@ -257,7 +267,7 @@ fn prepare(
     let (filter, warning) = Filter::resolve(&settings.level, overrides.level.as_deref(), env)?;
     let path = resolve_target_path(settings, overrides, role)?;
     let format = overrides.format.unwrap_or(settings.format);
-    let (queue, worker) = writer::start(path.as_deref(), settings.max_file_bytes, format)?;
+    let (queue, worker) = writer::start(path.as_deref(), settings.max_file_bytes, format, role)?;
     Ok((
         Operational { filter, queue },
         Guard {
@@ -364,9 +374,13 @@ mod tests {
             base_dir: Some(base.clone()),
             ..Default::default()
         };
-        for role in [ProcessRole::Foreground, ProcessRole::Mcp, ProcessRole::Ui] {
+        for role in [ProcessRole::Foreground, ProcessRole::Mcp] {
             assert_eq!(resolve_target_path(&settings, &flags, role)?, None);
         }
+        assert_eq!(
+            resolve_target_path(&settings, &flags, ProcessRole::Ui)?,
+            Some(run.join("ui.log"))
+        );
         let role = ProcessRole::Daemon;
         assert_eq!(
             resolve_target_path(&settings, &flags, role)?,
@@ -382,7 +396,28 @@ mod tests {
             resolve_target_path(&settings, &flags, role)?,
             Some(base.join("other/configured.log"))
         );
+        assert_eq!(
+            resolve_target_path(&settings, &flags, ProcessRole::Ui)?,
+            Some(run.join("ui.log"))
+        );
+        settings.file = Some("ui.log".into());
+        assert_eq!(
+            resolve_target_path(&settings, &flags, ProcessRole::Ui)?,
+            None
+        );
+        #[cfg(windows)]
+        {
+            settings.file = Some("UI.LOG".into());
+            assert_eq!(
+                resolve_target_path(&settings, &flags, ProcessRole::Ui)?,
+                None
+            );
+        }
         flags.file = Some("cli.log".into());
+        assert_eq!(
+            resolve_target_path(&settings, &flags, ProcessRole::Ui)?,
+            Some(run.join("cli.log"))
+        );
         assert_eq!(
             resolve_target_path(&settings, &flags, role)?,
             Some(run.join("cli.log"))

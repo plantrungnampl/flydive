@@ -202,6 +202,25 @@ fn connected(app: &mut Console, nonce: uuid::Uuid, revision: u64, locale: Locale
     app.receive(&StatusCurrent, Ok(Status(status)))
 }
 #[test]
+fn close_history_is_readable_and_visible_in_activity() {
+    let mut record = serde_json::to_value(history_record(uuid::Uuid::new_v4(), 123)).unwrap();
+    let step = &mut record["steps"][0];
+    step["action"] = "close".into();
+    step["descriptor"] = "non_spatial".into();
+    let decoded: HistoryRecord = serde_json::from_value(record.clone()).unwrap();
+    assert_eq!(decoded.steps.steps()[0].action, HistoryAction::Close);
+    assert_eq!(serde_json::to_value(&decoded).unwrap(), record);
+    let mut app = Console::default();
+    app.settings.locale = Locale::En;
+    app.history = vec![decoded];
+    keys(&mut app, &[Char('3'), Enter]);
+    assert!(draw(&app, 80, 24).contains("Close window"));
+
+    record["steps"][0]["action"] = "unknown_action".into();
+    assert!(serde_json::from_value::<HistoryRecord>(record).is_err());
+}
+
+#[test]
 fn terminal_matrix() {
     let mut counts = [0; 3];
     let mut breakpoints = [0; 3];

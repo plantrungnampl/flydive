@@ -1549,8 +1549,7 @@ fn install_logging(
             settings.max_file_bytes = 0;
         }
         Some(
-            Command::Ui
-            | Command::Daemon(DaemonCommand::Stop | DaemonCommand::Status)
+            Command::Daemon(DaemonCommand::Stop | DaemonCommand::Status)
             | Command::Session(_)
             | Command::Record { .. }
             | Command::Mcp { .. },
@@ -1562,6 +1561,7 @@ fn install_logging(
         Err(logging::InitError::Io(e))
             if stopping
                 || default_file
+                || (role == ProcessRole::Ui && overrides.file.is_none())
                 || (role != ProcessRole::Daemon && e.kind() == io::ErrorKind::AddrInUse) =>
         {
             if stopping {

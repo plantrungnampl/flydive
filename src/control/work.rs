@@ -255,7 +255,8 @@ impl Work {
         Some(asks)
     }
 
-    /// The dialog around this point, or else the one in front. A failed lookup changes nothing. Never log what it
+    /// The dialog around this point, or else the one in front. A failed lookup
+    /// changes nothing. Never log what it
     /// says.
     pub(super) async fn dialog(
         &self,

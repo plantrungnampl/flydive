@@ -251,6 +251,90 @@ fn precedence_is_per_setting() {
     );
 }
 
+#[test]
+fn ui_polling_keeps_diagnostics_off_the_terminal() {
+    use flydive::telemetry::{HistoryRecord, JsonlLedger, TelemetryEvent, TelemetrySink};
+
+    const NAME: &str = "ui_polling_keeps_diagnostics_off_the_terminal";
+    const MODE: &str = "FLYDIVE_TEST_UI_LOG";
+    if std::env::var(CHILD).as_deref() == Ok(NAME) {
+        let home = std::env::home_dir().unwrap();
+        let mode = std::env::var(MODE).unwrap();
+        let settings = LoggingSettings {
+            file: Some("daemon.log".into()),
+            format: LogFormat::Jsonl,
+            max_file_bytes: if mode == "diskless" { 0 } else { 4096 },
+            ..Default::default()
+        };
+        let flags = LogOverrides {
+            file: (mode == "explicit").then(|| "chosen.log".into()),
+            ..Default::default()
+        };
+        let hook = std::panic::take_hook();
+        let guard = logging::install(&settings, &flags, ProcessRole::Ui).unwrap();
+        std::panic::set_hook(hook);
+        let ledger = JsonlLedger::new(home.join("telemetry")).unwrap();
+        let record = HistoryRecord {
+            timestamp_ms: 0,
+            session_id: uuid::Uuid::new_v4(),
+            generation_id: 1,
+            turn_id: 1,
+            state: control::SessionState::Ready,
+            elapsed_ms: 1,
+            steps: Default::default(),
+        };
+        ledger.record(TelemetryEvent::History(record)).unwrap();
+        let path = ledger.base_dir().join("history-1970-01-01.jsonl");
+        let good = fs::read(&path).unwrap();
+        for i in 0..3 {
+            if i == 2 {
+                fs::write(&path, &good).unwrap();
+                assert_eq!(ledger.history_records(usize::MAX).unwrap().len(), 1);
+            }
+            writeln!(
+                fs::OpenOptions::new().append(true).open(&path).unwrap(),
+                "{PRIVATE}"
+            )
+            .unwrap();
+            for _ in 0..4 {
+                assert_eq!(ledger.history_records(usize::MAX).unwrap().len(), 1);
+            }
+        }
+        tracing::warn!(target: "flydive::tui", "unrelated_ui_warning");
+        guard.shutdown();
+        return;
+    }
+    for mode in ["default", "explicit", "diskless"] {
+        let dir = tempdir().unwrap();
+        let out = checked(probe(NAME, dir.path()).env(MODE, mode).output().unwrap());
+        assert!(
+            out.stderr.is_empty(),
+            "{mode}: {:?}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let run = dir.path().join(".config/flydive/run");
+        assert!(!run.join("daemon.log.lock").exists());
+        if mode == "diskless" {
+            assert!(!run.exists());
+            continue;
+        }
+        let log = run.join(if mode == "explicit" {
+            "chosen.log"
+        } else {
+            "ui.log"
+        });
+        let text = fs::read_to_string(log).unwrap();
+        assert!(!text.contains(PRIVATE));
+        assert!(text.contains("unrelated_ui_warning"));
+        let counts: Vec<_> = records(&text)
+            .into_iter()
+            .filter(|e| e["fields"]["message"] == "Skipped invalid ledger records")
+            .map(|e| e["fields"]["skipped"].as_u64().unwrap())
+            .collect();
+        assert_eq!(counts, [1, 2, 1]);
+    }
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn ui_leaves_configured_log_available_for_daemon() {
