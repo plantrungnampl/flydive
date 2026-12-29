@@ -3,7 +3,7 @@
 Website: https://plantrungnampl.github.io/flydive/ (8 languages: en, zh-CN, de, ja, ko, es, pt-BR, ru)
 Repository: https://github.com/plantrungnampl/flydive
 License: MIT OR Apache-2.0
-Latest release manifest: https://plantrungnampl.github.io/flydive/latest.json (no FlyDive release published yet; build from source)
+Latest release manifest: https://plantrungnampl.github.io/flydive/latest.json
 Toolchain: Rust 1.89+, edition 2024, 389 packages in Cargo.lock (zero analytics or telemetry SDKs).
 
 ## Summary
@@ -47,7 +47,7 @@ Three separate statements:
 Loopback vs LAN: only `127.0.0.1`, `::1`, and `localhost` stay on device. Private LAN hosts receive data outside this computer.
 Wake words require loopback STT and loopback `speech_eot`.
 Memory clearing (`zeroize 1.9.2`): clears selected credential and auth request buffers on drop (11 references in 3 source files); does not guarantee removal from OS env, reallocations, TLS/kernel buffers, swap, or crash dumps.
-Local Confirm: all four native desktop backends advertise `keyboard_confirmation = false`; confirmation requires a physically verified local HUD click.
+Local Confirm: confirmation requires a physically verified local HUD click. On Windows, a fresh physical Enter press on a visible card also confirms (`keyboard_confirmation = true` while input monitoring runs); the other native desktop backends advertise `false`.
 
 ## Honest Disclosures (December 23, 2026)
 - FlyDive builds for Windows are not signed.

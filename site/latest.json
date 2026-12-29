@@ -1,10 +1,10 @@
 {
   "schema": 1,
-  "latest_release": null,
+  "latest_release": "0.5.0",
   "main_version": "0.5.0",
-  "updated_at": "2026-12-23",
+  "updated_at": "2026-12-29",
   "release_url": "https://github.com/plantrungnampl/flydive/releases",
   "install_sh": "https://plantrungnampl.github.io/flydive/install.sh",
   "install_ps1": "https://plantrungnampl.github.io/flydive/install.ps1",
-  "notes": "FlyDive has not published a release yet; build from source."
+  "notes": "Unsigned builds. Verify downloads against the release SHA256SUMS."
 }

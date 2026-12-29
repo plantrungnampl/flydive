@@ -56,7 +56,7 @@ cargo install --locked --git https://github.com/plantrungnampl/flydive
 irm https://raw.githubusercontent.com/plantrungnampl/flydive/main/scripts/install.ps1 | iex
 ```
 
-У FlyDive пока нет готовых сборок. Пока они не появятся в [GitHub Releases](https://github.com/plantrungnampl/flydive/releases), скрипты установки и ссылки ниже не работают: собирайте из исходного кода. После выпуска сверяйте загрузки с `SHA256SUMS`.
+Скрипты загружают последнюю сборку из [GitHub Releases](https://github.com/plantrungnampl/flydive/releases) и сверяют её с `SHA256SUMS`. Затем запустите `flydive ui`: мастер первого запуска поможет настроить провайдера моделей. Сначала в каждом выпуске появляется архив для Windows, а архивы для Linux и macOS добавляются после сборки. Если вашего архива ещё нет, соберите из исходного кода.
 
 <details>
 <summary>Прямые загрузки релиза и заметки для первого запуска</summary>

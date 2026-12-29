@@ -56,7 +56,7 @@ cargo install --locked --git https://github.com/plantrungnampl/flydive
 irm https://raw.githubusercontent.com/plantrungnampl/flydive/main/scripts/install.ps1 | iex
 ```
 
-FlyDive 尚未发布预编译包。在 [GitHub Releases](https://github.com/plantrungnampl/flydive/releases) 发布之前，安装脚本与下方下载链接均不可用，请从源码构建。发布后请对照 `SHA256SUMS` 校验下载文件。
+安装脚本会从 [GitHub Releases](https://github.com/plantrungnampl/flydive/releases) 下载最新版本，并用 `SHA256SUMS` 校验。安装后运行 `flydive ui`，首次运行向导会帮你配置模型服务。每次发布先提供 Windows 压缩包，Linux 和 macOS 压缩包构建完成后再补上；如果还没有你的平台，请从源码构建。
 
 <details>
 <summary>预编译包下载与各平台首次运行说明</summary>

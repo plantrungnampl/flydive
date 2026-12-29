@@ -56,7 +56,7 @@ cargo install --locked --git https://github.com/plantrungnampl/flydive
 irm https://raw.githubusercontent.com/plantrungnampl/flydive/main/scripts/install.ps1 | iex
 ```
 
-FlyDive aún no tiene binarios precompilados. Hasta que aparezcan en [GitHub Releases](https://github.com/plantrungnampl/flydive/releases), los scripts de instalación y los enlaces de descarga no funcionan: compila desde el código fuente. Después, verifica las descargas con `SHA256SUMS`.
+Los scripts descargan la última versión de [GitHub Releases](https://github.com/plantrungnampl/flydive/releases) y la comprueban con su `SHA256SUMS`. Después, ejecuta `flydive ui`: el asistente inicial configura un proveedor de modelos. Cada versión empieza con el archivo de Windows; los de Linux y macOS se añaden cuando terminan de compilarse. Si el tuyo aún no está, compila desde el código fuente.
 
 <details>
 <summary>Descargas directas y notas de primer inicio</summary>
