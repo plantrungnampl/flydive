@@ -1089,6 +1089,7 @@ pub(super) fn searches_once(update: &Update) -> bool {
 }
 
 /// The name of a field starts by saying that it searches.
+#[cfg(windows)]
 pub(crate) fn names_a_search(name: &str) -> bool {
     let name = spaced(name);
     [

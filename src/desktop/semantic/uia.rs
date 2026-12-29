@@ -19,8 +19,7 @@ use crate::{
     control::EntryEvidenceRef,
     desktop::{
         DesktopError, EntryEvidence, EntryReason, EntrySource, EntryState, FocusKind,
-        FocusedDialog, FocusedInput, LABEL_CLOSES, LABEL_SETTING, LABEL_TAB, MenuItem, Rect,
-        SemanticSnapshot, WindowIdentity,
+        FocusedDialog, FocusedInput, Rect, SemanticSnapshot, WindowIdentity,
         semantic::{
             ENTRY_TIMEOUT, FOCUS_TIMEOUT, PLACE_TIMEOUT, SemanticNode, SemanticProvider,
             SnapshotBuilder, SnapshotLimits,
@@ -345,6 +344,7 @@ fn serve(
     output.flush()
 }
 
+#[cfg(windows)]
 fn middle(r: Rect) -> (i32, i32) {
     (
         r.x.saturating_add_unsigned(r.width / 2),
@@ -407,7 +407,7 @@ fn push_node(
 #[cfg(windows)]
 mod native {
     use super::*;
-    use crate::desktop::win32;
+    use crate::desktop::{LABEL_CLOSES, LABEL_SETTING, LABEL_TAB, MenuItem, win32};
     use windows::Win32::{
         Foundation::{E_ACCESSDENIED, HWND, POINT},
         System::{
