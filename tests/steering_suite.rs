@@ -16,7 +16,7 @@ use std::{
 use flydive::{
     audio::{AudioBackend, AudioError, Pcm},
     control::*,
-    desktop::{InputKind, MouseButton},
+    desktop::{FocusKind, InputKind, MouseButton},
     i18n::MsgKey,
     models::{BrainEvent, ModelBundle, NoopDecider, brain},
     overlay::{OverlayEvent, ReviewActivation, ReviewPrompt},
@@ -1527,6 +1527,21 @@ async fn an_approved_enter_is_never_sent_twice_after_resume() {
     desk.next_card((old.review_id, old.presentation_id)).await;
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(desk.applied(), 1);
+}
+
+#[tokio::test]
+async fn an_approved_enter_that_is_harmless_after_resume_does_not_ask() {
+    let desk = enter_card().await;
+    desk.io.confirm(desk.io.last_review().review_id);
+    desk.chat.nth(2).await;
+    desk.nudge();
+    desk.paused().await;
+    // The focus is in a search box now, where Enter only searches.
+    *desk.io.focus.lock().unwrap() = Some(FocusKind::Search);
+    desk.chat.reply(enter());
+    desk.carry_on().await;
+    desk.chat.nth(4).await;
+    assert_eq!(desk.applied(), 2);
 }
 
 impl Desk {

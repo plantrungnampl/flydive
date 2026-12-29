@@ -303,7 +303,6 @@ fn sensitive(text: &str) -> bool {
         "erase",
         "remove",
         "wipe",
-        "format",
         "send",
         "submit",
         "transfer",
@@ -315,7 +314,6 @@ fn sensitive(text: &str) -> bool {
         "overwrite",
         "uninstall",
         "shutdown",
-        "unknown",
         "rm",
         "payment",
         "checkout",
@@ -378,6 +376,17 @@ fn risky(input: &RiskInput) -> bool {
             target,
             expected_effect,
         } => {
+            // The owner has its own rules for these. What the model expects of
+            // them says nothing about the risk.
+            if ["launch_app", "open_url", "focus_window", "close_window"]
+                .iter()
+                .any(|known| intent.eq_ignore_ascii_case(known))
+            {
+                return target.trim().is_empty();
+            }
+            if intent.eq_ignore_ascii_case("clipboard_paste") {
+                return false;
+            }
             target.trim().is_empty()
                 || [intent, target, expected_effect]
                     .iter()
@@ -391,8 +400,9 @@ fn risky(input: &RiskInput) -> bool {
         Update::Ready(Action::Drag { from, to, .. }) => {
             target_risk(from) || target_risk(to) || blank()
         }
-        Update::Ready(Action::Key { chord }) => chord.iter().any(|key| sensitive(key)),
-        Update::Ready(Action::Text(text)) => sensitive(text),
+        // The owner asks about the keys that delete, close or send. Words are
+        // only text until one of those follows.
+        Update::Ready(Action::Key { .. } | Action::Text(_)) => false,
         Update::Block(block) => match block.steps() {
             [ActionBlockStep::Click { target, .. }] => target_risk(target) || blank(),
             [ActionBlockStep::PressKey { chord }] => chord.iter().any(|key| sensitive(key)),

@@ -812,6 +812,15 @@ impl<C: Codec> Client<C> {
         let (calls, updates, finish_rule, text) = loop {
             let result = self.complete(ctx, history, again, &turn, events).await;
             again = true;
+            if let Err(e) = &result
+                && !matches!(e.error, ModelError::Cancelled)
+            {
+                // Our own words only. `provider_message` puts the provider's code
+                // in brackets, and that must stay out of the log.
+                let reason = e.error.to_string();
+                let reason = reason.split(" (").next();
+                tracing::warn!(reason, "model_reply_failed");
+            }
             let reply = match result {
                 Ok(reply) => reply,
                 Err(e) if e.lost => {
@@ -841,6 +850,10 @@ impl<C: Codec> Client<C> {
                 .iter()
                 .any(|c| c.id.trim().is_empty() || !ids.insert(&c.id))
             {
+                tracing::warn!(
+                    reason = "Missing or repeated tool call ID",
+                    "model_reply_failed"
+                );
                 return Err(invalid_response());
             }
             turn.items.extend(reply.items);
@@ -850,6 +863,7 @@ impl<C: Codec> Client<C> {
                 C::CHAT,
                 config.blocks,
                 config.still,
+                turn.scene.bounds,
             ) {
                 Ok((updates, finish)) => break (reply.calls, updates, finish, reply.text),
                 Err(batch) => {
@@ -1037,13 +1051,23 @@ impl<C: Codec> Brain for Client<C> {
                 if let Some((o, revision)) = screen.take() {
                     history.epoch.offer(&o, revision, &mut turn.scene);
                     let same = history.compare_screen(&o);
-                    if matches!(item, BrainInput::ToolResult { .. }) {
+                    if let BrainInput::ToolResult { ref result, .. } = item {
+                        let newer = match result {
+                            ResultMsg::Verified(ev) if ev.observation_id < o.observation_id => {
+                                Some(format!(
+                                    "Verification used observation {}. The attached screenshot is newer ({}). Check it before the next action.",
+                                    ev.observation_id, o.observation_id
+                                ))
+                            }
+                            _ => None,
+                        };
                         // Like the frame, these lines never enter replay.
                         let lines = turn
                             .live
                             .take()
                             .into_iter()
                             .chain(history.screenshot_age(o.captured_at))
+                            .chain(newer)
                             .chain(same.map(Into::into))
                             .collect::<Vec<_>>();
                         turn.live = (!lines.is_empty()).then(|| lines.join("\n"));

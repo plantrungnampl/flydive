@@ -117,7 +117,7 @@ mod tests {
         assert!(!saved.contains("auto_resume_secs"));
         assert_eq!(app.control.max_task_minutes, 60);
         assert!(!saved.contains("max_task_minutes"));
-        assert_eq!(app.control.pointer, crate::config::PointerMode::Virtual);
+        assert_eq!(app.control.pointer, crate::config::PointerMode::System);
         assert!(!saved.contains("pointer ="));
         for section in SECTIONS {
             assert!(!saved.contains(&format!("[{section}]")));
@@ -164,7 +164,7 @@ mod tests {
             max_hold_ms = 1000
             auto_resume_secs = 60
             max_task_minutes = 1440
-            pointer = "system"
+            pointer = "virtual"
         "#,
         )
         .unwrap();

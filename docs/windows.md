@@ -18,6 +18,7 @@ To isolate COM/MTA stalls and protect sensitive fields, Windows semantic snapsho
 - Separates `Unavailable` (helper/query unsupported or failed) from `Protected` (confirmed password or sensitive field) so privacy protection persists rather than collapsing into generic missing data.
 - Enforces `[privacy] excluded_apps` using native process/window identity; untitled windows participate in app-exclusion coverage checks (an empty title alone does not reject the window when identity resolves cleanly).
 - Semantic snapshots use a `1.5 s` helper budget on Windows so a real UIA walk can finish: on a two-monitor Windows desktop an 89-node snapshot took `250-300 ms` end to end, longer than the `250 ms` budget used for stateless probes, so every semantic-only `desktop_observe` failed with `semantic_only unavailable`. Other platforms keep the `250 ms` bound.
+- The password check before typing (`FocusedEntry`) has up to `3 s` on Windows. Each check starts a process, and on a PC whose virus scanner checks new processes it took `170-1460 ms`. While the focus is moving, the helper asks again for up to `800 ms`: a browser shows no focused field until its accessibility tree is ready. If the field is still not clear, FlyDive does not type, and the log says why in an `entry_unavailable` line.
 - On Windows 10 Enterprise LTSC KVM (`19044`), live `FocusedEntry` and `Snapshot` queries against foreground `notepad.exe` returned the exact HWND, app name, PID, process lifetime, `protected: false`, and all 27 Notepad UIA nodes (`69.09 ms` end-to-end `FocusedEntry`, `72.53 ms` end-to-end `Snapshot`, working set `11,501,568 B`, peak working set `12,128,256 B` / `11.57 MiB`).
 
 ## Window geometry and exact-HWND focus checks
@@ -27,7 +28,7 @@ To isolate COM/MTA stalls and protect sensitive fields, Windows semantic snapsho
 
 ## Pointer of its own
 
-With `[control] pointer = "virtual"` (the default), FlyDive clicks without moving your mouse pointer (`src/desktop/win32/pointer.rs`). The HUD draws its pointer as a dark arrow while a command runs. The arrow never appears in screenshots.
+By default FlyDive moves your mouse pointer, which also works in programs that ignore mouse messages, and moving the mouse yourself pauses it. With `[control] pointer = "virtual"`, FlyDive clicks without moving your mouse pointer (`src/desktop/win32/pointer.rs`). The HUD draws its pointer as a dark arrow while a command runs. The arrow never appears in screenshots.
 
 How a click reaches a program depends on the class of the window under it:
 
@@ -37,29 +38,40 @@ How a click reaches a program depends on the class of the window under it:
 
 Limits:
 
-- A program that ignores mouse messages and is not in the lists above does not react to a click. Set `pointer = "system"` for it.
+- A program that ignores mouse messages and is not in the lists above does not react to a click. Use `pointer = "system"` (the default) for it.
 - A drag along a curve (`via`) goes the same way as any other drag: by message to browsers, Electron and plain text fields, and with your pointer everywhere else.
 - Hovering does not last. A page or menu that opens on hover can close again at once.
 - Dragging an element that a page marks as `draggable`, or out of a browser window into another program, does nothing. Drawing, selecting text and sliders work.
 - The keyboard and the active window are still shared with you.
 
+## Marks on the screen
+
+When you ask FlyDive to find or show something, it draws a box around it with a short label and answers in words as well. Clicks go through the mark. It stays after the answer, and FlyDive removes it when you give the next command, click or scroll in an app, or when the window under it moves, closes or is minimized. A mark can stay over another window that covers the first one.
+
+The model says roughly where the item is and what text it shows. FlyDive then asks UI Automation for the nearest item with that text in the front window and draws the box around it. Without such a text, it uses the item under the box if the two mostly overlap. Otherwise the box stays where the model put it. For each shape, the log line `mark_drawn` has the place the model asked for, the place FlyDive drew, and which of these rules applied. It never has the text.
+
 ## When Enter asks
 
 This section is about the Enter that FlyDive presses. Your own Enter approves a Confirm card, except when neither mouse nor keyboard was touched for a minute: the first Enter then does nothing, so that a card you have not seen yet is not approved by accident. The app behind does not get it either. Press Enter again, or click the button.
 
-In a chat, a form or a terminal, Enter sends or runs something, so FlyDive shows a Confirm card first. On a drawing board it only finishes a line. In standard mode, FlyDive asks UI Automation what has the keyboard focus and presses Enter without a card only when all of this is true:
+In a chat, a form or a terminal, Enter sends or runs something, so FlyDive shows a Confirm card first. In standard mode, FlyDive asks UI Automation what has the keyboard focus and presses Enter without a card in these places:
 
-- The focus is on a web page itself or on a plain area of it, in Chrome, Edge or an app built on the same engine.
-- It is not a text field, an editable page, a button, a link or anything else that reacts to a click.
-- No dialog is open on the page. A side panel that calls itself a dialog, as Excalidraw's color picker does, does not count when it is part of the focused area and leaves its middle free.
-- A second look 0.2 seconds later gives the same answer.
+- An address bar or a search box. A search box counts when its name or its role says so. The search of the Start menu asks when the text in it looks like a command.
+- The text of a document in Notepad, Notepad++ or Word, and a cell in Excel.
+- A button, link, menu item or list item whose name says nothing risky, and that is not in a dialog. A program file, a script and a switch in Windows Settings ask.
+- A web page itself or a plain area of it, such as a drawing board, in Chrome, Edge or an app built on the same engine. No dialog may be open on it. A side panel that calls itself a dialog does not count when it is part of the focused area and leaves its middle free.
 
-Anything else asks as before: other browsers and programs, Enter with Ctrl, Shift or Alt, and a page that gives no clear answer. That includes a page with a text field on it while nothing in particular has the focus. With `--log warn,control=info`, the log says why Enter asked: `field`, `control`, `dialog`, `unknown` or `lookup_failed`. FlyDive knows only what the page tells accessibility tools. A page that sends something on Enter with nothing in focus and an unmarked dialog looks harmless to it. `execution_mode = "step_confirm"` asks before every step.
+A second look 0.2 seconds later has to give the same answer. An open dialog or menu that can delete or discard something always asks.
+
+In the Run box, the command decides, however it is confirmed: Enter, Space or a click on OK. A page of Windows Settings (`ms-settings:`), and a short list of Windows tools without anything after their name, such as `winver`, run without a card. Everything else asks: `cmd`, scripts, paths, unknown programs, Ctrl+Shift+Enter, and a command that FlyDive cannot read. Text with a line break always asks there. The card shows what would run. If the command changes after that, FlyDive does not run it. Typing in the box does not ask.
+
+Anything else asks: other text fields, Enter with Ctrl, Shift or Alt, and a control that gives no clear answer. Text with line breaks does not ask in a document or a cell. In a search box it does not ask when its only break is at the end and it does not look like a command. Everywhere else it asks. Delete and Backspace do not ask in a text field or a document, where they only take away text. On cells they ask. Space asks when the control that it presses has a risky name or is a switch in Windows Settings. With `--log warn,control=info`, the log says why Enter asked: `field`, `control`, `dialog`, `unknown` or `lookup_failed`. FlyDive knows only what the app tells accessibility tools. A page that sends something on Enter with nothing in focus and an unmarked dialog looks harmless to it, and so does a field that wrongly calls itself a search box. `execution_mode = "step_confirm"` asks before every step.
 
 ## Administrator prompts and windows
 
 Windows shows an administrator prompt (UAC) on a separate secure desktop. No normal program can see it or type in it, so you always answer it yourself. FlyDive never reads, asks for or stores the password.
 
+- When no window is active, FlyDive cannot check where a click or a key would land and refuses it with `preflight_unavailable`. `launch_app` and `open_url` still run, because they land in no window and bring one up. They are refused too while a Windows prompt or the lock screen is showing.
 - While a local command runs, FlyDive checks every `250 ms` whether the input desktop is still its own, and whether the foreground program is a Windows prompt (`consent.exe`, `CredentialUIBroker.exe` or `LogonUI.exe`). The lock screen and a password-protected screen saver count as well.
 - When a prompt opens, the command waits with the pause cause `system_prompt`. It continues once the prompt has been closed, and the mouse and keyboard quiet, for two seconds, or for `auto_resume_secs` if that is longer. This works even when `auto_resume_secs` is `0`, and it also applies after a step you approved on a card. The new turn starts from a fresh screenshot. A step that needs confirmation gets a new card.
 - FlyDive tells the model that a prompt you declined must not be opened again. A command continues by itself after at most three prompts in a row with no action between them. After a fourth, or a prompt that stays open for more than five minutes, only **Resume** continues the command. `Esc` drops it. A command from the CLI or an external client is not repeated.
@@ -72,7 +84,7 @@ Windows shows an administrator prompt (UAC) on a separate secure desktop. No nor
 
 ## Native `open_url` (`ShellExecuteExW`)
 
-`open_url` invokes `ShellExecuteExW` directly (`src/desktop/win32/launcher.rs`) instead of spawning a shell script, allowing clean launch and foreground activation of the registered default handler without shell quoting hazards. FlyDive then waits up to 1.5 seconds for the browser to come to the front before it takes the next screenshot.
+`open_url` invokes `ShellExecuteExW` directly (`src/desktop/win32/launcher.rs`) instead of spawning a shell script, allowing clean launch and foreground activation of the registered default handler without shell quoting hazards. FlyDive then waits up to 1.5 seconds for the browser to come to the front before it takes the next screenshot. After Enter or a shortcut with the Windows key, it waits up to 0.6 seconds for another window to come to the front. When a screenshot after a step shows no window in front, it takes up to three more, 0.1 seconds apart.
 
 ## UTF-8 BOM preservation in `flydive connect`
 

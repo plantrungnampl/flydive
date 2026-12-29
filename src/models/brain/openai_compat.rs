@@ -110,6 +110,13 @@ pub(super) fn absorb(reply: &mut Reply, record: &Value) -> Result<bool, ModelErr
         _ => {
             // A terminal choice can still be followed by a usage-only chunk.
             reply.truncated = true;
+            reply.stopped = Some(match choice["finish_reason"].as_str() {
+                Some("length") => "length",
+                Some("content_filter") => "content_filter",
+                Some("insufficient_system_resource") => "insufficient_system_resource",
+                Some("tool_calls") => "tool_calls without a call",
+                _ => "unknown reason",
+            });
             Ok(true)
         }
     }

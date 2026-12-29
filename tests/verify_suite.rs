@@ -372,26 +372,26 @@ mod launch {
     }
 
     #[tokio::test]
-    async fn resolved_terminal_id_requires_confirmation_in_standard_mode() {
+    async fn resolved_installer_id_requires_confirmation_in_standard_mode() {
         use flydive::{control::ExecutionMode, overlay::ReviewAction};
 
-        const TERMINAL: &str = "org.gnome.Terminal";
-        if !in_launch_subprocess(&[TERMINAL]).await {
+        const INSTALLER: &str = "org.example.Setup";
+        if !in_launch_subprocess(&[INSTALLER]).await {
             return;
         }
-        desktop_entry(TERMINAL, "Term");
+        desktop_entry(INSTALLER, "Helper");
         let io = Arc::new(Harness::default());
         let mut cfg = config();
         cfg.execution_mode = ExecutionMode::Standard;
         let control = io.start_with_config(cfg).await;
         let header = envelope(&control.status().await.unwrap());
-        let result = control.submit(header, launch_app("Term")).await.unwrap();
+        let result = control.submit(header, launch_app("Helper")).await.unwrap();
         assert!(matches!(result, ResultMsg::Nack { .. }), "{result:?}");
         let status = control.status().await.unwrap();
         assert_eq!(status.state, SessionState::Reviewing);
         let prompt = io.last_review();
         assert_eq!(prompt.details.action, ReviewAction::LaunchApp);
-        assert_eq!(prompt.details.application.as_deref(), Some(TERMINAL));
+        assert_eq!(prompt.details.application.as_deref(), Some(INSTALLER));
         assert_eq!(fs::read_to_string(env::var_os(LOG).unwrap()).unwrap(), "");
 
         let mut outcomes = control.review_outcomes();
@@ -1591,8 +1591,10 @@ async fn injected_decider_receives_frames_only_after_local_evidence_runs_out() {
 async fn composite_decider_only_sends_ambiguous_evidence_and_never_relaxes_review() {
     use flydive::{
         control::{Action, Update},
+        desktop::MouseButton,
         models::{
-            RerankInput, RerankVerdict, RiskEscalation, RiskInput, VerifyFramesInput, decider,
+            RerankInput, RerankVerdict, RiskEscalation, RiskInput, Target, VerifyFramesInput,
+            decider,
         },
     };
     let (url, requests) = fixture::http(vec![
@@ -1604,7 +1606,11 @@ async fn composite_decider_only_sends_ambiguous_evidence_and_never_relaxes_revie
     let cfg = profile("systemone", Some(format!("{url}/v1/systemone")));
     let d = decider::composite::build(&cfg, None, vec![]).unwrap();
     let risk = |text: &str| RiskInput {
-        update: Update::Ready(Action::Text(text.into())),
+        update: Update::Ready(Action::Click {
+            target: Target::Query(text.into()),
+            button: MouseButton::Left,
+            count: 1,
+        }),
         frame: None,
     };
     assert_eq!(
@@ -2086,7 +2092,7 @@ mod w34_native_settlement {
             *io.dialog.lock().unwrap() = Some(flydive::desktop::FocusedDialog {
                 text: says.into(),
                 focus: Some(name.into()),
-                field: false,
+                ..Default::default()
             });
             let control = io.start().await;
             let host = LocalHost::new(control.clone())

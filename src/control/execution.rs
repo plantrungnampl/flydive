@@ -113,6 +113,12 @@ pub(super) struct Attempt {
     pub progress: Mutex<Progress>,
     pub bound: OnceLock<BoundDecision>,
     pub resolved: OnceLock<ResolvedAction>,
+    /// The name of the risky control at the point, for the card. Never log it.
+    pub control: OnceLock<String>,
+    /// The Run box that the step presses, and what it held then. Never log it.
+    pub run: OnceLock<(Option<(i32, i32)>, String)>,
+    /// The rule that asks for a card. A fixed name, for the log.
+    pub rule: OnceLock<&'static str>,
     pub semantic: Option<Arc<work::SemanticBinding>>,
     pub hold: Option<HoldSpec>,
     /// Set once the target passed its last check and input may go out.
@@ -137,6 +143,9 @@ impl Attempt {
             reconciled: Default::default(),
             bound: OnceLock::new(),
             resolved: OnceLock::new(),
+            control: OnceLock::new(),
+            run: OnceLock::new(),
+            rule: OnceLock::new(),
             semantic: None,
             progress: Mutex::new(Progress {
                 evidence,
@@ -211,7 +220,7 @@ impl RefusalCode {
                 "This point is on the empty desktop, outside every window, so nothing was clicked. Do not click near it again. Look at the latest screenshot, then choose another way to the same goal."
             }
             Self::StaleTarget => {
-                "FlyDive stopped this step because the screen changed after the screenshot it was based on. If a password, permission or administrator prompt has opened, leave it alone and ask the user to answer it. Otherwise look at the latest screenshot, then choose the target again or reach the same goal another way."
+                "FlyDive stopped this step because the screen changed. If a password, permission or administrator prompt has opened, leave it alone and ask the user to answer it. A first press may already have landed. Check the latest screenshot for a popup or a completed action, or inspect if no new image is available. Do not reuse the old coordinates. Choose the target again or reach the goal another way."
             }
             // These two do not come with a new screenshot.
             Self::StaleContext | Self::ObservationExpired => {
@@ -405,7 +414,9 @@ impl Work {
         {
             return Err(ControlError::ReviewRejected(ReviewRejection::FocusChanged));
         }
-        let destination = if let ResolvedStep::FocusWindow(query) = &pin.step
+        let destination = if let ResolvedStep::CloseWindow { window, .. } = &pin.step {
+            Some(window.clone())
+        } else if let ResolvedStep::FocusWindow(query) = &pin.step
             && (!self.policy.gate.settings.allowed_apps.is_empty()
                 || self.policy.gate.settings.external.is_some())
             && let Some(windows) = self.wait(self.desktop.list_windows()).await?
@@ -504,6 +515,13 @@ impl Work {
                 .await?
             {
                 CheckResult::Changed => return Err(a.refuse(RefusalCode::StaleTarget)),
+                // Opening an app or a page lands in no window. With no active
+                // window it is the only way on, unless Windows itself asks.
+                CheckResult::Unavailable
+                    if matches!(
+                        live.action,
+                        PolicyAction::Native(ResolvedStep::LaunchApp(_) | ResolvedStep::OpenUrl(_))
+                    ) && self.desktop.system_prompt() == Some(false) => {}
                 CheckResult::Unavailable => return Err(a.refuse(RefusalCode::PreflightUnavailable)),
                 CheckResult::Desktop => return Err(a.refuse(RefusalCode::OutsideWindow)),
                 CheckResult::Matched => {}
@@ -528,6 +546,15 @@ impl Work {
             .gate
             .recheck(&mut self.policy.state.lock().unwrap(), bound, &live)
             .map_err(|code| a.refuse(code))?;
+        // Windows can complete the command, and the user can change it.
+        if let Some((press, command)) = a.run.get()
+            && self
+                .desktop
+                .run_box(*press)
+                .is_none_or(|open| open.command != *command)
+        {
+            return Err(a.refuse(RefusalCode::StaleTarget));
+        }
         a.sending.store(true, std::sync::atomic::Ordering::Relaxed);
         Ok(target)
     }

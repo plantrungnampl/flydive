@@ -852,6 +852,7 @@ host_gates!(real: [
     gate_08_replaced_window_same_title,
     gate_09_eviction_and_restart,
     gate_10_semantic_selectors_and_stale_node,
+    gate_10_node_on_a_settings_switch_asks,
     gate_10_blocked_snapshot_crash_and_protection,
     gate_11_persistent_guide_annotations,
     gate_12_pointer_hint_f8_precedence,
@@ -994,6 +995,37 @@ async fn gate_10_semantic_selectors_and_stale_node(path: Path) {
     );
     assert!(rig.io.applied.lock().unwrap().is_empty());
     rig.close().await;
+}
+
+async fn gate_10_node_on_a_settings_switch_asks(path: Path) {
+    for (label, asks) in [
+        ("Night light", false),
+        ("Night light\nsystem setting", true),
+    ] {
+        let (rig, provider) = semantic_rig(path).await;
+        provider.snapshot_mode.store(2, Ordering::SeqCst);
+        *rig.io.label.lock().unwrap() = Some(label.into());
+        let client = rig.register().await.client_scope;
+        rig.observe(client).await;
+        let ExternalReply::Semantic(sample) = rig.request(semantic_request(client)).await else {
+            panic!("expected semantic-only reply")
+        };
+        let button = sample.nodes.iter().find(|n| n.role == "button").unwrap();
+        let result = rig
+            .submit(Update::Ready(Action::Click {
+                target: serde_json::from_value(serde_json::json!({"node": button.id})).unwrap(),
+                button: MouseButton::Left,
+                count: 1,
+            }))
+            .await;
+        assert_eq!(
+            matches!(result, SubmissionOutcome::Reviewing(_)),
+            asks,
+            "{label:?} {result:?}"
+        );
+        assert_eq!(rig.io.applied.lock().unwrap().is_empty(), asks);
+        rig.close().await;
+    }
 }
 
 async fn gate_11_persistent_guide_annotations(path: Path) {

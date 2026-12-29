@@ -2684,11 +2684,12 @@ async fn annotate_emits_one_scene_delta_at_the_observation_revision() {
     let model = brain::build(&profile(&listener, "openai-compat"), None).unwrap();
     let a = NormPoint { x: 0.0, y: 0.5 };
     let b = NormPoint { x: 1.0, y: 0.75 };
+    // The screenshot below is 8 by 8 pixels.
     let bounds = Rect {
-        x: -20,
-        y: 10,
-        width: 50,
-        height: 30,
+        x: 0,
+        y: 0,
+        width: 5,
+        height: 8,
     };
     let server = tokio::spawn(async move {
         let req = Request::read(&listener).await;
@@ -2709,7 +2710,7 @@ async fn annotate_emits_one_scene_delta_at_the_observation_revision() {
         );
         let mut arguments = json!({"shapes":[
             {"circle":{"center":a,"radius_px":0.5}},
-            {"box":{"bounds":bounds}},
+            {"box":{"top_left":{"x":0,"y":0},"bottom_right":{"x":0.5,"y":1}}},
             {"arrow":{"from":a,"to":b}}
         ]});
         arguments["shapes"]
@@ -2753,6 +2754,7 @@ async fn annotate_emits_one_scene_delta_at_the_observation_revision() {
         Update::SceneDelta {
             base_revision: envelope.scene_revision,
             changes,
+            names: vec![None; 16],
         }
     );
     server.await.unwrap();
@@ -4599,7 +4601,11 @@ async fn anthropic_accounts_for_cache_reads_and_creation_without_message_stop() 
 
 #[tokio::test]
 async fn incomplete_chat_finish_drains_trailing_usage_before_rejecting_the_call() {
-    for reason in ["length", "content_filter"] {
+    for (reason, named) in [
+        ("length", "length"),
+        ("content_filter", "content_filter"),
+        ("private text", "unknown reason"),
+    ] {
         let listener = bind().await;
         let model = brain::build(&profile(&listener, "openai-compat"), None).unwrap();
         let server = async {
@@ -4618,7 +4624,7 @@ async fn incomplete_chat_finish_drains_trailing_usage_before_rejecting_the_call(
         );
         let ((), result) = tokio::join!(server, events.try_next());
         assert!(
-            matches!(result, Err(ModelError::Protocol(message)) if message == "Incomplete chat completion")
+            matches!(result, Err(ModelError::Protocol(message)) if message == format!("Incomplete chat completion: {named}"))
         );
         let usage = model.usage();
         assert_eq!(

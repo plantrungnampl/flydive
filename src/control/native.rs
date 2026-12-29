@@ -6,6 +6,10 @@ use tokio::process::Command;
 use url::Url;
 
 use super::*;
+use crate::desktop::{
+    FocusCandidate, FocusMatch, WindowIdentity, WindowInfo,
+    focus::{format_ambiguous, pick_focus_window},
+};
 
 pub(super) fn focused(observation: &Observation, target: &str) -> bool {
     let target = target.trim();
@@ -123,6 +127,126 @@ pub(super) async fn reconcile_foreground(
     }
 }
 
+pub(super) const POLL: Duration = Duration::from_millis(100);
+
+pub(super) async fn pause(work: &work::Work, time: Duration) -> Result<(), ControlError> {
+    work.wait(async {
+        tokio::time::sleep(time).await;
+        Ok::<_, DesktopError>(())
+    })
+    .await
+}
+
+/// Without a complete list, a later window could wrongly pass for a new one.
+pub(super) async fn windows_before(work: &work::Work) -> Option<opened::Before> {
+    let inputs = work.opened.lock().unwrap().inputs();
+    match work.wait(work.desktop.window_identities()).await {
+        Ok(Some(windows)) => Some(opened::Before::new(inputs, windows)),
+        _ => None,
+    }
+}
+
+async fn new_windows(work: &work::Work, before: &opened::Before) -> Vec<FocusCandidate> {
+    let windows = work.wait(work.desktop.list_windows()).await;
+    let mut windows = windows.ok().flatten().unwrap_or_default();
+    windows.retain(|w| before.is_new(&w.id));
+    windows
+}
+
+/// An app that was already running often shows no new window at all.
+pub(super) async fn await_new_window(work: &work::Work, before: &opened::Before) {
+    let until = Instant::now() + Duration::from_secs(1);
+    while new_windows(work, before).await.is_empty()
+        && Instant::now() < until
+        && pause(work, POLL).await.is_ok()
+    {}
+}
+
+/// Tell the model what is new, and remember the new window in front as ours.
+pub(super) async fn describe_new_windows(
+    work: &work::Work,
+    before: &opened::Before,
+    front: Option<&WindowInfo>,
+) -> String {
+    let windows = new_windows(work, before).await;
+    if let Some(front) = front.filter(|w| before.is_new(&w.id))
+        && let Ok(Some(all)) = work.wait(work.desktop.window_identities()).await
+        && let Some(window) = all.into_iter().find(|w| w.id == front.id)
+    {
+        work.opened.lock().unwrap().add(before, window);
+    }
+    if windows.is_empty() {
+        return "No new window was found. If the app is in front, its window may have been open already.".into();
+    }
+    let listed: Vec<_> = windows
+        .iter()
+        .take(5)
+        .map(|w| {
+            let title: String = w.title.chars().take(100).collect();
+            let app = w.app.as_deref().unwrap_or("unknown app");
+            format!("{title:?} ({app}, id {})", w.id)
+        })
+        .collect();
+    format!("New window: {}.", listed.join(", "))
+}
+
+/// Find the one window that `close_window` names.
+pub(super) async fn window_to_close(
+    work: &work::Work,
+    target: &str,
+) -> Result<ResolvedStep, ControlError> {
+    validate_focus_target(target)?;
+    let windows = work.wait(work.desktop.list_windows()).await?;
+    let all = work.wait(work.desktop.window_identities()).await?;
+    let (Some(windows), Some(all)) = (windows, all) else {
+        return Err(DesktopError::Unavailable("close_window works only on Windows".into()).into());
+    };
+    let chosen = match pick_focus_window(&windows, target) {
+        FocusMatch::Unique(window) => window,
+        FocusMatch::Ambiguous(matches) => {
+            return Err(ControlError::InvalidRequest(format_ambiguous(
+                "close_window",
+                target,
+                &matches,
+            )));
+        }
+        FocusMatch::None => {
+            return Err(ControlError::InvalidRequest(format!(
+                "close_window failed: no window matches \"{target}\""
+            )));
+        }
+    };
+    let window = all
+        .into_iter()
+        .find(|w| w.id == chosen.id)
+        .ok_or_else(|| ControlError::InvalidRequest("That window is no longer open".into()))?;
+    Ok(ResolvedStep::CloseWindow {
+        window,
+        title: chosen.title.clone(),
+    })
+}
+
+/// A window that hides itself in the tray counts as closed, as with its X.
+pub(super) async fn await_closed(work: &work::Work, window: &WindowIdentity) -> Verdict {
+    let until = Instant::now() + Duration::from_secs(2);
+    loop {
+        if let Ok(Some(windows)) = work.wait(work.desktop.list_windows()).await
+            && !windows.iter().any(|w| w.id == window.id)
+        {
+            // Let the window behind it draw itself.
+            let _ = pause(work, 2 * POLL).await;
+            return Verdict::Confirmed {
+                reason: "The window closed.".into(),
+            };
+        }
+        if Instant::now() >= until || pause(work, POLL).await.is_err() {
+            return Verdict::Uncertain {
+                reason: "The window was asked to close and is still open. It may be asking about unsaved work. That answer is the user's.".into(),
+            };
+        }
+    }
+}
+
 /// `open` returns before the app shows its window. A screenshot taken at once
 /// still has the old window in front, so wait briefly for the change. A page
 /// that opens in the window already in front changes nothing here.
@@ -131,16 +255,11 @@ pub(super) async fn settle_foreground(
     before: &Observation,
     limit: Duration,
 ) -> Result<(), ControlError> {
-    const POLL: Duration = Duration::from_millis(100);
     let target = work.target(before, None).await?;
     let started = Instant::now();
     let mut changed = false;
     while !changed && started.elapsed() < limit {
-        work.wait(async {
-            tokio::time::sleep(POLL).await;
-            Ok::<_, DesktopError>(())
-        })
-        .await?;
+        pause(work, POLL).await?;
         changed = work
             .wait(async { Ok::<_, DesktopError>(work.desktop.preflight(&target).await) })
             .await?
@@ -148,11 +267,7 @@ pub(super) async fn settle_foreground(
     }
     if changed {
         // Let the new window finish opening.
-        work.wait(async {
-            tokio::time::sleep(3 * POLL).await;
-            Ok::<_, DesktopError>(())
-        })
-        .await?;
+        pause(work, 3 * POLL).await?;
     }
     Ok(())
 }

@@ -828,18 +828,15 @@ async fn standard_shortcuts_need_valid_movement_or_positive_editable_focus() {
         RiskEscalation::Review
     );
     let text = |s: &str| risk(Action::Text(s.into()));
-    assert_eq!(
-        d.risk_escalation_with_focus(ctx(), text("hello"), Some(true))
-            .await
-            .unwrap(),
-        RiskEscalation::Allow
-    );
-    assert_eq!(
-        d.risk_escalation_with_focus(ctx(), text("delete"), Some(true))
-            .await
-            .unwrap(),
-        RiskEscalation::Review
-    );
+    // Typed words are only text, whatever they say.
+    for words in ["hello", "delete"] {
+        assert_eq!(
+            d.risk_escalation_with_focus(ctx(), text(words), Some(true))
+                .await
+                .unwrap(),
+            RiskEscalation::Allow
+        );
+    }
     for editable in [None, Some(false)] {
         assert_eq!(
             d.risk_escalation_with_focus(ctx(), text("hello"), editable)

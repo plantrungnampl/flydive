@@ -21,7 +21,8 @@ use crate::{
         DesktopError, EntryEvidence, EntryReason, EntrySource, EntryState, FocusKind,
         FocusedDialog, FocusedInput, Rect, SemanticSnapshot, WindowIdentity,
         semantic::{
-            FOCUS_TIMEOUT, SemanticNode, SemanticProvider, SnapshotBuilder, SnapshotLimits,
+            ENTRY_TIMEOUT, FOCUS_TIMEOUT, PLACE_TIMEOUT, SemanticNode, SemanticProvider,
+            SnapshotBuilder, SnapshotLimits,
         },
     },
     subprocess::{
@@ -55,7 +56,12 @@ enum Query {
     FocusedInput,
     FocusKind,
     FocusedDialog,
+    DialogAt(i32, i32),
     LabelAt(i32, i32),
+    ElementBox {
+        drawn: Rect,
+        name: Option<String>,
+    },
     PressAt {
         point: (i32, i32),
         window: usize,
@@ -79,6 +85,7 @@ enum Reply {
     Focus(FocusKind),
     Dialog(Option<FocusedDialog>),
     Label(Option<String>),
+    ElementBox(Option<(Rect, bool)>),
     /// None when the control may or may not have acted.
     Pressed(Option<bool>),
     Snapshot(SemanticSnapshot),
@@ -135,6 +142,16 @@ fn transport_error(error: HelperError) -> DesktopError {
 }
 
 impl Client {
+    async fn dialog(&self, query: Query) -> Result<Option<FocusedDialog>, DesktopError> {
+        match self.query(query).await? {
+            (_, Reply::Dialog(dialog)) => Ok(dialog),
+            (_, Reply::Unavailable(reason)) => {
+                Err(DesktopError::Unavailable(format!("UIA dialog: {reason:?}")))
+            }
+            _ => Err(transport_error(HelperError::Io)),
+        }
+    }
+
     async fn query(&self, query: Query) -> Result<(u64, Reply), DesktopError> {
         self.exchange(query).await.map_err(transport_error)
     }
@@ -142,12 +159,14 @@ impl Client {
     async fn exchange(&self, mut query: Query) -> Result<(u64, Reply), HelperError> {
         let started = Instant::now();
         let (kind, timeout) = match &query {
-            Query::FocusedEntry => (HelperKind::SemanticEntry, STATELESS_TIMEOUT),
+            Query::FocusedEntry => (HelperKind::SemanticEntry, ENTRY_TIMEOUT),
             // A slow helper start may take longer. Neither holds back a password check.
-            Query::FocusedInput | Query::FocusedDialog | Query::LabelAt(..) => {
-                (HelperKind::SemanticEntry, 2 * STATELESS_TIMEOUT)
-            }
+            Query::FocusedInput
+            | Query::FocusedDialog
+            | Query::DialogAt(..)
+            | Query::LabelAt(..) => (HelperKind::SemanticEntry, 2 * STATELESS_TIMEOUT),
             Query::FocusKind => (HelperKind::SemanticEntry, FOCUS_TIMEOUT),
+            Query::ElementBox { .. } => (HelperKind::SemanticEntry, PLACE_TIMEOUT),
             Query::PressAt { .. } => (HelperKind::SemanticEntry, PRESS_TIMEOUT),
             Query::Snapshot { limits, .. } => (HelperKind::SemanticSnapshot, limits.timeout),
         };
@@ -232,16 +251,32 @@ impl SemanticProvider for Client {
         })
     }
 
-    fn focused_dialog(&self) -> BoxFuture<'_, Result<Option<FocusedDialog>, DesktopError>> {
+    fn element_box<'a>(
+        &'a self,
+        drawn: Rect,
+        name: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<Option<(Rect, bool)>, DesktopError>> {
         Box::pin(async move {
-            match self.query(Query::FocusedDialog).await? {
-                (_, Reply::Dialog(dialog)) => Ok(dialog),
+            let name = name.map(str::to_owned);
+            match self.query(Query::ElementBox { drawn, name }).await? {
+                (_, Reply::ElementBox(place)) => Ok(place),
                 (_, Reply::Unavailable(reason)) => {
-                    Err(DesktopError::Unavailable(format!("UIA dialog: {reason:?}")))
+                    Err(DesktopError::Unavailable(format!("UIA place: {reason:?}")))
                 }
                 _ => Err(transport_error(HelperError::Io)),
             }
         })
+    }
+
+    fn focused_dialog(&self) -> BoxFuture<'_, Result<Option<FocusedDialog>, DesktopError>> {
+        Box::pin(self.dialog(Query::FocusedDialog))
+    }
+
+    fn dialog_at(
+        &self,
+        (x, y): (i32, i32),
+    ) -> BoxFuture<'_, Result<Option<FocusedDialog>, DesktopError>> {
+        Box::pin(self.dialog(Query::DialogAt(x, y)))
     }
 
     fn focus_kind(&self) -> BoxFuture<'_, Result<FocusKind, DesktopError>> {
@@ -309,6 +344,39 @@ fn serve(
     output.flush()
 }
 
+#[cfg(windows)]
+fn middle(r: Rect) -> (i32, i32) {
+    (
+        r.x.saturating_add_unsigned(r.width / 2),
+        r.y.saturating_add_unsigned(r.height / 2),
+    )
+}
+
+/// The candidate whose four edges are nearest to those of the drawn box. This
+/// prefers a text of the right size to the row or the window that holds it.
+fn closest(drawn: Rect, candidates: impl IntoIterator<Item = Rect>) -> Option<Rect> {
+    let edges = |r: Rect| {
+        let (x, y) = (i64::from(r.x), i64::from(r.y));
+        [x, y, x + i64::from(r.width), y + i64::from(r.height)]
+    };
+    let drawn = edges(drawn);
+    candidates.into_iter().min_by_key(|r| {
+        let edges = edges(*r).into_iter().zip(drawn);
+        edges.map(|(a, b)| (a - b).abs()).sum::<i64>()
+    })
+}
+
+/// Shared area over combined area.
+fn overlap(a: Rect, b: Rect) -> f64 {
+    let shared = |a: i32, a_len: u32, b: i32, b_len: u32| {
+        let end = (i64::from(a) + i64::from(a_len)).min(i64::from(b) + i64::from(b_len));
+        (end - i64::from(a.max(b))).max(0) as f64
+    };
+    let both = shared(a.x, a.width, b.x, b.width) * shared(a.y, a.height, b.y, b.height);
+    let area = |r: Rect| f64::from(r.width) * f64::from(r.height);
+    both / (area(a) + area(b) - both)
+}
+
 /// Unknown protection is an opaque leaf. Never ask the provider for a
 /// potentially private name, even temporarily, before establishing clearance.
 fn push_node(
@@ -339,7 +407,7 @@ fn push_node(
 #[cfg(windows)]
 mod native {
     use super::*;
-    use crate::desktop::win32;
+    use crate::desktop::{LABEL_CLOSES, LABEL_SETTING, LABEL_TAB, MenuItem, win32};
     use windows::Win32::{
         Foundation::{E_ACCESSDENIED, HWND, POINT},
         System::{
@@ -350,21 +418,25 @@ mod native {
             Variant::{VARIANT, VT_BOOL},
         },
         UI::Accessibility::{
-            CUIAutomation, ExpandCollapseState_Collapsed, IUIAutomation, IUIAutomationElement,
-            IUIAutomationExpandCollapsePattern, IUIAutomationInvokePattern,
+            CUIAutomation, ExpandCollapseState_Collapsed, IUIAutomation, IUIAutomationCondition,
+            IUIAutomationElement, IUIAutomationExpandCollapsePattern, IUIAutomationInvokePattern,
             IUIAutomationSelectionItemPattern, IUIAutomationTextPattern,
-            IUIAutomationTogglePattern, IUIAutomationTreeWalker, TreeScope_Subtree,
+            IUIAutomationTogglePattern, IUIAutomationTreeWalker, IUIAutomationValuePattern,
+            PropertyConditionFlags, PropertyConditionFlags_IgnoreCase,
+            PropertyConditionFlags_MatchSubstring, TreeScope_Descendants, TreeScope_Subtree,
             UIA_ButtonControlTypeId, UIA_CONTROLTYPE_ID, UIA_CheckBoxControlTypeId,
-            UIA_ComboBoxControlTypeId, UIA_ControlTypePropertyId, UIA_DocumentControlTypeId,
-            UIA_E_ELEMENTNOTENABLED, UIA_E_INVALIDOPERATION, UIA_E_NOTSUPPORTED,
-            UIA_EditControlTypeId, UIA_ExpandCollapsePatternId, UIA_GroupControlTypeId,
-            UIA_HasKeyboardFocusPropertyId, UIA_HyperlinkControlTypeId, UIA_InvokePatternId,
-            UIA_IsDialogPropertyId, UIA_IsPasswordPropertyId, UIA_IsReadOnlyAttributeId,
-            UIA_ListControlTypeId, UIA_ListItemControlTypeId, UIA_MenuItemControlTypeId,
-            UIA_PATTERN_ID, UIA_PROPERTY_ID, UIA_PaneControlTypeId, UIA_RadioButtonControlTypeId,
+            UIA_ComboBoxControlTypeId, UIA_ControlTypePropertyId, UIA_DataItemControlTypeId,
+            UIA_DocumentControlTypeId, UIA_E_ELEMENTNOTENABLED, UIA_E_INVALIDOPERATION,
+            UIA_E_NOTSUPPORTED, UIA_EditControlTypeId, UIA_ExpandCollapsePatternId,
+            UIA_GroupControlTypeId, UIA_HasKeyboardFocusPropertyId, UIA_HyperlinkControlTypeId,
+            UIA_InvokePatternId, UIA_IsDialogPropertyId, UIA_IsPasswordPropertyId,
+            UIA_IsReadOnlyAttributeId, UIA_ListControlTypeId, UIA_ListItemControlTypeId,
+            UIA_MenuControlTypeId, UIA_MenuItemControlTypeId, UIA_NamePropertyId, UIA_PATTERN_ID,
+            UIA_PROPERTY_ID, UIA_PaneControlTypeId, UIA_RadioButtonControlTypeId,
             UIA_SelectionItemPatternId, UIA_SliderControlTypeId, UIA_SplitButtonControlTypeId,
             UIA_TabItemControlTypeId, UIA_TextControlTypeId, UIA_TextEditPatternId,
-            UIA_TextPatternId, UIA_TogglePatternId, UIA_WindowControlTypeId,
+            UIA_TextPatternId, UIA_TogglePatternId, UIA_ToolTipControlTypeId,
+            UIA_TreeItemControlTypeId, UIA_ValuePatternId, UIA_WindowControlTypeId,
         },
     };
 
@@ -397,11 +469,16 @@ mod native {
             };
         let sampled = started.elapsed().as_micros() as u64;
         let reply = match request {
-            Query::FocusedEntry => focused_entry(&uia),
+            Query::FocusedEntry => settled(|| focused_entry(&uia)).or_else(classic_entry),
             Query::FocusedInput => focused_input(&uia),
             Query::FocusKind => focus_kind(&uia),
-            Query::FocusedDialog => focused_dialog(&uia),
+            Query::FocusedDialog => dialog_or_menu(&uia),
+            Query::DialogAt(x, y) => {
+                let point = POINT { x, y };
+                dialog_at(&uia, point)
+            }
             Query::LabelAt(x, y) => label_at(&uia, POINT { x, y }),
+            Query::ElementBox { drawn, name } => element_box(&uia, drawn, name.as_deref()),
             Query::PressAt {
                 point: (x, y),
                 window,
@@ -526,27 +603,62 @@ mod native {
         )))
     }
 
+    /// Ask again while the focus moves. A browser builds its accessibility tree
+    /// on the first question, and until then nothing in it has the focus.
+    fn settled<T>(mut look: impl FnMut() -> Result<T, EntryReason>) -> Result<T, EntryReason> {
+        const COLD: Duration = Duration::from_millis(800);
+        let started = Instant::now();
+        loop {
+            match look() {
+                Err(
+                    EntryReason::FocusChanged
+                    | EntryReason::NoKeyboardFocus
+                    | EntryReason::OtherProgram,
+                ) if started.elapsed() < COLD => {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                result => return result,
+            }
+        }
+    }
+
+    #[test]
+    fn a_moving_focus_is_asked_again_and_nothing_else_is() {
+        let mut answers = vec![
+            Ok(1),
+            Err(EntryReason::OtherProgram),
+            Err(EntryReason::NoKeyboardFocus),
+            Err(EntryReason::FocusChanged),
+        ];
+        assert_eq!(settled(|| answers.pop().unwrap()), Ok(1));
+        let mut asked = 0;
+        let refused: Result<(), _> = settled(|| {
+            asked += 1;
+            Err(EntryReason::Unsupported)
+        });
+        assert_eq!((refused, asked), (Err(EntryReason::Unsupported), 1));
+        let moving: Result<(), _> = settled(|| Err(EntryReason::FocusChanged));
+        assert_eq!(moving, Err(EntryReason::FocusChanged));
+    }
+
     /// Reads the focus twice: a click just before can still be moving it.
     fn focus_kind(uia: &IUIAutomation) -> Result<Reply, EntryReason> {
         const AGAIN: Duration = Duration::from_millis(200);
-        /// A browser builds its accessibility tree on the first question, and
-        /// until then nothing in it has the focus.
-        const COLD: Duration = Duration::from_millis(800);
-        let started = Instant::now();
         let (_, window) = win32::foreground_identity().ok_or(EntryReason::NoValue)?;
         let look = || {
             let focus = unsafe { uia.GetFocusedElement() }.map_err(reason)?;
             kind_of_focus(uia, &focus, &window).map(|kind| (focus, kind))
         };
-        let (focus, kind) = loop {
-            match look() {
-                Err(EntryReason::FocusChanged) if started.elapsed() < COLD => {
-                    std::thread::sleep(AGAIN / 4);
-                }
-                result => break result?,
-            }
-        };
-        if kind != FocusKind::Page {
+        let (focus, kind) = settled(look)?;
+        // Only a kind that lets Enter through has to be certain.
+        if !matches!(
+            kind,
+            FocusKind::Page
+                | FocusKind::Search
+                | FocusKind::Text
+                | FocusKind::Cell
+                | FocusKind::Item
+        ) {
             return Ok(Reply::Focus(kind));
         }
         std::thread::sleep(AGAIN);
@@ -568,8 +680,12 @@ mod native {
     ) -> Result<FocusKind, EntryReason> {
         /// Deeper pages are left to the user.
         const PARENTS: usize = 64;
+        /// Editors, by the class of their text area: Notepad, Notepad++, Word and
+        /// the formula bar and edited cell of Excel.
+        const EDITORS: [&str; 5] = ["RichEditD2DPT", "Scintilla", "_WwG", "EXCEL<", "EXCEL6"];
         // The engine of Chrome, Edge and Electron. Elsewhere Enter can press a
-        // default button that does not have the focus.
+        // default button that does not have the focus. The caller asks about
+        // open dialogs.
         let web = |element: &IUIAutomationElement| {
             unsafe { element.CurrentFrameworkId() }
                 .map(|id| id == "Chrome")
@@ -585,12 +701,54 @@ mod native {
         {
             return Err(EntryReason::FocusChanged);
         }
-        if !web(focus)? {
-            return Ok(FocusKind::Unknown);
+        let class = unsafe { focus.CurrentClassName() }
+            .map_err(reason)?
+            .to_string();
+        if EDITORS.contains(&class.as_str()) {
+            return Ok(FocusKind::Text);
         }
         let kind = unsafe { focus.CurrentControlType() }.map_err(reason)?;
+        let pid = unsafe { focus.CurrentProcessId() }.map_err(reason)? as u32;
+        // A cell of Excel that is not being edited. Enter moves to the next one.
+        if kind == UIA_DataItemControlTypeId && win32::is_excel(pid) {
+            return Ok(FocusKind::Cell);
+        }
+        let web_focus = web(focus)?;
         if kind == UIA_EditControlTypeId || kind == UIA_ComboBoxControlTypeId {
-            return Ok(FocusKind::Field);
+            return Ok(if searches(uia, focus, &class, web_focus)? {
+                FocusKind::Search
+            } else if web_focus {
+                FocusKind::Field
+            } else {
+                FocusKind::Unknown
+            });
+        }
+        if [
+            UIA_ButtonControlTypeId,
+            UIA_SplitButtonControlTypeId,
+            UIA_HyperlinkControlTypeId,
+            UIA_MenuItemControlTypeId,
+            UIA_ListItemControlTypeId,
+            UIA_TreeItemControlTypeId,
+            UIA_TabItemControlTypeId,
+        ]
+        .contains(&kind)
+        {
+            let name = unsafe { focus.CurrentName() }.map_err(reason)?.to_string();
+            // A switch of Windows Settings, or a choice from one of its lists.
+            let setting =
+                win32::is_settings(pid) && (class == "ComboBoxItem" || offers(UIA_TogglePatternId));
+            let row = kind == UIA_ListItemControlTypeId || kind == UIA_TreeItemControlTypeId;
+            return Ok(if setting || crate::control::risky_press(&name, row) {
+                FocusKind::Risky
+            } else if crate::control::routine_press(&name) {
+                FocusKind::Item
+            } else {
+                FocusKind::Control
+            });
+        }
+        if !web_focus {
+            return Ok(FocusKind::Unknown);
         }
         if kind == UIA_GroupControlTypeId {
             // An editable element without a role is a group as well. Chrome
@@ -644,7 +802,7 @@ mod native {
             if !web(&element)? {
                 break;
             }
-            if boolean(uia, &element, UIA_IsDialogPropertyId, || true).unwrap_or_default() {
+            if is_dialog(uia, &element)? {
                 return Ok(FocusKind::Dialog);
             }
             let role = unsafe { element.CurrentAriaRole() }.map_err(reason)?;
@@ -669,6 +827,49 @@ mod native {
         } else {
             FocusKind::Page
         })
+    }
+
+    /// An address bar or a search box, by what it says about itself.
+    fn searches(
+        uia: &IUIAutomation,
+        field: &IUIAutomationElement,
+        class: &str,
+        web: bool,
+    ) -> Result<bool, EntryReason> {
+        const PARENTS: usize = 8;
+        // The address bar of Chrome and Edge, and that of Firefox.
+        let id = unsafe { field.CurrentAutomationId() }
+            .map_err(reason)?
+            .to_string()
+            .to_lowercase();
+        if class == "OmniboxViewViews" || id == "urlbar-input" {
+            return Ok(true);
+        }
+        let name = unsafe { field.CurrentName() }.map_err(reason)?.to_string();
+        let mut found = id.contains("search") || crate::control::names_a_search(&name);
+        if !found && web {
+            let walker = unsafe { uia.RawViewWalker() }.map_err(reason)?;
+            let mut element = field.clone();
+            for _ in 0..PARENTS {
+                let role = unsafe { element.CurrentAriaRole() }.map_err(reason)?;
+                if role == "searchbox" || role == "search" {
+                    found = true;
+                    break;
+                }
+                match unsafe { walker.GetParentElement(&element) } {
+                    Ok(parent) => element = parent,
+                    Err(_) => break,
+                }
+            }
+        }
+        if !found || web {
+            return Ok(found);
+        }
+        // The Start menu also runs a command that is typed into its search box.
+        let value: IUIAutomationValuePattern =
+            unsafe { field.GetCurrentPatternAs(UIA_ValuePatternId) }.map_err(reason)?;
+        let text = unsafe { value.CurrentValue() }.map_err(reason)?.to_string();
+        Ok(!crate::control::runs_command(&text))
     }
 
     /// A dialog can listen for Enter without holding the focus. Some pages call
@@ -712,17 +913,169 @@ mod native {
         Ok(false)
     }
 
+    fn dialog_or_menu(uia: &IUIAutomation) -> Result<Reply, EntryReason> {
+        let menu = open_menus(uia);
+        let dialog = focused_dialog(uia);
+        if menu.is_empty() {
+            return dialog;
+        }
+        let dialog = match dialog {
+            Ok(Reply::Dialog(Some(dialog))) => dialog,
+            _ => FocusedDialog::default(),
+        };
+        Ok(Reply::Dialog(Some(FocusedDialog { menu, ..dialog })))
+    }
+
+    /// The items of every open menu. A menu that cannot be read counts as one
+    /// item without a name. So does any other small window that cannot be read,
+    /// unless the keys go to a text field.
+    fn open_menus(uia: &IUIAutomation) -> Vec<MenuItem> {
+        let mut items = Vec::new();
+        for (window, known) in win32::menu_windows() {
+            let window = HWND(window);
+            let read = unsafe { uia.ElementFromHandle(window) }
+                .map_err(reason)
+                .and_then(|root| {
+                    let menu = known || contains(uia, &root, UIA_MenuControlTypeId)?;
+                    let found = if menu {
+                        menu_items(uia, &root)?
+                    } else {
+                        Vec::new()
+                    };
+                    // A tooltip or a list is no menu.
+                    let clear = !menu
+                        || !found.is_empty()
+                        || contains(uia, &root, UIA_ToolTipControlTypeId)?;
+                    Ok((found, clear))
+                });
+            let unread = match read {
+                Ok((found, clear)) => {
+                    items.extend(found);
+                    !clear
+                }
+                // It can have closed in the meantime.
+                Err(_) => win32::is_visible(window.0),
+            };
+            if unread && (win32::is_classic_menu(window.0) || !typing_in_a_field(uia)) {
+                items.push(MenuItem::default());
+            }
+        }
+        if items.is_empty() {
+            items = focused_menu(uia);
+        }
+        items
+    }
+
+    /// Some apps, and web pages, draw a menu inside their main window.
+    fn focused_menu(uia: &IUIAutomation) -> Vec<MenuItem> {
+        let Ok(focus) = (unsafe { uia.GetFocusedElement() }) else {
+            return Vec::new();
+        };
+        let menu = match unsafe { focus.CurrentControlType() } {
+            Ok(kind) if kind == UIA_MenuControlTypeId => Ok(focus),
+            Ok(kind) if kind == UIA_MenuItemControlTypeId => unsafe {
+                uia.ControlViewWalker()
+                    .and_then(|walker| walker.GetParentElement(&focus))
+            },
+            _ => return Vec::new(),
+        };
+        menu.map_err(reason)
+            .and_then(|menu| menu_items(uia, &menu))
+            .ok()
+            .filter(|items| !items.is_empty())
+            .unwrap_or_else(|| vec![MenuItem::default()])
+    }
+
+    fn of_type(
+        uia: &IUIAutomation,
+        kind: UIA_CONTROLTYPE_ID,
+    ) -> Result<IUIAutomationCondition, EntryReason> {
+        unsafe { uia.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(kind.0)) }
+            .map_err(reason)
+    }
+
+    fn contains(
+        uia: &IUIAutomation,
+        root: &IUIAutomationElement,
+        kind: UIA_CONTROLTYPE_ID,
+    ) -> Result<bool, EntryReason> {
+        match unsafe { root.FindFirst(TreeScope_Subtree, &of_type(uia, kind)?) } {
+            Ok(_) => Ok(true),
+            // No match is an empty result with a success code.
+            Err(error) if error.code().is_ok() => Ok(false),
+            Err(error) => Err(reason(error)),
+        }
+    }
+
+    fn menu_items(
+        uia: &IUIAutomation,
+        root: &IUIAutomationElement,
+    ) -> Result<Vec<MenuItem>, EntryReason> {
+        const ITEMS: i32 = 128;
+        const NAME_UNITS: usize = 200;
+        let kind = of_type(uia, UIA_MenuItemControlTypeId)?;
+        let found = unsafe { root.FindAll(TreeScope_Subtree, &kind) }.map_err(reason)?;
+        let count = unsafe { found.Length() }.map_err(reason)?;
+        let mut items = Vec::new();
+        for index in 0..count.min(ITEMS) {
+            let item = unsafe { found.GetElement(index) }.map_err(reason)?;
+            let name = unsafe { item.CurrentName() }.map_err(reason)?;
+            let key = unsafe { item.CurrentAccessKey() }
+                .map(|key| key.to_string())
+                .unwrap_or_default();
+            items.push(MenuItem {
+                name: String::from_utf16_lossy(&name[..name.len().min(NAME_UNITS)]),
+                // Such as "u" or "Alt+F, S".
+                key: key.to_lowercase().chars().rfind(|c| c.is_alphanumeric()),
+            });
+        }
+        if count > ITEMS {
+            items.push(MenuItem::default());
+        }
+        Ok(items)
+    }
+
+    fn typing_in_a_field(uia: &IUIAutomation) -> bool {
+        unsafe { uia.GetFocusedElement() }.is_ok_and(|focus| {
+            unsafe { focus.CurrentControlType() }.is_ok_and(|kind| {
+                kind == UIA_EditControlTypeId || kind == UIA_ComboBoxControlTypeId
+            }) || unsafe { focus.GetCurrentPattern(UIA_TextEditPatternId) }.is_ok()
+        })
+    }
+
     /// What the dialog around the keyboard focus says. A main window is none,
     /// so a list of mails that mentions deleting something does not count.
     fn focused_dialog(uia: &IUIAutomation) -> Result<Reply, EntryReason> {
-        const PARENTS: usize = 64;
-        const TEXTS: i32 = 32;
-        const TEXT_UNITS: usize = 400;
         let (_, window) = win32::foreground_identity().ok_or(EntryReason::NoValue)?;
         let focus = unsafe { uia.GetFocusedElement() }.map_err(reason)?;
         if Some(unsafe { focus.CurrentProcessId() }.map_err(reason)? as u32) != window.process_id {
             return Err(EntryReason::FocusChanged);
         }
+        let result = enclosing_dialog(uia, &focus)?;
+        if !same_foreground(&window) {
+            return Err(EntryReason::FocusChanged);
+        }
+        Ok(result)
+    }
+
+    fn dialog_at(uia: &IUIAutomation, point: POINT) -> Result<Reply, EntryReason> {
+        let _pixels = win32::gdi::PhysicalPixels::enter().map_err(|_| EntryReason::QueryFailed)?;
+        let hit = unsafe { uia.ElementFromPoint(point) }.map_err(reason)?;
+        let dialog = enclosing_dialog(uia, &hit)?;
+        if matches!(dialog, Reply::Dialog(None)) {
+            // Some providers expose the button outside the dialog subtree.
+            return dialog_or_menu(uia);
+        }
+        Ok(dialog)
+    }
+
+    fn enclosing_dialog(
+        uia: &IUIAutomation,
+        focus: &IUIAutomationElement,
+    ) -> Result<Reply, EntryReason> {
+        const PARENTS: usize = 64;
+        const TEXTS: i32 = 32;
+        const TEXT_UNITS: usize = 400;
         let name = |element: &IUIAutomationElement| {
             let name = unsafe { element.CurrentName() }.map_err(reason)?;
             Ok(String::from_utf16_lossy(
@@ -747,7 +1100,7 @@ mod native {
         ]
         .contains(&kind)
             || unsafe { focus.GetCurrentPattern(UIA_TextEditPatternId) }.is_ok()
-            || boolean(uia, &focus, UIA_IsPasswordPropertyId, || true).unwrap_or_default();
+            || boolean(uia, focus, UIA_IsPasswordPropertyId, || true).unwrap_or_default();
         let condition = unsafe {
             uia.CreatePropertyCondition(
                 UIA_ControlTypePropertyId,
@@ -762,14 +1115,18 @@ mod native {
         }
         Ok(Reply::Dialog(Some(FocusedDialog {
             text: texts.join("\n"),
-            focus: if field { None } else { Some(name(&focus)?) },
+            focus: if field { None } else { Some(name(focus)?) },
             field,
+            menu: Vec::new(),
         })))
     }
 
     fn is_dialog(uia: &IUIAutomation, element: &IUIAutomationElement) -> Result<bool, EntryReason> {
         use windows_sys::Win32::UI::WindowsAndMessaging::{GW_OWNER, GetWindow};
-        if boolean(uia, element, UIA_IsDialogPropertyId, || true).unwrap_or_default() {
+        if boolean(uia, element, UIA_IsDialogPropertyId, || true).unwrap_or_default()
+            || unsafe { element.CurrentAriaRole() }
+                .is_ok_and(|role| role == "dialog" || role == "alertdialog")
+        {
             return Ok(true);
         }
         if unsafe { element.CurrentControlType() }.map_err(reason)? != UIA_WindowControlTypeId {
@@ -777,7 +1134,91 @@ mod native {
         }
         // Office draws its own dialogs. Like any message box, they have an owner.
         let window = unsafe { element.CurrentNativeWindowHandle() }.map_err(reason)?;
-        Ok(!window.is_invalid() && !unsafe { GetWindow(window.0, GW_OWNER) }.is_null())
+        Ok(
+            unsafe { element.CurrentClassName() }.is_ok_and(|name| name == "#32770")
+                || (!window.is_invalid() && !unsafe { GetWindow(window.0, GW_OWNER) }.is_null()),
+        )
+    }
+
+    fn visible_bounds(element: &IUIAutomationElement) -> Option<Rect> {
+        if unsafe { element.CurrentIsOffscreen() }.ok()?.as_bool() {
+            return None;
+        }
+        let r = unsafe { element.CurrentBoundingRectangle() }.ok()?;
+        (r.left < r.right && r.top < r.bottom).then(|| Rect {
+            x: r.left,
+            y: r.top,
+            width: r.right.abs_diff(r.left),
+            height: r.bottom.abs_diff(r.top),
+        })
+    }
+
+    fn named_box(
+        uia: &IUIAutomation,
+        root: &IUIAutomationElement,
+        drawn: Rect,
+        name: &str,
+    ) -> Result<Option<Rect>, EntryReason> {
+        const MATCHES: i32 = 64;
+        let (x, y) = middle(drawn);
+        let window = visible_bounds(root).ok_or(EntryReason::NoValue)?;
+        let named = unsafe {
+            uia.CreatePropertyConditionEx(
+                UIA_NamePropertyId,
+                &VARIANT::from(name),
+                PropertyConditionFlags(
+                    PropertyConditionFlags_IgnoreCase.0 | PropertyConditionFlags_MatchSubstring.0,
+                ),
+            )
+        }
+        .map_err(reason)?;
+        let found = unsafe { root.FindAll(TreeScope_Descendants, &named) }.map_err(reason)?;
+        let count = unsafe { found.Length() }.map_err(reason)?.min(MATCHES);
+        // The same text far away is another item.
+        let reach = window.width.max(window.height) / 4;
+        let near = (0..count)
+            .filter_map(|i| visible_bounds(&unsafe { found.GetElement(i) }.ok()?))
+            .filter(|r| {
+                let at = middle(*r);
+                window.contains(at.0, at.1)
+                    && at.0.abs_diff(x) <= reach
+                    && at.1.abs_diff(y) <= reach
+            });
+        Ok(closest(drawn, near))
+    }
+
+    /// A model names an item better than it measures it. No text is read here:
+    /// Windows compares the names, and only a place goes back.
+    fn element_box(
+        uia: &IUIAutomation,
+        drawn: Rect,
+        name: Option<&str>,
+    ) -> Result<Reply, EntryReason> {
+        const PARENTS: usize = 4;
+        /// Without a matching text, the box must mostly cover the item already.
+        const COVERED: f64 = 0.4;
+        let _pixels = win32::gdi::PhysicalPixels::enter().map_err(|_| EntryReason::QueryFailed)?;
+        let (x, y) = middle(drawn);
+        if let Some(name) = name
+            && let Some((hwnd, _)) = win32::foreground_identity()
+        {
+            let root = unsafe { uia.ElementFromHandle(HWND(hwnd)) }.map_err(reason)?;
+            if let Some(place) = named_box(uia, &root, drawn, name)? {
+                return Ok(Reply::ElementBox(Some((place, true))));
+            }
+        }
+        let mut element = unsafe { uia.ElementFromPoint(POINT { x, y }) }.map_err(reason)?;
+        let walker = unsafe { uia.RawViewWalker() }.map_err(reason)?;
+        let mut under: Vec<_> = visible_bounds(&element).into_iter().collect();
+        for _ in 0..PARENTS {
+            let Ok(parent) = (unsafe { walker.GetParentElement(&element) }) else {
+                break;
+            };
+            element = parent;
+            under.extend(visible_bounds(&element));
+        }
+        let place = closest(drawn, under).filter(|place| overlap(drawn, *place) >= COVERED);
+        Ok(Reply::ElementBox(place.map(|place| (place, false))))
     }
 
     /// The name of the element at the point and of the button that contains it:
@@ -821,7 +1262,31 @@ mod native {
                     ));
                 }
             }
+            if kind == UIA_TabItemControlTypeId {
+                names.push(LABEL_TAB.into());
+                break;
+            }
+            if ([
+                UIA_CheckBoxControlTypeId,
+                UIA_RadioButtonControlTypeId,
+                UIA_SliderControlTypeId,
+            ]
+            .contains(&kind)
+                || (kind == UIA_ListItemControlTypeId
+                    && unsafe { element.CurrentClassName() }.map_err(reason)? == "ComboBoxItem")
+                || (kind == UIA_ButtonControlTypeId
+                    && unsafe { element.GetCurrentPattern(UIA_TogglePatternId) }.is_ok()))
+                && win32::is_settings(unsafe { element.CurrentProcessId() }.map_err(reason)? as u32)
+            {
+                names.push(LABEL_SETTING.into());
+                break;
+            }
             if button {
+                if in_tab(&walker, &element)?
+                    || (kind == UIA_ButtonControlTypeId && win32::close_corner((point.x, point.y)))
+                {
+                    names.push(LABEL_CLOSES.into());
+                }
                 break;
             }
             match unsafe { walker.GetParentElement(&element) } {
@@ -830,6 +1295,26 @@ mod native {
             }
         }
         Ok(Reply::Label((!names.is_empty()).then(|| names.join("\n"))))
+    }
+
+    /// Whether this button is part of a tab.
+    fn in_tab(
+        walker: &IUIAutomationTreeWalker,
+        button: &IUIAutomationElement,
+    ) -> Result<bool, EntryReason> {
+        const PARENTS: usize = 3;
+        let mut element = button.clone();
+        for _ in 0..PARENTS {
+            match unsafe { walker.GetParentElement(&element) } {
+                Ok(parent) => element = parent,
+                Err(_) => return Ok(false),
+            }
+            if unsafe { element.CurrentControlType() }.map_err(reason)? == UIA_TabItemControlTypeId
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Do what a left click on a simple control does. Anything where the exact
@@ -945,11 +1430,13 @@ mod native {
         let protected = boolean(uia, &focus, UIA_IsPasswordPropertyId, || true)?;
         // Retain a positive finding even if subsequent focus checks would fail.
         if !protected {
-            if !boolean(uia, &focus, UIA_HasKeyboardFocusPropertyId, || true)?
-                || Some(unsafe { focus.CurrentProcessId() }.map_err(reason)? as u32)
-                    != window.process_id
+            if !boolean(uia, &focus, UIA_HasKeyboardFocusPropertyId, || true)? {
+                return Err(EntryReason::NoKeyboardFocus);
+            }
+            if Some(unsafe { focus.CurrentProcessId() }.map_err(reason)? as u32)
+                != window.process_id
             {
-                return Err(EntryReason::FocusChanged);
+                return Err(EntryReason::OtherProgram);
             }
             let current = unsafe { uia.GetFocusedElement() }.map_err(reason)?;
             if !unsafe { uia.CompareElements(&focus, &current) }
@@ -959,6 +1446,20 @@ mod native {
             {
                 return Err(EntryReason::FocusChanged);
             }
+        }
+        Ok(Reply::Entry { window, protected })
+    }
+
+    /// UI Automation can say nothing about the focus, as in the Run box. Keys go
+    /// to the window with the focus, so a standard text box answers for itself.
+    fn classic_entry(error: EntryReason) -> Result<Reply, EntryReason> {
+        if error != EntryReason::Unsupported {
+            return Err(error);
+        }
+        let (_, window) = win32::foreground_identity().ok_or(error)?;
+        let protected = win32::focused_password().ok_or(error)?;
+        if !same_foreground(&window) {
+            return Err(EntryReason::FocusChanged);
         }
         Ok(Reply::Entry { window, protected })
     }
@@ -1058,6 +1559,95 @@ mod native {
         }
     }
 
+    /// Two rows with the same text, as in a list, and one with another text.
+    #[test]
+    fn a_text_on_the_screen_gives_the_place_of_the_nearest_match() {
+        use std::{ptr::null_mut, sync::mpsc};
+        use windows_sys::{
+            Win32::UI::WindowsAndMessaging::{
+                CreateWindowExW, DestroyWindow, DispatchMessageW, GetMessageW, MSG,
+                PostThreadMessageW, WM_QUIT, WS_CHILD, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+                WS_POPUP, WS_VISIBLE,
+            },
+            core::w,
+        };
+        const ORIGIN: i32 = 4;
+        let row = |y: i32| Rect {
+            x: ORIGIN + 20,
+            y: ORIGIN + y,
+            width: 160,
+            height: 20,
+        };
+        let (ready, window) = mpsc::channel();
+        // UI Automation asks the window, so its thread must answer messages.
+        let owner = std::thread::spawn(move || unsafe {
+            let _pixels = win32::gdi::PhysicalPixels::enter().unwrap();
+            let create = |text, style, r: Rect, parent| {
+                let window = CreateWindowExW(
+                    WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+                    w!("STATIC"),
+                    text,
+                    style | WS_VISIBLE,
+                    r.x,
+                    r.y,
+                    r.width as i32,
+                    r.height as i32,
+                    parent,
+                    null_mut(),
+                    null_mut(),
+                    std::ptr::null(),
+                );
+                assert!(!window.is_null());
+                window
+            };
+            let area = Rect {
+                x: ORIGIN,
+                y: ORIGIN,
+                width: 400,
+                height: 300,
+            };
+            let root = create(w!("Office printer list"), WS_POPUP, area, null_mut());
+            for (text, y) in [
+                (w!("Office Printer 2"), 40),
+                (w!("Office Printer 2"), 200),
+                (w!("Scanner"), 70),
+            ] {
+                let r = Rect { x: 20, y, ..row(y) };
+                create(text, WS_CHILD, r, root);
+            }
+            let thread = windows_sys::Win32::System::Threading::GetCurrentThreadId();
+            ready.send((root as usize, thread)).unwrap();
+            let mut message: MSG = std::mem::zeroed();
+            while GetMessageW(&mut message, null_mut(), 0, 0) > 0 {
+                DispatchMessageW(&message);
+            }
+            DestroyWindow(root);
+        });
+        let (root, thread) = window.recv().unwrap();
+        unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }
+            .ok()
+            .unwrap();
+        let _apartment = Apartment;
+        let _pixels = win32::gdi::PhysicalPixels::enter().unwrap();
+        let uia: IUIAutomation =
+            unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER) }.unwrap();
+        let root = unsafe { uia.ElementFromHandle(HWND(root as *mut _)) }.unwrap();
+        // The box is a row too low, on the scanner, and too wide.
+        let drawn = Rect {
+            y: row(66).y,
+            width: 210,
+            height: 30,
+            ..row(0)
+        };
+        let find = |name| named_box(&uia, &root, drawn, name);
+        let (same, other, none) = (find("office printer"), find("Scanner"), find("Fax"));
+        unsafe { PostThreadMessageW(thread, WM_QUIT, 0, 0) };
+        owner.join().unwrap();
+        assert_eq!(same, Ok(Some(row(40))));
+        assert_eq!(other, Ok(Some(row(70))));
+        assert_eq!(none, Ok(None));
+    }
+
     #[test]
     fn uia_sentinel_empty_and_coercible_integers_are_not_false() {
         unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }
@@ -1094,6 +1684,23 @@ mod tests {
     }
 
     #[test]
+    fn a_drawn_box_takes_the_item_of_its_own_size() {
+        let r = |x, y, width, height| Rect {
+            x,
+            y,
+            width,
+            height,
+        };
+        let drawn = r(105, 96, 90, 30);
+        let (text, row, window) = (r(100, 100, 80, 20), r(0, 90, 900, 40), r(0, 0, 1000, 800));
+        assert_eq!(closest(drawn, [window, row, text]), Some(text));
+        assert_eq!(closest(drawn, []), None);
+        assert!(overlap(drawn, text) > 0.4 && overlap(drawn, row) < 0.4);
+        assert_eq!(overlap(text, text), 1.);
+        assert_eq!(overlap(text, r(500, 500, 10, 10)), 0.);
+    }
+
+    #[test]
     fn unsupported_failed_and_inaccessible_properties_never_verify_clear() {
         for reason in [
             EntryReason::Unsupported,
@@ -1102,6 +1709,8 @@ mod tests {
             EntryReason::QueryFailed,
             EntryReason::Timeout,
             EntryReason::FocusChanged,
+            EntryReason::NoKeyboardFocus,
+            EntryReason::OtherProgram,
         ] {
             let result = Reply::Unavailable(reason).into_entry(17).unwrap();
             assert_eq!(result.sample.state, EntryState::Unavailable);
@@ -1186,5 +1795,20 @@ mod tests {
         assert!(sample.nodes[1..3].iter().all(|node| node.name.is_none()));
         assert_eq!(sample.nodes[3].name.as_deref(), Some("中"));
         assert!(Reply::Snapshot(sample).into_entry(1).is_err());
+    }
+
+    /// Open a menu by hand, then run this alone. It only reads.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "reads the menu that is open on the desktop"]
+    fn reads_the_open_menu() {
+        let (_, Reply::Dialog(Some(open))) = native::query(Query::FocusedDialog) else {
+            panic!("no menu was found");
+        };
+        for item in &open.menu {
+            println!("{:?} {:?}", item.name, item.key);
+        }
+        assert!(!open.menu.is_empty());
+        assert!(open.menu.iter().all(|item| !item.name.is_empty()));
     }
 }

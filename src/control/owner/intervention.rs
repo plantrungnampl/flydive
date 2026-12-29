@@ -432,7 +432,31 @@ impl Owner {
                 && self.takeover_until.is_some_and(|until| at <= until))
     }
 
+    /// A click, scroll or key press of the user that can have reached an app.
+    fn reaches_an_app(&self, event: &InputEvent) -> bool {
+        match event.kind {
+            _ if event.source == InputSource::Synthetic => false,
+            // Typing in the command box stays in FlyDive.
+            InputKind::Key { pressed, .. } => pressed && self.status.state != Editing,
+            InputKind::Button {
+                pressed,
+                on_overlay,
+                ..
+            } => pressed && !(on_overlay && event.source == InputSource::Physical),
+            InputKind::Scroll { delta } => delta != 0,
+            InputKind::Motion { .. } | InputKind::Confirm { .. } => false,
+        }
+    }
+
     pub(super) async fn input(&mut self, event: InputEvent) {
+        if self.reaches_an_app(&event) {
+            self.opened.lock().unwrap().user_input();
+            // The content under a drawing changes with a click or the wheel.
+            // A key can be the shortcut for a screenshot of it.
+            if !matches!(event.kind, InputKind::Key { .. }) && self.idle_mark() {
+                self.remove_mark().await;
+            }
+        }
         if let InputKind::Confirm { presentation_id } = event.kind {
             // The hook saw one exact card. It may have closed or changed since.
             if event.source == InputSource::Physical

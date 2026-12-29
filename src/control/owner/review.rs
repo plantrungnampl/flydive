@@ -1,4 +1,4 @@
-use crate::overlay::ReviewPrompt;
+use crate::overlay::{ReviewAction, ReviewPrompt};
 
 use super::*;
 
@@ -211,10 +211,12 @@ impl Owner {
                 .and_then(|a| a.resolved.get())
                 .and_then(|pin| match &pin.step {
                     ResolvedStep::LaunchApp(id) => Some(id.clone()),
+                    ResolvedStep::CloseWindow { window, .. } => window.app.clone(),
                     _ => None,
                 })
         };
         let timeout = self.review_timeout(&reply);
+        self.log_card();
         self.review_ctrl = false;
         self.revoke_connections(true);
         self.motion.clear();
@@ -233,7 +235,20 @@ impl Owner {
         let mut work = self.work();
         work.capture_request = self.target_capture(&reply);
         let mut details = gate::details(&update, application);
-        Arc::make_mut(&mut details).again = self.reconfirmed > 0;
+        let shown = Arc::make_mut(&mut details);
+        shown.again = self.reconfirmed > 0;
+        // "Click 52%, 34%" does not say what the user is asked to approve.
+        if let Some(name) = self.attempt.as_ref().and_then(|a| a.control.get()) {
+            shown.target = Some(name.clone());
+        }
+        if let Some((_, command)) = self.attempt.as_ref().and_then(|a| a.run.get())
+            && !command.trim().is_empty()
+        {
+            shown.action = ReviewAction::Run {
+                command: command.clone(),
+            };
+            shown.target = None;
+        }
         let prompt = ReviewPrompt {
             presentation_id,
             review_id,
@@ -552,6 +567,9 @@ impl Owner {
         let limit = Instant::now() + self.config.review_timeout;
         let pending = self.pending.as_mut().unwrap();
         pending.rechecking = true;
+        // Nothing polls the watch from here on. Kept, a check that it had begun
+        // would hold the only slot and every recheck below would be refused.
+        pending.entry_watch = None;
         // The wait for the user is over. The checks do not get an hour.
         pending.prompt.deadline = pending.prompt.deadline.min(limit);
         self.job = Some(Box::pin(async move {
@@ -567,14 +585,16 @@ impl Owner {
                 };
                 let after = work.refresh_review(&before, &pin).await?;
                 if let Some(update) = nodes {
-                    work.check_nodes(&update, &after).await.map_err(|code| {
-                        work.attempt.as_ref().unwrap().refuse(code);
-                        ControlError::ReviewRejected(if code == RefusalCode::ProtectedEntry {
-                            ReviewRejection::EntryBlocked
-                        } else {
-                            ReviewRejection::TargetChanged
-                        })
-                    })?;
+                    work.check_nodes(&update, &after, Some(&before))
+                        .await
+                        .map_err(|code| {
+                            work.attempt.as_ref().unwrap().refuse(code);
+                            ControlError::ReviewRejected(if code == RefusalCode::ProtectedEntry {
+                                ReviewRejection::EntryBlocked
+                            } else {
+                                ReviewRejection::TargetChanged
+                            })
+                        })?;
                 }
                 work.recheck_policy_target(&after).await?;
                 work.recheck_entry(entry.as_ref()).await?;

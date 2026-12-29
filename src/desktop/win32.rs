@@ -1,5 +1,6 @@
 //! Physical-pixel Win32 desktop. No window handles cross thread boundaries.
 
+mod classic;
 mod focus;
 pub(crate) mod gdi;
 mod input;
@@ -33,7 +34,11 @@ use windows_sys::{
 };
 
 use super::*;
-pub(super) use focus::{excluded_class, foreground_identity};
+pub(super) use classic::focused_password;
+pub(super) use focus::{
+    WindowSample, close_corner, excluded_class, foreground_identity, is_classic_menu, is_excel,
+    is_settings, is_visible, menu_windows,
+};
 use gdi::{Dib, PhysicalPixels};
 pub(crate) use input::{ReviewScrollHit, is_own_input, take_overlay_press, take_overlay_wheel};
 pub(crate) use pointer::DRAW_POINTER;
@@ -356,6 +361,14 @@ impl Driver for Win32Desktop {
         enumerate_monitors()
     }
 
+    fn press_probe(&self) -> bool {
+        true
+    }
+
+    fn capture_windows(&self) -> Option<WindowSample> {
+        WindowSample::read()
+    }
+
     fn capture(&self, bounds: Rect) -> Result<RgbaImage, DesktopError> {
         // The blocking reader can outlive a cancelled observe() future. Nest
         // its own acknowledgement with Work/Watcher, also covering direct reads.
@@ -440,6 +453,15 @@ impl Driver for Win32Desktop {
             if frame.monitors != monitors {
                 return CheckResult::Changed;
             }
+            if target.anchor.is_some()
+                && target.evidence.hit.is_some()
+                && target.evidence.hit != target.evidence.foreground
+            {
+                let hit = self.core.check_hit_at_capture(target);
+                if hit != CheckResult::Matched {
+                    return hit;
+                }
+            }
             focus::preflight(target)
         })
     }
@@ -468,7 +490,18 @@ impl Driver for Win32Desktop {
             {
                 TextEntryEvidence::Clear.sampled_in(entry.window)
             }
-            _ => TextEntryEvidence::Unavailable,
+            unclear => {
+                // Fixed codes only, never the window or the field.
+                let reason = match &unclear {
+                    Ok(entry) => entry
+                        .sample
+                        .reason
+                        .map_or("window_changed".into(), |reason| format!("{reason:?}")),
+                    Err(error) => error.to_string(),
+                };
+                tracing::warn!(target: "flydive::control", reason, "entry_unavailable");
+                TextEntryEvidence::Unavailable
+            }
         })
     }
 
@@ -476,6 +509,18 @@ impl Driver for Win32Desktop {
         use semantic::SemanticProvider;
         match &self.semantics {
             Some(provider) => provider.label_at(point).await,
+            None => Ok(None),
+        }
+    }
+
+    async fn element_box(
+        &self,
+        drawn: Rect,
+        name: Option<&str>,
+    ) -> Result<Option<(Rect, bool)>, DesktopError> {
+        use semantic::SemanticProvider;
+        match &self.semantics {
+            Some(provider) => provider.element_box(drawn, name).await,
             None => Ok(None),
         }
     }
@@ -488,10 +533,36 @@ impl Driver for Win32Desktop {
         }
     }
 
+    fn window_stayed(&self, window: &WindowInfo) -> Option<bool> {
+        focus::window_stayed(window)
+    }
+
+    fn run_box(&self, press: Option<(i32, i32)>) -> Option<RunBox> {
+        classic::run_box(press)
+    }
+
     async fn focused_dialog(&self) -> Result<Option<FocusedDialog>, DesktopError> {
         use semantic::SemanticProvider;
         match &self.semantics {
-            Some(provider) => provider.focused_dialog().await,
+            Some(provider) => match provider.focused_dialog().await {
+                // The helper gave no answer in time. It handles the errors of a
+                // single window itself.
+                Err(DesktopError::Backend(_)) if !menu_windows().is_empty() => {
+                    Ok(Some(FocusedDialog {
+                        menu: vec![MenuItem::default()],
+                        ..Default::default()
+                    }))
+                }
+                result => result,
+            },
+            None => Ok(None),
+        }
+    }
+
+    async fn dialog_at(&self, point: (i32, i32)) -> Result<Option<FocusedDialog>, DesktopError> {
+        use semantic::SemanticProvider;
+        match &self.semantics {
+            Some(provider) => provider.dialog_at(point).await,
             None => Ok(None),
         }
     }
@@ -619,5 +690,13 @@ impl Driver for Win32Desktop {
 
     async fn focus_window_by_id(&self, id: &str) -> Result<bool, DesktopError> {
         focus::focus_window_by_id(id).await
+    }
+
+    async fn window_identities(&self) -> Result<Option<Vec<WindowIdentity>>, DesktopError> {
+        focus::window_identities().await.map(Some)
+    }
+
+    async fn close_window(&self, window: &WindowIdentity) -> Result<bool, DesktopError> {
+        focus::close_window(window.clone()).await
     }
 }

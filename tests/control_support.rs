@@ -2,7 +2,7 @@
 use std::collections::VecDeque;
 use std::sync::{
     Arc, Mutex,
-    atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering},
+    atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering},
 };
 use std::time::Duration;
 
@@ -85,7 +85,19 @@ pub struct Harness {
     pub labelled: Mutex<Vec<(i32, i32)>>,
     /// What has the keyboard focus. None makes the lookup fail.
     pub focus: Mutex<Option<FocusKind>>,
+    pub window_moved: AtomicBool,
+    /// Where the item is that a box is drawn around. Empty: the lookup fails.
+    pub item: Mutex<Option<Option<Rect>>>,
+    /// The names that boxes were looked up by.
+    pub looked_up: Mutex<Vec<Option<String>>>,
+    /// Screenshots without a window in front, as while Windows changes it.
+    pub no_front: AtomicUsize,
+    pub run_box: Mutex<Option<flydive::desktop::RunBox>>,
     pub dialog: Mutex<Option<FocusedDialog>>,
+    /// Appears with the next action, such as a menu.
+    pub next_dialog: Mutex<Option<FocusedDialog>>,
+    pub hit_dialog: Mutex<Option<FocusedDialog>>,
+    pub fail_dialog: AtomicBool,
     pub fail_capture: AtomicBool,
     /// The app that the next click brings to the front, and the one there now.
     pub opens: Mutex<Option<String>>,
@@ -113,6 +125,33 @@ pub struct Harness {
     pub applied: Mutex<Vec<(u64, Primitive)>>,
     pub scenes: Mutex<Vec<Scene>>,
     pub trace: Mutex<Vec<&'static str>>,
+    /// Every top-level window. None when the backend cannot list them.
+    pub windows: Mutex<Option<Vec<FakeWindow>>>,
+    /// Comes to the front with the next `open_url`.
+    pub brings: Mutex<Option<FakeWindow>>,
+    /// Windows that were asked to close.
+    pub closes: Mutex<Vec<String>>,
+    /// A window that is asked to close stays open, as with unsaved work.
+    pub stays_open: AtomicBool,
+}
+
+#[derive(Clone)]
+pub struct FakeWindow {
+    pub id: u64,
+    pub title: &'static str,
+    pub process: u32,
+    pub visible: bool,
+}
+
+impl FakeWindow {
+    fn identity(&self) -> WindowIdentity {
+        WindowIdentity {
+            id: self.id.to_string(),
+            app: Some("app.exe".into()),
+            process_id: Some(self.process),
+            lifetime: Some("start".into()),
+        }
+    }
 }
 
 pub fn config() -> ControlConfig {
@@ -218,6 +257,20 @@ impl DesktopBackend for Harness {
         Box::pin(std::future::ready(self.focused))
     }
 
+    fn element_box<'a>(
+        &'a self,
+        _: Rect,
+        name: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<Option<(Rect, bool)>, DesktopError>> {
+        self.looked_up.lock().unwrap().push(name.map(str::to_owned));
+        let item = *self.item.lock().unwrap();
+        Box::pin(std::future::ready(match item {
+            Some(Some(item)) => Ok(Some((item, name.is_some()))),
+            Some(None) => Err(DesktopError::Unavailable("slow".into())),
+            None => Ok(None),
+        }))
+    }
+
     fn label_at(&self, point: (i32, i32)) -> BoxFuture<'_, Result<Option<String>, DesktopError>> {
         self.labelled.lock().unwrap().push(point);
         let label = self.label.lock().unwrap().clone();
@@ -229,9 +282,31 @@ impl DesktopBackend for Harness {
         })
     }
 
+    fn dialog_at(
+        &self,
+        _point: (i32, i32),
+    ) -> BoxFuture<'_, Result<Option<FocusedDialog>, DesktopError>> {
+        if self.fail_dialog.load(Ordering::Relaxed) {
+            return Box::pin(async { Err(DesktopError::Unavailable("dialog".into())) });
+        }
+        let hit = self.hit_dialog.lock().unwrap().clone();
+        match hit {
+            Some(dialog) => Box::pin(async move { Ok(Some(dialog)) }),
+            None => self.focused_dialog(),
+        }
+    }
+
     fn focused_dialog(&self) -> BoxFuture<'_, Result<Option<FocusedDialog>, DesktopError>> {
         let dialog = self.dialog.lock().unwrap().clone();
         Box::pin(async move { Ok(dialog) })
+    }
+
+    fn window_stayed(&self, _: &WindowInfo) -> Option<bool> {
+        Some(!self.window_moved.load(Ordering::Relaxed))
+    }
+
+    fn run_box(&self, _: Option<(i32, i32)>) -> Option<flydive::desktop::RunBox> {
+        self.run_box.lock().unwrap().clone()
     }
 
     fn focus_kind(&self) -> BoxFuture<'_, Result<FocusKind, DesktopError>> {
@@ -252,7 +327,57 @@ impl DesktopBackend for Harness {
         _: &'a str,
         _: CancellationToken,
     ) -> BoxFuture<'a, Result<flydive::control::DispatchDisposition, DesktopError>> {
+        if let Some(window) = self.brings.lock().unwrap().take() {
+            self.window.store(window.id, Ordering::Relaxed);
+            let mut windows = self.windows.lock().unwrap();
+            let windows = windows.get_or_insert_default();
+            windows.retain(|w| w.id != window.id);
+            windows.push(window);
+        }
         Box::pin(async { Ok(flydive::control::DispatchDisposition::Dispatched) })
+    }
+
+    fn list_windows(&self) -> BoxFuture<'_, Result<Option<Vec<FocusCandidate>>, DesktopError>> {
+        let windows = self.windows.lock().unwrap().as_ref().map(|windows| {
+            windows
+                .iter()
+                .filter(|w| w.visible)
+                .map(|w| FocusCandidate {
+                    id: w.id.to_string(),
+                    title: w.title.into(),
+                    app: w.identity().app,
+                    class: None,
+                })
+                .collect()
+        });
+        Box::pin(async { Ok(windows) })
+    }
+
+    fn window_identities(
+        &self,
+    ) -> BoxFuture<'_, Result<Option<Vec<WindowIdentity>>, DesktopError>> {
+        let windows = self.windows.lock().unwrap();
+        let all = windows
+            .as_ref()
+            .map(|windows| windows.iter().map(FakeWindow::identity).collect());
+        Box::pin(async { Ok(all) })
+    }
+
+    fn close_window<'a>(
+        &'a self,
+        window: &'a WindowIdentity,
+    ) -> BoxFuture<'a, Result<bool, DesktopError>> {
+        self.log("close");
+        let mut windows = self.windows.lock().unwrap();
+        let windows = windows.as_mut().unwrap();
+        let found = windows.iter().any(|w| w.identity() == *window);
+        if found {
+            self.closes.lock().unwrap().push(window.id.clone());
+            if !self.stays_open.load(Ordering::Relaxed) {
+                windows.retain(|w| w.identity() != *window);
+            }
+        }
+        Box::pin(async move { Ok(found) })
     }
 
     fn preflight<'a>(&'a self, pin: &'a TargetBinding) -> BoxFuture<'a, CheckResult> {
@@ -291,13 +416,17 @@ impl DesktopBackend for Harness {
                 width: 640,
                 height: 480,
             };
+            let front = self.no_front.load(Ordering::Relaxed) == 0;
+            if !front {
+                self.no_front.fetch_sub(1, Ordering::Relaxed);
+            }
             Ok(Observation {
                 observation_id: self.captures.fetch_add(1, Ordering::Relaxed) + 1,
                 captured_at: Instant::now(),
                 bounds,
                 frame: Arc::new(frame),
                 monitors: vec![],
-                active_window: Some(WindowInfo {
+                active_window: front.then(|| WindowInfo {
                     editable: Some(true),
                     id: self.window.load(Ordering::Relaxed).to_string(),
                     title: "Draft".into(),
@@ -337,6 +466,9 @@ impl DesktopBackend for Harness {
                 return Err(error);
             }
             self.log("apply");
+            if let Some(dialog) = self.next_dialog.lock().unwrap().take() {
+                *self.dialog.lock().unwrap() = Some(dialog);
+            }
             if matches!(
                 primitive,
                 Primitive::Click { .. } | Primitive::Release { .. }

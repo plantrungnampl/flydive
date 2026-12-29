@@ -355,7 +355,8 @@ pub(crate) fn vietnamese_risk(text: &str, extra: &[&str]) -> bool {
         .any(|risk| risk.len() > 1 || !harmless.iter().any(|span| span.contains(&risk.start)))
 }
 
-/// Discarding a draft or changes. "Hủy", "Hủy bỏ" and "取消" alone mean Cancel.
+/// Discarding a draft or changes, also by closing without saving them. "Hủy",
+/// "Hủy bỏ" and "取消" alone mean Cancel.
 const DISCARDS: &[&str] = &[
     "discard",
     "discarded",
@@ -365,8 +366,22 @@ const DISCARDS: &[&str] = &[
     "huỷ bản nháp",
     "bỏ thư nháp",
     "bỏ bản nháp",
+    "don t save",
+    "dont save",
+    "do not save",
+    "without saving",
+    "không lưu",
 ];
-const CHINESE_DISCARDS: &[&str] = &["放弃", "放棄", "丢弃", "丟棄", "舍弃", "捨棄"];
+const CHINESE_DISCARDS: &[&str] = &[
+    "放弃",
+    "放棄",
+    "丢弃",
+    "丟棄",
+    "舍弃",
+    "捨棄",
+    "不保存",
+    "不儲存",
+];
 
 /// Lowercase words, each with a space on both sides.
 fn spaced(text: &str) -> String {
@@ -385,15 +400,289 @@ fn has_phrase(spaced: &str, phrases: &[&str]) -> bool {
 }
 
 fn discards(text: &str) -> bool {
+    // "&" underlines a letter, also inside a word.
+    let text = &text.replace('&', "");
     CHINESE_DISCARDS.iter().any(|word| text.contains(word)) || has_phrase(&spaced(text), DISCARDS)
 }
 
+/// A dialog that asks whether to save before something closes.
+fn asks_to_save(text: &str) -> bool {
+    [
+        "保存更改",
+        "是否保存",
+        "要保存",
+        "儲存變更",
+        "是否儲存",
+        "要儲存",
+    ]
+    .iter()
+    .any(|word| text.contains(word))
+        || has_phrase(
+            &spaced(text),
+            &[
+                "save changes",
+                "save your changes",
+                "save the changes",
+                "save your work",
+                "want to save",
+                "lưu thay đổi",
+                "lưu các thay đổi",
+                "lưu những thay đổi",
+                "muốn lưu",
+            ],
+        )
+}
+
+/// A button that says no. In a dialog that asks whether to save, it throws the
+/// work away.
+fn declines(label: &str) -> bool {
+    label.lines().any(|line| {
+        let line = line.replace('&', "");
+        let name = spaced(line.split(['(', '（']).next().unwrap_or_default());
+        matches!(
+            name.trim(),
+            "no" | "no to all" | "không" | "khong" | "否" | "いいえ" | "nein" | "non" | "нет"
+        )
+    })
+}
+
+/// Cancel backs out. No can discard work in a save prompt.
+fn cancels(label: &str) -> bool {
+    let name = label
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .replace('&', "");
+    let button = name
+        .strip_suffix([')', '）'])
+        .and_then(|s| s.rsplit_once(['(', '（']))
+        .filter(|(_, key)| key.chars().count() == 1)
+        .map_or(name.as_str(), |(text, _)| text);
+    matches!(
+        spaced(button).trim(),
+        "cancel"
+            | "hủy"
+            | "huỷ"
+            | "hủy bỏ"
+            | "huỷ bỏ"
+            | "取消"
+            | "キャンセル"
+            | "annuler"
+            | "отмена"
+            | "abbrechen"
+            | "cancelar"
+    )
+}
+
+/// A name that says nothing, such as "Button1" or an icon.
+fn unclear(label: &str) -> bool {
+    let name = label.lines().next().unwrap_or_default().trim();
+    let word = name.trim_end_matches(|c: char| c.is_ascii_digit());
+    !name.chars().any(char::is_alphanumeric)
+        || (word != name && word.trim_end().chars().all(char::is_alphabetic))
+}
+
+/// Custom affirmative labels need the question too. Only a definite refusal
+/// is safe in a loss prompt, and refusing to save can itself discard work.
+pub(super) fn answer_loses(label: &str, dialog: &FocusedDialog) -> bool {
+    if cancels(label) {
+        return false;
+    }
+    if declines(label) {
+        return asks_to_save(&dialog.text);
+    }
+    if !dialog.menu.is_empty() && dialog.text.trim().is_empty() {
+        return unclear(label) && dialog.menu.iter().any(risky_item);
+    }
+    loses(&dialog.text)
+        || (unclear(label) && at_risk(dialog))
+        || (dialog.text.trim().is_empty() && (accepts(label) || unclear(label)))
+}
+
+/// A control that turns the computer off or ends the session of the user, which
+/// closes everything.
+fn ends_session(name: &str) -> bool {
+    let name = name.trim();
+    let name = [
+        "update and ",
+        "cập nhật và ",
+        "更新并",
+        "更新並",
+        "更新して",
+        "업데이트 및 ",
+        "actualizar y ",
+        "atualizar e ",
+        "обновить и ",
+        "aktualisieren und ",
+    ]
+    .iter()
+    .find_map(|update| name.strip_prefix(update))
+    .unwrap_or(name);
+    matches!(
+        name,
+        "shut down"
+            | "shutdown"
+            | "power off"
+            | "turn off"
+            | "restart"
+            | "restart now"
+            | "reboot"
+            | "sign out"
+            | "log out"
+            | "log off"
+            | "tắt máy"
+            | "khởi động lại"
+            | "đăng xuất"
+            | "关机"
+            | "關機"
+            | "重启"
+            | "重新啟動"
+            | "注销"
+            | "登出"
+            | "シャットダウン"
+            | "再起動"
+            | "サインアウト"
+            | "시스템 종료"
+            | "다시 시작"
+            | "로그아웃"
+            | "apagar"
+            | "reiniciar"
+            | "cerrar sesión"
+            | "desligar"
+            | "sair"
+            | "завершение работы"
+            | "завершить работу"
+            | "перезагрузка"
+            | "перезагрузить"
+            | "выход"
+            | "herunterfahren"
+            | "neu starten"
+            | "abmelden"
+    )
+}
+
+/// A control that closes a tab or a window, or ends the whole session, by its
+/// own name or because the platform says so. Anything longer that only
+/// mentions it, such as a search result, starts with another word.
+pub(super) fn closes(label: &str) -> bool {
+    const CLOSE: &[&str] = &[
+        "close",
+        "đóng",
+        "cerrar",
+        "fechar",
+        "закрыть",
+        "schließen",
+        "fermer",
+    ];
+    const WHAT: &[&str] = &[
+        "tab",
+        "tabs",
+        "window",
+        "windows",
+        "all",
+        "others",
+        "group",
+        "thẻ",
+        "cửa sổ",
+        "tất cả",
+        "nhóm",
+        "pestaña",
+        "pestañas",
+        "ventana",
+        "ventanas",
+        "guia",
+        "guias",
+        "janela",
+        "janelas",
+        "вкладку",
+        "вкладки",
+        "окно",
+        "окна",
+        "fenster",
+        "onglet",
+        "onglets",
+        "fenêtre",
+    ];
+    label.lines().any(|line| {
+        let name = spaced(&line.replace('&', ""));
+        let words = name.split_whitespace().collect::<Vec<_>>();
+        // German puts the verb last.
+        let verb = [words.first(), words.last()]
+            .into_iter()
+            .flatten()
+            .any(|word| CLOSE.contains(word));
+        (verb && has_phrase(&name, WHAT))
+            || matches!(name.trim(), "exit" | "quit" | "thoát")
+            || ends_session(&name)
+            || (["关闭", "關閉", "閉じる", "닫기"]
+                .iter()
+                .any(|word| line.contains(word))
+                && [
+                    "标签",
+                    "標籤",
+                    "分頁",
+                    "分页",
+                    "窗口",
+                    "視窗",
+                    "全部",
+                    "所有",
+                    "其他",
+                    "タブ",
+                    "ウィンドウ",
+                    "탭",
+                    "창",
+                ]
+                .iter()
+                .any(|word| line.contains(word)))
+    })
+}
+
+/// The point is on a switch of Windows Settings.
+pub(super) fn changes_setting(label: &str) -> bool {
+    label
+        .lines()
+        .any(|line| line == crate::desktop::LABEL_SETTING)
+}
+
+/// The point is on a tab, which the platform says in a line of its own.
+pub(super) fn on_tab(label: &str) -> bool {
+    label.lines().any(|line| line == crate::desktop::LABEL_TAB)
+}
+
 /// A dialog that says this asks whether to delete or discard something.
-pub(super) fn loses(text: &str) -> bool {
-    discards(text)
-        || ["删除", "刪除", "移除", "清空"]
-            .iter()
-            .any(|word| text.contains(word))
+fn loses(text: &str) -> bool {
+    // "Save your changes, or they will be lost?" loses nothing with Yes.
+    let unsaved = !asks_to_save(text)
+        && (["未儲存", "未保存"].iter().any(|word| text.contains(word))
+            || has_phrase(
+                &spaced(text),
+                &[
+                    "unsaved changes",
+                    "changes will be lost",
+                    "without saving",
+                    "thay đổi chưa lưu",
+                    "chưa được lưu",
+                    "sẽ bị mất",
+                    "không lưu",
+                ],
+            ));
+    unsaved
+        || discards(text)
+        || [
+            "删除",
+            "刪除",
+            "移除",
+            "清空",
+            "覆盖",
+            "覆蓋",
+            "取代",
+            "削除",
+            "上書き",
+            "삭제",
+        ]
+        .iter()
+        .any(|word| text.contains(word))
         || has_phrase(
             &spaced(text),
             &[
@@ -406,8 +695,33 @@ pub(super) fn loses(text: &str) -> bool {
                 "xóa",
                 "xoá",
                 "loại bỏ",
+                "overwrite",
+                "overwritten",
+                "replace",
+                "already exists",
+                "already contains a file",
+                "empty the recycle bin",
+                "empty trash",
+                "xoa",
+                "ghi đè",
+                "ghi de",
+                "thay thế",
+                "thay the tep",
+                "đã tồn tại",
+                "da ton tai",
+                "làm trống thùng rác",
+                "dọn sạch thùng rác",
+                "löschen",
+                "supprimer",
+                "eliminar",
+                "удалить",
             ],
         )
+}
+
+/// The dialog asks about something that can get lost.
+pub(super) fn at_risk(dialog: &FocusedDialog) -> bool {
+    loses(&dialog.text) || asks_to_save(&dialog.text) || dialog.menu.iter().any(risky_item)
 }
 
 /// A button that says yes to whatever its dialog asks, such as "Yes", "&Có" or
@@ -419,12 +733,29 @@ pub(super) fn accepts(label: &str) -> bool {
         matches!(
             name.trim(),
             "yes"
+                | "yes to all"
+                | "replace"
+                | "replace all"
+                | "thay thế"
+                | "thay the"
                 | "ok"
                 | "okay"
                 | "continue"
                 | "proceed"
                 | "confirm"
                 | "có"
+                | "vâng"
+                | "co"
+                | "vang"
+                | "đúng"
+                | "dong y"
+                | "tiếp"
+                | "はい"
+                | "예"
+                | "ja"
+                | "oui"
+                | "sí"
+                | "да"
                 | "đồng ý"
                 | "tiếp tục"
                 | "xác nhận"
@@ -438,17 +769,17 @@ pub(super) fn accepts(label: &str) -> bool {
     })
 }
 
-/// A click on a described control, whose place is not known yet.
-pub(super) fn accepting_query(update: &Update) -> bool {
+/// The name in a click on a described control, whose place is not known yet.
+pub(super) fn clicked_name(update: &Update) -> Option<&str> {
     match update {
         Update::Ready(Action::Click {
             target: Target::Query(label),
             ..
-        }) => accepts(label),
-        Update::SemanticAction { intent, target, .. } => {
-            intent.eq_ignore_ascii_case("click") && accepts(target)
+        }) => Some(label),
+        Update::SemanticAction { intent, target, .. } if intent.eq_ignore_ascii_case("click") => {
+            Some(target)
         }
-        _ => false,
+        _ => None,
     }
 }
 
@@ -473,22 +804,59 @@ pub(super) fn typed(update: &Update) -> Option<(&str, bool)> {
     }
 }
 
+/// A menu item that loses something, or that cannot be read.
+pub(super) fn risky_item(item: &crate::desktop::MenuItem) -> bool {
+    item.name.is_empty() || destructive(&item.name) || closes(&item.name)
+}
+
+/// The risky menu item that this key chooses, for the card: "Press u" does not
+/// say what the user is asked to approve.
+pub(super) fn chosen_item<'a>(update: &Update, dialog: &'a FocusedDialog) -> Option<&'a str> {
+    let Update::Ready(Action::Key { .. }) = update else {
+        return None;
+    };
+    let key = typed(update)?.0.chars().flat_map(char::to_lowercase).next();
+    dialog
+        .menu
+        .iter()
+        .find(|item| item.key.is_some() && item.key == key && risky_item(item))
+        .map(|item| item.name.as_str())
+        .filter(|name| !name.is_empty())
+}
+
+/// A letter chooses a menu item by its access key. After more than one, a
+/// submenu can be open that nobody has looked at.
+fn menu_accepts(text: &str, menu: &[crate::desktop::MenuItem]) -> bool {
+    let mut chars = text.chars().flat_map(char::to_lowercase);
+    let first = chars.next();
+    chars.next().is_some()
+        || menu.iter().any(|item| {
+            risky_item(item) && (first == Some(' ') || item.key.is_none() || item.key == first)
+        })
+}
+
 /// In a dialog, Space presses the focused button and a letter the button that
-/// it is underlined in. Only "n" is known to say no.
+/// it is underlined in. "n" says no, which loses something only where the
+/// question is whether to save.
 pub(super) fn typing_accepts(update: &Update, dialog: &FocusedDialog) -> bool {
     let Some((text, alt)) = typed(update) else {
         return false;
     };
+    if !dialog.menu.is_empty() {
+        return menu_accepts(text, &dialog.menu);
+    }
     if dialog.field && !alt {
         return false;
     }
+    let (loss, save) = (loses(&dialog.text), asks_to_save(&dialog.text));
     text.chars().any(|c| match c {
-        ' ' => dialog
-            .focus
-            .as_deref()
-            .is_none_or(|focus| focus.is_empty() || accepts(focus) || destructive(focus)),
-        'n' | 'N' => false,
-        c => c.is_alphanumeric(),
+        ' ' => dialog.focus.as_deref().map_or(loss, |focus| {
+            (loss && focus.is_empty())
+                || answer_loses(focus, dialog)
+                || ((loss || save) && destructive(focus))
+        }),
+        'n' | 'N' => save,
+        c => loss && c.is_alphanumeric(),
     })
 }
 
@@ -502,6 +870,17 @@ pub(super) fn destructive(label: &str) -> bool {
     .iter()
     .any(|word| label.contains(word))
         || vietnamese_risk(label, &[])
+        || has_phrase(
+            &spaced(label),
+            &[
+                "overwrite",
+                "replace file",
+                "replace the file",
+                "don t save",
+                "không lưu",
+                "ghi de",
+            ],
+        )
         || discards(label)
     {
         return true;
@@ -560,10 +939,212 @@ pub(super) fn destructive(label: &str) -> bool {
                     | "terminalexec"
                     | "exec"
                     | "execute"
-                    | "shell"
-                    | "terminal"
+                    | "install"
+                    | "uninstall"
+                    | "overwrite"
             )
         })
+        // Everyday words, so only as the whole name.
+        || label.lines().any(|line| {
+            matches!(
+                spaced(line).trim(),
+                "post" | "tweet" | "comment" | "reply" | "order" | "bình luận"
+            )
+        })
+        || has_phrase(
+            &spaced(label),
+            &["place order", "place your order", "order now"],
+        )
+}
+
+/// Pressing a focused control with this name does something risky. A list row
+/// can hold a whole message, so only a short name counts as a label.
+pub(crate) fn risky_press(name: &str, row: bool) -> bool {
+    const LABEL_CHARS: usize = 60;
+    closes(name)
+        || runs_file(name)
+        || (!(row && name.chars().count() > LABEL_CHARS) && destructive(name))
+}
+
+/// The name says what the control does. "Yes" and "No" need their question.
+pub(crate) fn routine_press(name: &str) -> bool {
+    !name.trim().is_empty() && !accepts(name) && !declines(name)
+}
+
+/// An overlay can leave the old semantic node intact. A different button
+/// that can confirm a dialog or perform a risky action invalidates the aim.
+/// Ignore accelerator markers and the metadata lines appended by Windows.
+pub(super) fn conflicting_hit(expected: Option<&str>, label: &str) -> bool {
+    let hit = label.lines().next().unwrap_or_default().trim();
+    if hit.is_empty() || (routine_press(hit) && !risky_press(hit, false)) {
+        return false;
+    }
+    let name = expected.and_then(|s| s.lines().next()).unwrap_or_default();
+    spaced(&hit.replace('&', "")) != spaced(&name.replace('&', ""))
+}
+
+/// The name of a program that installs something, or of a script.
+fn runs_file(name: &str) -> bool {
+    let name = name.trim().to_lowercase();
+    let mut words = name.split_whitespace();
+    let single = words.next().is_some() && words.next().is_none();
+    (single && installs(&name))
+        || [
+            ".exe", ".msi", ".msix", ".bat", ".cmd", ".ps1", ".vbs", ".reg",
+        ]
+        .iter()
+        .any(|kind| name.ends_with(kind))
+}
+
+/// Whether the Run box only opens something known and harmless with this. A
+/// shell, a script, any other argument and an unknown program are not that.
+fn opens_a_tool(command: &str) -> bool {
+    use crate::desktop::win32_plan::{AppTarget, app_target};
+    const PROGRAMS: [&str; 13] = [
+        "calc",
+        "charmap",
+        "control",
+        "dxdiag",
+        "explorer",
+        "msinfo32",
+        "mspaint",
+        "notepad",
+        "perfmon",
+        "resmon",
+        "snippingtool",
+        "taskmgr",
+        "winver",
+    ];
+    const PANELS: [&str; 20] = [
+        "appwiz.cpl",
+        "control folders",
+        "control fonts",
+        "control printers",
+        "desk.cpl",
+        "devmgmt.msc",
+        "diskmgmt.msc",
+        "eventvwr.msc",
+        "firewall.cpl",
+        "inetcpl.cpl",
+        "intl.cpl",
+        "main.cpl",
+        "mmsys.cpl",
+        "ncpa.cpl",
+        "powercfg.cpl",
+        "printmanagement.msc",
+        "services.msc",
+        "sysdm.cpl",
+        "taskschd.msc",
+        "timedate.cpl",
+    ];
+    let command = command.trim().to_ascii_lowercase();
+    PANELS.contains(&command.as_str())
+        || PROGRAMS.contains(&command.strip_suffix(".exe").unwrap_or(&command))
+        || (command.starts_with("ms-settings:")
+            && matches!(app_target(&command), Ok(AppTarget::Settings(_))))
+}
+
+/// Whether this step can run what the Run box holds without a card. Enter with
+/// a modifier can run it as administrator, and typed letters change it first.
+pub(super) fn routine_run(update: &Update, command: &str) -> bool {
+    let presses = match update {
+        Update::Ready(Action::Key { chord }) => plain_enter(chord) || plain_space(update),
+        Update::Ready(Action::Click { .. }) => true,
+        Update::SemanticAction { intent, .. } => intent.eq_ignore_ascii_case("click"),
+        _ => false,
+    };
+    presses && opens_a_tool(command)
+}
+
+/// Enter with any modifier.
+pub(super) fn any_enter(update: &Update) -> bool {
+    matches!(update, Update::Ready(Action::Key { chord })
+        if chord.last().is_some_and(|key| plain_enter(std::slice::from_ref(key))))
+}
+
+/// Space alone, which presses the focused control.
+pub(super) fn plain_space(update: &Update) -> bool {
+    match update {
+        Update::Ready(Action::Key { chord }) => {
+            matches!(chord.as_slice(), [key] if key == " " || key.eq_ignore_ascii_case("space"))
+        }
+        Update::Ready(Action::Text(text)) => text == " ",
+        _ => false,
+    }
+}
+
+/// Text for a search box that ends with its only line break and is no command.
+/// After an earlier break the rest would land somewhere else.
+pub(super) fn searches_once(update: &Update) -> bool {
+    let text = match update {
+        Update::Ready(Action::Text(text)) => text,
+        Update::SemanticAction { target, .. } => target,
+        _ => return false,
+    };
+    let line = text
+        .strip_suffix("\r\n")
+        .or_else(|| text.strip_suffix(['\r', '\n']))
+        .unwrap_or(text);
+    !breaks_lines(line) && !runs_command(line)
+}
+
+/// The name of a field starts by saying that it searches.
+#[cfg(windows)]
+pub(crate) fn names_a_search(name: &str) -> bool {
+    let name = spaced(name);
+    [
+        "search",
+        "tìm",
+        "tra cứu",
+        "buscar",
+        "rechercher",
+        "suchen",
+        "поиск",
+    ]
+    .iter()
+    .any(|word| name.starts_with(&format!(" {word} ")))
+        || ["搜索", "搜尋", "検索", "검색"]
+            .iter()
+            .any(|word| name.trim_start().starts_with(word))
+}
+
+/// Text that the Start menu could run as a command.
+pub(crate) fn runs_command(text: &str) -> bool {
+    let web = ["http://", "https://"]
+        .iter()
+        .any(|scheme| text.trim_start().starts_with(scheme));
+    text.contains('\\')
+        || text.contains(" /")
+        || text.contains(" -")
+        || (!web && text.contains(":/"))
+        || closes(text)
+        || runs_file(text)
+        || shell(text)
+        || spaced(text)
+            .split_whitespace()
+            .any(|word| matches!(word, "shutdown" | "logoff" | "format" | "reset"))
+}
+
+/// An address whose words, apart from what is searched for, name a risk.
+fn risky_url(target: &str) -> bool {
+    const QUERIES: [&str; 7] = ["q", "query", "search", "search_query", "keyword", "k", "wd"];
+    let Ok(url) = url::Url::parse(target) else {
+        return destructive(target);
+    };
+    destructive(url.host_str().unwrap_or_default())
+        || destructive(url.path())
+        || destructive(url.fragment().unwrap_or_default())
+        || url.query_pairs().any(|(key, value)| {
+            !QUERIES.contains(&&*key) && (destructive(&key) || destructive(&value))
+        })
+}
+
+/// Starting this program installs or removes software.
+pub(super) fn installs(app: &str) -> bool {
+    let app = app.to_lowercase();
+    ["setup", "install", "unins"]
+        .iter()
+        .any(|word| app.contains(word))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -615,6 +1196,37 @@ pub(super) fn effect(update: &Update) -> Effect {
         | Update::SceneDelta { .. }
         | Update::TaskList(_) => Effect::ReadOnly,
     }
+}
+
+/// Delete or Backspace, alone or with one of Ctrl and Shift. In text it only
+/// takes away text. Ctrl+Shift+Delete clears the data of a browser.
+pub(super) fn erases(update: &Update) -> bool {
+    let Update::Ready(Action::Key { chord }) = update else {
+        return false;
+    };
+    let is = |key: &str, names: &[&str]| names.iter().any(|name| key.eq_ignore_ascii_case(name));
+    match chord.as_slice() {
+        [key] => is(key, &["delete", "del", "backspace"]),
+        [modifier, key] => {
+            is(modifier, &["ctrl", "control", "shift"]) && is(key, &["delete", "del", "backspace"])
+        }
+        _ => false,
+    }
+}
+
+/// Text with line breaks, each of which presses Enter, and no other control key.
+pub(super) fn typed_lines(update: &Update) -> bool {
+    match update {
+        Update::Ready(Action::Text(text)) => breaks_lines(text),
+        Update::SemanticAction { intent, target, .. } => {
+            intent.eq_ignore_ascii_case("clipboard_paste") && breaks_lines(target)
+        }
+        _ => false,
+    }
+}
+
+fn breaks_lines(text: &str) -> bool {
+    text.contains(['\r', '\n']) && !text.contains(['\x08', '\x7f'])
 }
 
 pub(super) fn single_backspace(update: &Update) -> bool {
@@ -689,11 +1301,12 @@ pub(super) fn requires_review(update: &Update) -> bool {
                 matches!(
                     *key,
                     "delete" | "del" | "backspace" | "enter" | "return" | "kp_enter"
-                ) || (command && matches!(*key, "w" | "q"))
+                ) || (command && matches!(*key, "w" | "q" | "f4"))
                     || (keys.contains(&"alt") && *key == "f4")
             })
         }
-        Update::Ready(Action::Text(text)) => shell(text) || has_control_key(text),
+        // Words are only text until Enter runs or sends them.
+        Update::Ready(Action::Text(text)) => has_control_key(text),
         Update::Ready(
             Action::Click {
                 target: Target::Query(label),
@@ -703,24 +1316,42 @@ pub(super) fn requires_review(update: &Update) -> bool {
                 to: Target::Query(label),
                 ..
             },
-        ) => destructive(label),
+        ) => destructive(label) || closes(label),
         Update::SemanticAction {
             intent,
             target,
             expected_effect,
-        } => {
-            destructive(intent)
-                || shell(intent)
-                || shell(target)
-                || destructive(target)
-                || destructive(expected_effect)
-                || (intent.eq_ignore_ascii_case("clipboard_paste") && has_control_key(target))
-        }
+        } => match intent.to_ascii_lowercase().as_str() {
+            // What these do is known, whatever the model expects of them.
+            // Closing a window has a rule of its own.
+            "focus_window" | "close_window" => false,
+            "launch_app" => shell(target) || installs(target),
+            "open_url" => risky_url(target),
+            "clipboard_paste" => has_control_key(target),
+            _ => {
+                destructive(intent)
+                    || shell(intent)
+                    || shell(target)
+                    || destructive(target)
+                    || destructive(expected_effect)
+                    || (intent.eq_ignore_ascii_case("click") && closes(target))
+            }
+        },
         Update::Block(block) => block
             .steps()
             .iter()
             .any(|step| requires_review(&Update::Ready(step.clone().into()))),
         _ => false,
+    }
+}
+
+/// The part of requires_review that fits the step, as a fixed name for the log.
+pub(super) fn review_rule(update: &Update) -> &'static str {
+    match update {
+        Update::Ready(Action::Key { .. }) => "key",
+        Update::Ready(Action::Text(_)) => "text_control_key",
+        Update::Block(_) => "block",
+        _ => "risky_word",
     }
 }
 
@@ -893,13 +1524,17 @@ pub(super) fn details(
                 "launch_app" | "launch" => ReviewAction::LaunchApp,
                 "open_url" => ReviewAction::OpenUrl,
                 "focus_window" | "focus" => ReviewAction::FocusWindow,
+                "close_window" => ReviewAction::CloseWindow,
                 _ => ReviewAction::Click {
                     button: crate::desktop::MouseButton::Left,
                     count: 1,
                 },
             };
             ReviewDetails {
-                application: if action == ReviewAction::LaunchApp {
+                application: if matches!(
+                    action,
+                    ReviewAction::LaunchApp | ReviewAction::CloseWindow
+                ) {
                     application
                 } else {
                     None

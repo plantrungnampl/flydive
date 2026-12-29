@@ -203,6 +203,9 @@ impl Owner {
             self.partial(String::new());
             self.repeats.reset();
             self.progress = gate::ProgressGuard::default();
+            if self.idle_mark() {
+                self.drop_mark();
+            }
             self.status.state = Running;
         } else if let Err(error) = self.interrupt(Running).await {
             if let Some(reply) = reply {
@@ -421,6 +424,7 @@ impl Owner {
             finishing: 0,
             eof: false,
             deferred: VecDeque::new(),
+            failed: super::Failed::No,
             stream_generation: self.status.generation_id,
             committed: self.proposal_origin(),
             exchange,
@@ -474,6 +478,7 @@ impl Owner {
             // cleanup so a drained job cannot reply to a withdrawn tool.
             let microphone = self.speech.take();
             brain.deferred.clear();
+            brain.failed = super::Failed::No;
             brain.pending_feedback.clear();
             brain.frames = TransmittedObservations::default();
             // The old turn's frame is gone, but the retained connection still
@@ -534,14 +539,41 @@ impl Owner {
     fn refresh_baseline(
         &mut self,
         mut reply: Destination,
-        result: Result<ResultMsg, ControlError>,
+        mut result: Result<ResultMsg, ControlError>,
     ) {
         reply.refreshed = true;
         let mut work = self.work_for(&reply);
         self.active_command = reply.active_tool();
         self.job = Some(Box::pin(async move {
-            if work.capture(work.capture_request.clone()).await.is_err() {
-                tracing::warn!(target: "flydive::control", "refresh_after_unconfirmed_input_failed");
+            match work.capture_raw(work.capture_request.clone(), None).await {
+                Ok(latest) => {
+                    // If the additional sample has already reverted, keep
+                    // the evidence frame and leave reconciliation pending.
+                    // Its coordinates cannot be used for the next press.
+                    if let Some(source) = reply.popup_source.take()
+                        && let Some(sample) = &work.last
+                        && let Ok(ResultMsg::Verified(Evidence {
+                            observation_id,
+                            verdict: Verdict::Uncertain { reason },
+                            ..
+                        })) = &mut result
+                        && *observation_id == sample.observation_id
+                        && source.bounds == latest.bounds
+                        && source.bounds == sample.bounds
+                        && source.monitors == latest.monitors
+                        && source.monitors == sample.monitors
+                        && source.active_window == latest.active_window
+                        && source.frame.dimensions() == latest.frame.dimensions()
+                        && !crate::desktop::press::surface_changed(&source, &latest.frame, None)
+                    {
+                        reason.push_str(&format!(" The attached screenshot shows a temporary change that was gone by observation {}. Inspect again before acting. Do not use these coordinates.", latest.observation_id));
+                    } else {
+                        work.last = Some(latest);
+                    }
+                }
+                Err(_) => {
+                    tracing::warn!(target: "flydive::control", "refresh_after_unconfirmed_input_failed")
+                }
             }
             (work, Completion::Refreshed(reply, result))
         }));
@@ -677,14 +709,14 @@ impl Owner {
                 return;
             }
             Ok(BrainStep::Event(event, origin)) => (event, origin),
-            Ok(BrainStep::Reject(envelope, origin, still)) => {
+            Ok(BrainStep::Reject(envelope, origin, still, reason)) => {
                 self.respond(
                     Destination {
                         tool: Some(envelope.command_id),
                         still,
                         ..Destination::new(origin.proposal)
                     },
-                    Ok(self.nack("Too many queued updates")),
+                    Ok(self.nack(reason)),
                 );
                 return;
             }

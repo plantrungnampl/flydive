@@ -426,9 +426,9 @@ pub struct ControlSettings {
 #[serde(rename_all = "snake_case")]
 pub enum PointerMode {
     /// One of its own. The user's pointer stays put wherever that is possible.
-    #[default]
     Virtual,
-    /// The user's pointer.
+    /// The user's pointer. Programs that ignore mouse messages react to it too.
+    #[default]
     System,
 }
 
