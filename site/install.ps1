@@ -47,9 +47,30 @@ try {
 } finally {
     Remove-Item -LiteralPath $stage -Recurse -Force
 }
-$userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
-if (($userPath -split ';') -notcontains $bin) {
-    Write-Warning 'The install directory is not on your user PATH. For this session, run:'
-    Write-Output ('$env:Path = ''' + $bin.Replace("'", "''") + ';'' + $env:Path')
+$environment = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
+try {
+    # Read and write the raw value, so entries such as %USERPROFILE%\bin stay as they are.
+    $userPath = [string]$environment.GetValue('Path', '', 'DoNotExpandEnvironmentNames')
+    $folders = @(foreach ($entry in $userPath -split ';') {
+        [Environment]::ExpandEnvironmentVariables($entry).TrimEnd('\')
+    })
+    if ($folders -contains $bin.TrimEnd('\')) {
+        Write-Output "Already on your user PATH: $bin"
+    } else {
+        $kind = if ($environment.GetValueNames() -contains 'Path') { $environment.GetValueKind('Path') } else { 'ExpandString' }
+        $separator = if ($userPath -and -not $userPath.EndsWith(';')) { ';' } else { '' }
+        $environment.SetValue('Path', $userPath + $separator + $bin, $kind)
+        # Setting a variable through .NET tells Windows to reload the environment for new terminals.
+        $signal = 'FLYDIVE_' + [Guid]::NewGuid().ToString('N')
+        [Environment]::SetEnvironmentVariable($signal, '1', 'User')
+        [Environment]::SetEnvironmentVariable($signal, [NullString]::Value, 'User')
+        Write-Output "Added to your user PATH: $bin"
+        Write-Output 'Other terminals that are already open need a restart to find flydive.'
+    }
+} finally {
+    $environment.Close()
+}
+if (@($env:Path -split ';' | ForEach-Object { $_.TrimEnd('\') }) -notcontains $bin.TrimEnd('\')) {
+    $env:Path = "$env:Path;$bin"
 }
 Write-Output 'Next step: flydive doctor'
