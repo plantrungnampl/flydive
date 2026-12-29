@@ -56,34 +56,11 @@ pub(crate) fn check(before: &Observation, now: &Observation, point: (i32, i32)) 
         // Two different reductions do not provide that guarantee.
         return CheckResult::Unavailable;
     }
-    let Some((x, y, w, h)) = frame_roi(before, roi) else {
-        return CheckResult::Unavailable;
-    };
+    // Small changes are normal while the model thinks: a page that finishes
+    // loading, an animation, a counter. A stricter rule refused a third of all
+    // clicks in real use.
     let grid = PixelGrid::new(now.frame.dimensions(), &before.frame, (0, 0));
-    // A single isolated pixel can blink without covering a control. Do not
-    // discount even one sample if the capture barely resolves this region.
-    let allowed = u32::from(w >= 8 && h >= 8);
-    let mut changed = 0;
-    for j in y..y + h {
-        for i in x..x + w {
-            let Some(b) = grid.pixel(&now.frame, i, j) else {
-                return CheckResult::Unavailable;
-            };
-            let a = before.frame.get_pixel(i, j);
-            if (0..3).any(|c| a[c].abs_diff(b[c]) > 3) {
-                changed += 1;
-            }
-        }
-    }
-    if changed > allowed {
-        // How much changed tells a popup from a detail. Never which screen.
-        tracing::warn!(target: "flydive::control",
-            what = "pixels", changed, compared = w * h,
-            waited_ms = now.captured_at.duration_since(before.captured_at).as_millis() as u64,
-            "press_refused");
-        return CheckResult::Changed;
-    }
-    CheckResult::Matched
+    covers(before, roi, &grid, &now.frame, "screenshot")
 }
 
 /// Compare the probe on the original screenshot's pixel grid. Resizing just
@@ -151,9 +128,6 @@ impl PixelGrid {
 /// covers more than the row under the pointer. Compare the surrounding pixels
 /// too, so a normal selection does not break double-click.
 pub(super) fn covered(before: &Observation, area: Rect, live: &RgbaImage) -> CheckResult {
-    let Some((x, y, width, height)) = frame_roi(before, area) else {
-        return CheckResult::Unavailable;
-    };
     if live.dimensions() != (area.width, area.height) {
         return CheckResult::Unavailable;
     }
@@ -165,6 +139,19 @@ pub(super) fn covered(before: &Observation, area: Rect, live: &RgbaImage) -> Che
             area.y.abs_diff(before.bounds.y),
         ),
     );
+    covers(before, area, &grid, live, "press")
+}
+
+fn covers(
+    before: &Observation,
+    area: Rect,
+    grid: &PixelGrid,
+    live: &RgbaImage,
+    at: &'static str,
+) -> CheckResult {
+    let Some((x, y, width, height)) = frame_roi(before, area) else {
+        return CheckResult::Unavailable;
+    };
     let mut compared = 0;
     let mut changed = 0;
     let mut rows = 0;
@@ -213,7 +200,7 @@ pub(super) fn covered(before: &Observation, area: Rect, live: &RgbaImage) -> Che
         || (ink_rows * 10 >= height && changed * 40 >= width * height)
     {
         tracing::warn!(target: "flydive::control",
-            what = "cover", changed, compared, "press_refused");
+            what = "pixels", at, changed, compared, "press_refused");
         CheckResult::Changed
     } else {
         CheckResult::Matched
@@ -366,32 +353,35 @@ mod tests {
     }
 
     #[test]
-    fn one_isolated_sample_is_not_a_popup() {
+    fn small_changes_near_the_target_are_no_popup() {
         let before = sample();
+        let paint = |x: std::ops::Range<u32>, y: std::ops::Range<u32>| {
+            let mut after = before.clone();
+            let frame = Arc::make_mut(&mut after.frame);
+            for y in y {
+                for x in x.clone() {
+                    frame.put_pixel(x, y, Rgba([0, 0, 0, 255]));
+                }
+            }
+            check(&before, &after, (-640, 260))
+        };
+        // The area around the target is 49 pixels wide and high here.
+        for (x, y) in [
+            (320..322, 180..181),
+            (320..321, 175..190),
+            (300..308, 160..168),
+        ] {
+            assert_eq!(paint(x, y), CheckResult::Matched);
+        }
+        assert_eq!(paint(5..200, 5..100), CheckResult::Matched);
+        assert_eq!(paint(300..330, 160..200), CheckResult::Changed);
+        assert_eq!(paint(200..500, 100..300), CheckResult::Changed);
         let mut after = before.clone();
-        Arc::make_mut(&mut after.frame).put_pixel(320, 180, Rgba([0, 0, 0, 255]));
-        assert_eq!(check(&before, &after, (-640, 260)), CheckResult::Matched);
-        Arc::make_mut(&mut after.frame).put_pixel(321, 180, Rgba([0, 0, 0, 255]));
-        assert_eq!(check(&before, &after, (-640, 260)), CheckResult::Changed);
         after.frame = Arc::new(RgbaImage::new(320, 180));
         assert_eq!(
             check(&before, &after, (-640, 260)),
             CheckResult::Unavailable
         );
-    }
-
-    #[test]
-    fn a_caret_blink_and_distant_changes_do_not_invalidate_the_target() {
-        let before = sample();
-        let mut after = before.clone();
-        let frame = Arc::make_mut(&mut after.frame);
-        for y in 175..190 {
-            frame.put_pixel(320, y, Rgba([0, 0, 0, 255]));
-        }
-        frame.put_pixel(5, 5, Rgba([0, 0, 0, 255]));
-        assert_eq!(check(&before, &after, (-640, 260)), CheckResult::Matched);
-        Arc::make_mut(&mut after.frame).put_pixel(325, 179, Rgba([0, 0, 0, 255]));
-        assert_eq!(check(&before, &after, (-640, 260)), CheckResult::Changed);
     }
 
     #[test]
