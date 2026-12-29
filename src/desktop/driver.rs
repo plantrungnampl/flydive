@@ -235,6 +235,12 @@ pub(super) trait Driver: Clone + Send + Sync + 'static {
     ) -> impl Future<Output = Result<Option<String>, DesktopError>> + Send {
         async { Ok(None) }
     }
+    fn document_control(
+        &self,
+        _point: (i32, i32),
+    ) -> impl Future<Output = Result<Option<bool>, DesktopError>> + Send {
+        async { Ok(None) }
+    }
     fn element_box(
         &self,
         _drawn: Rect,
@@ -1305,6 +1311,9 @@ impl<D: Driver> DesktopBackend for D {
     }
     fn label_at(&self, point: (i32, i32)) -> BoxFuture<'_, Result<Option<String>, DesktopError>> {
         Box::pin(Driver::label_at(self, point))
+    }
+    fn document_control(&self, point: (i32, i32)) -> BoxFuture<'_, Result<Option<bool>, DesktopError>> {
+        Box::pin(Driver::document_control(self, point))
     }
     fn element_box<'a>(
         &'a self,

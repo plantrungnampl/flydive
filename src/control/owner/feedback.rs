@@ -269,6 +269,9 @@ impl DesktopBackend for ActionFeedback {
     fn label_at(&self, point: (i32, i32)) -> BoxFuture<'_, Result<Option<String>, DesktopError>> {
         self.desktop.label_at(point)
     }
+    fn document_control(&self, point: (i32, i32)) -> BoxFuture<'_, Result<Option<bool>, DesktopError>> {
+        self.desktop.document_control(point)
+    }
 
     fn element_box<'a>(
         &'a self,

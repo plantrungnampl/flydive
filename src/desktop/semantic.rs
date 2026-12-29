@@ -155,6 +155,10 @@ pub trait SemanticProvider: Send + Sync {
     fn focused_input(&self) -> BoxFuture<'_, Result<Option<FocusedInput>, DesktopError>> {
         Box::pin(async { Ok(None) })
     }
+    /// Does a document viewer expose a live widget at this pixel?
+    fn document_control(&self, _: (i32, i32)) -> BoxFuture<'_, Result<bool, DesktopError>> {
+        Box::pin(async { Ok(false) })
+    }
     /// The name of the control at a physical pixel, never of a text field.
     fn label_at(&self, _: (i32, i32)) -> BoxFuture<'_, Result<Option<String>, DesktopError>> {
         Box::pin(async { Ok(None) })
@@ -482,6 +486,10 @@ impl SemanticProvider for SemanticCoordinator {
             self.position
                 .run(2 * STATELESS_TIMEOUT, || self.provider.focused_input()),
         )
+    }
+
+    fn document_control(&self, point: (i32, i32)) -> BoxFuture<'_, Result<bool, DesktopError>> {
+        Box::pin(self.label.run(2 * STATELESS_TIMEOUT, move || self.provider.document_control(point)))
     }
 
     fn label_at(&self, point: (i32, i32)) -> BoxFuture<'_, Result<Option<String>, DesktopError>> {

@@ -233,6 +233,7 @@ impl Owner {
         self.suspended = None;
         self.approved.clear();
         self.resumed = false;
+        self.interaction = Default::default();
         // A local dictation contributes its typed action outcome only. The
         // objective is shared with live exchanges and later conversation.
         if !matches!(instant, Some(Update::Ready(Action::Text(_)))) {

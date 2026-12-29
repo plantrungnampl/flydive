@@ -199,6 +199,7 @@ impl Owner {
         self.protected_input = false;
         self.context.reset();
         *self.opened.lock().unwrap() = Default::default();
+        self.interaction = Default::default();
         self.replacement_summary = None;
         self.remote = external::Remote::new(
             &self.status.session_id,
@@ -281,6 +282,7 @@ impl Owner {
         if matches!(self.status.state, Terminated | Paused | Editing) {
             self.motion.clear();
             self.authority.reactivate();
+            self.interaction.lock().unwrap().resume();
             if let Some(pause_id) = self.pause.take() {
                 self.emit(SessionFact::SessionResumed {
                     pause_id,
@@ -1000,6 +1002,9 @@ impl Owner {
         self.progress = gate::ProgressGuard::default();
         self.verify_budget = work::VerifyBudget::default();
         self.context.set_stalled(true);
+        if let Some(brain) = &mut self.dialogue {
+            brain.skip_queued();
+        }
         true
     }
 

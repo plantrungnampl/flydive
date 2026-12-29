@@ -342,7 +342,7 @@ fn no_effect(count: usize) -> Vec<Value> {
 /// Stop the first command without the user giving it up.
 async fn stopped(way: &str) -> Desk {
     let replies = if way == "no progress" {
-        no_effect(9)
+        no_effect(6)
     } else {
         vec![]
     };
@@ -1380,18 +1380,83 @@ async fn a_long_request_outlives_the_time_of_one_step() {
 #[tokio::test]
 async fn a_stuck_brain_is_told_and_may_try_another_way_twice() {
     const ADVICE: &str = "reach the goal another way";
-    let desk = Desk::new(0, no_effect(3)).await;
-    desk.begin(4).await;
+    let desk = Desk::new(0, no_effect(2)).await;
+    desk.begin(3).await;
     let state = desk.control.status().await.unwrap().state;
     assert_eq!(state, SessionState::Running);
-    assert!(!text(&desk.chat.nth(3).await).contains(ADVICE));
-    assert!(text(&desk.chat.nth(4).await).contains(ADVICE));
+    assert!(!text(&desk.chat.nth(2).await).contains(ADVICE));
+    assert!(text(&desk.chat.nth(3).await).contains(ADVICE));
 
     let desk = Desk::new(0, no_effect(20)).await;
     desk.control.command(FIRST.into()).await.unwrap();
     desk.paused().await;
     let cause = desk.control.status().await.unwrap().pause_cause;
-    assert_eq!((cause, desk.applied()), (Some(PauseCause::NoProgress), 9));
+    assert_eq!((cause, desk.applied()), (Some(PauseCause::NoProgress), 6));
+}
+
+#[tokio::test]
+async fn two_unverified_actions_trigger_reevaluation_and_skip_queued_tail() {
+    const ADVICE: &str = "reach the goal another way";
+    let p = |x: f64, y: f64| tool("click", json!({"target":{"point":{"x":x,"y":y}}}));
+    let desk = Desk::new(0, [p(0.2, 0.2), p(0.3, 0.3)]).await;
+    *desk.io.verdict.lock().unwrap() = Some(flydive::models::Verdict::Uncertain {
+        reason: "No visible change at the target or elsewhere".into(),
+    });
+    // Advance a pixel before each click so ProgressGuard sees change, isolating VerifyBudget.
+    desk.control.command(FIRST.into()).await.unwrap();
+    desk.chat.nth(1).await;
+    desk.io.pixel.fetch_add(40, Ordering::Relaxed);
+    desk.chat.nth(2).await;
+    assert!(!text(&desk.chat.nth(2).await).contains(ADVICE));
+    desk.io.pixel.fetch_add(40, Ordering::Relaxed);
+    let third = text(&desk.chat.nth(3).await);
+    assert!(third.contains(ADVICE), "{third}");
+
+    // Queued non-coordinate updates in a live dialogue are skipped once two actions stall.
+    let io = Arc::new(Harness::default());
+    let c = io.start().await;
+    c.command(FIRST.into()).await.unwrap();
+    until(|| !io.brains.lock().unwrap().is_empty()).await;
+    let brain = io.brains.lock().unwrap()[0].1.clone();
+    let status = c.status().await.unwrap();
+    for (i, key) in ["Right", "Left", "Up"].into_iter().enumerate() {
+        brain
+            .unbounded_send(BrainEvent::Update {
+                envelope: Envelope {
+                    session_id: status.session_id.clone(),
+                    generation_id: status.generation_id,
+                    seq: (i + 1) as u64,
+                    command_id: format!("k{i}"),
+                    observation_id: None,
+                    scene_revision: status.scene_revision,
+                },
+                update: Update::Ready(Action::Key {
+                    chord: vec![key.into()],
+                }),
+            })
+            .unwrap();
+    }
+    until(|| {
+        io.brain_inputs
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|i| matches!(i, flydive::models::BrainInput::ToolResult { .. }))
+            .count()
+            >= 3
+    })
+    .await;
+    assert_eq!(io.applied.lock().unwrap().len(), 2);
+    let skipped = io.brain_inputs.lock().unwrap().iter().any(|input| {
+        matches!(
+            input,
+            flydive::models::BrainInput::ToolResult {
+                command_id,
+                result: ResultMsg::Nack { reason, .. }
+            } if command_id == "k2" && reason.contains("Not run")
+        )
+    });
+    assert!(skipped, "3rd queued key should be skipped after 2 stalled actions");
 }
 
 fn task_list() -> Value {
@@ -1708,4 +1773,64 @@ async fn a_drag_that_ends_on_an_administrator_window_never_starts() {
         );
         assert_eq!(desk.applied(), applied, "{edge:?}");
     }
+}
+
+#[tokio::test]
+async fn clip_resume_rejects_a_different_row_near_the_previous_click() {
+    let point = |x:f64, y:f64| tool("click", json!({"target":{"point":{"x":x,"y":y}}}));
+    let desk = Desk::new(0, [point(0.12976,0.9240)]).await;
+    *desk.io.front.lock().unwrap() = Some("explorer.exe".into());
+    *desk.io.label.lock().unwrap() = Some("New folder (2)".into());
+    desk.begin(2).await;
+    let applied = desk.applied();
+    assert!(applied > 0);
+    desk.control.pause().await.unwrap();
+    desk.paused().await;
+    *desk.io.label.lock().unwrap() = Some("hiberfil.sys".into());
+    desk.chat.reply(point(0.12819,0.92586));
+    desk.carry_on().await;
+    let result = desk.chat.nth(4).await;
+    assert_eq!(desk.applied(), applied);
+    assert!(text(&result).contains("stale_target"));
+    assert_paired(&result);
+}
+
+#[tokio::test]
+async fn explorer_drift_returns_enter_to_planner_instead_of_chasing_the_user() {
+    let desk = Desk::new(0, [enter()]).await;
+    *desk.io.front.lock().unwrap() = Some("explorer.exe".into());
+    desk.control.command(FIRST.into()).await.unwrap();
+    until_state(&desk.control, SessionState::Reviewing).await;
+    desk.approve_after_a_change().await;
+    let response = desk.chat.nth(2).await;
+    assert_eq!(desk.applied(),0);
+    assert!(has_image(&response));
+    assert!(text(&response).contains("Not done"));
+    assert_eq!(desk.control.status().await.unwrap().review_id, None);
+}
+
+#[tokio::test]
+async fn resume_rejects_shifted_row_across_prior_clicks_and_warns_planner() {
+    let point = |x: f64, y: f64| tool("click", json!({"target":{"point":{"x":x,"y":y}}}));
+    let desk = Desk::new(0, [point(0.12976, 0.9240), point(0.50, 0.10)]).await;
+    *desk.io.front.lock().unwrap() = Some("explorer.exe".into());
+    *desk.io.label.lock().unwrap() = Some("New folder (2)".into());
+    desk.begin(2).await;
+    *desk.io.label.lock().unwrap() = Some("Home".into());
+    desk.chat.nth(3).await;
+    let applied = desk.applied();
+    assert_eq!(applied, 2);
+    desk.control.pause().await.unwrap();
+    desk.paused().await;
+    *desk.io.label.lock().unwrap() = Some("hiberfil.sys".into());
+    desk.chat.reply(point(0.158, 0.926));
+    let resumed = desk.carry_on().await;
+    assert!(
+        resumed.contains("do not reuse") || resumed.contains("never reuse"),
+        "{resumed}"
+    );
+    let result = desk.chat.nth(5).await;
+    assert_eq!(desk.applied(), applied);
+    assert!(text(&result).contains("stale_target"), "{result}");
+    assert_paired(&result);
 }

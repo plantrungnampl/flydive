@@ -771,6 +771,7 @@ impl Owner {
         let Some(request) = request else {
             return Ok(());
         };
+        let interaction = self.interaction.clone();
         let approved = std::mem::take(&mut self.approved);
         self.auto_resumes = 0;
         self.context.restore_unfinished(request.unfinished);
@@ -780,6 +781,7 @@ impl Owner {
         self.admit_command(request.origin, request.text, reply, None)
             .await;
         self.approved = approved;
+        self.interaction = interaction;
         self.resumed = true;
         if let Ok(Err(error)) = refused.try_recv() {
             self.report_error(error);
@@ -812,7 +814,9 @@ impl Owner {
                 let resumed = self.resume().await;
                 if resumed.is_ok() {
                     self.auto_resumes = wait.restarts;
+                    let interaction = self.interaction.clone();
                     self.admit_command(origin, text, None, None).await;
+                    self.interaction = interaction;
                 }
                 resumed
             }

@@ -422,6 +422,14 @@ impl Owner {
     /// The same window is in front and only its surroundings or title changed.
     /// A point inside a changed area may now mean something else.
     fn may_ask_again(&self, pin: &ResolvedAction) -> bool {
+        // Explorer starts a search while typing and repaints its list. A
+        // previous Enter may now open the selected result. Replan, never
+        // automatically re-present it or carry the previous approval forward.
+        if matches!(&pin.step, ResolvedStep::Key { chord } if gate::plain_enter(chord))
+            && self.last.as_ref().is_some_and(interaction::explorer)
+        {
+            return false;
+        }
         let spatial = matches!(
             pin.step,
             ResolvedStep::Move(_)

@@ -16,6 +16,7 @@ mod execution;
 mod gate;
 mod hold;
 mod instant;
+mod interaction;
 mod lineage;
 mod motion;
 mod native;
@@ -34,6 +35,8 @@ pub use canvas::{AnnotationLayer, AnnotationLifecycle, AnnotationOwner};
 pub use claim::{ClaimError, DesktopClaim};
 pub use gate::Effect;
 pub(crate) use gate::vietnamese_risk;
+#[cfg(windows)]
+pub(crate) use interaction::folder_path;
 #[cfg(windows)]
 pub(crate) use gate::{names_a_search, risky_press, routine_press, runs_command};
 pub use hold::{

@@ -166,6 +166,12 @@ pub enum FocusKind {
     Page,
     /// An address bar or a search box. Enter opens or looks something up.
     Search,
+    /// File Explorer controls are identified by their UIA ancestry, not by the proposed text.
+    ExplorerSearch,
+    ExplorerRename,
+    ExplorerAddress,
+    /// Explorer's address bar has a complete directory path, not a command.
+    ExplorerFolder,
     /// The text of a document in an editor. Enter starts a new line.
     Text,
     /// A cell of a sheet. Enter moves on, Delete empties every selected cell.
@@ -186,6 +192,10 @@ impl FocusKind {
         match self {
             Self::Page => "page",
             Self::Search => "search",
+            Self::ExplorerSearch => "explorer_search",
+            Self::ExplorerRename => "explorer_rename",
+            Self::ExplorerAddress => "explorer_address",
+            Self::ExplorerFolder => "explorer_folder",
             Self::Text => "text",
             Self::Cell => "cell",
             Self::Item => "item",
@@ -360,6 +370,10 @@ pub trait DesktopBackend: Send + Sync {
     /// has none, or when the platform cannot tell. Never log it. A line of its
     /// own, `LABEL_CLOSES`, `LABEL_TAB` or `LABEL_SETTING`, says what the name does not.
     fn label_at(&self, _point: (i32, i32)) -> BoxFuture<'_, Result<Option<String>, DesktopError>> {
+        Box::pin(async { Ok(None) })
+    }
+    /// True only for a real control or link in a document viewer. None if unsupported.
+    fn document_control(&self, _point: (i32, i32)) -> BoxFuture<'_, Result<Option<bool>, DesktopError>> {
         Box::pin(async { Ok(None) })
     }
     /// The exact place of the item that a box was drawn around, found by its

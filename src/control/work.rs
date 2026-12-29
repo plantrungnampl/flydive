@@ -55,6 +55,7 @@ pub(super) struct Work {
     pub topology: u64,
     pub semantic: Option<Arc<SemanticBinding>>,
     pub policy: Arc<execution::Policy>,
+    pub interaction: interaction::Shared,
     pub opened: Arc<std::sync::Mutex<opened::OpenedWindows>>,
     pub pacing: ActionPacing,
     pub post_action: PostAction,
@@ -87,7 +88,7 @@ pub(super) struct VerifyBudget {
 }
 
 impl VerifyBudget {
-    pub fn exhausted(&mut self, result: &Result<ResultMsg, ControlError>) -> bool {
+    pub fn exhausted(&mut self, result: &Result<ResultMsg, ControlError>, limit: u8) -> bool {
         match result {
             Ok(ResultMsg::Verified(Evidence {
                 verdict: Verdict::Confirmed { .. },
@@ -96,7 +97,7 @@ impl VerifyBudget {
             Ok(ResultMsg::Verified(_) | ResultMsg::AppliedUnverified { .. }) => self.misses += 1,
             _ => return false,
         }
-        self.misses >= 3
+        self.misses >= limit
     }
 }
 
@@ -486,6 +487,9 @@ impl Work {
                 || tries == 0
                 || native::pause(self, native::POLL).await.is_err()
             {
+                if let Some(reason) = self.file_operation_error(&frame).await {
+                    return Err(ResultMsg::AppliedUnverified { receipt, reason: reason.into() });
+                }
                 return Ok(frame);
             }
             // Do not reuse an intermediate frame if the next capture fails.
@@ -502,7 +506,7 @@ impl Work {
             .attempt
             .as_ref()
             .and_then(|a| a.progress.lock().unwrap().refusal);
-        if matches!(
+        if self.attempt.as_ref().is_some_and(|a| a.prevented.get().is_some()) || matches!(
             refusal,
             Some(
                 RefusalCode::StaleTarget
@@ -614,6 +618,11 @@ impl Work {
             )
             .await?;
         }
+        if matches!(primitive, Primitive::Press { .. } | Primitive::Click { .. })
+            && let Some(at) = anchor
+        {
+            self.check_interaction(frame, at).await?;
+        }
         let pin = if release || sampled_move {
             None
         } else {
@@ -642,7 +651,10 @@ impl Work {
             self.wait(action).await
         };
         match &result {
-            Ok(_) => a.mark(id, Dispatched),
+            Ok(_) => {
+                a.mark(id, Dispatched);
+                self.remember_input(frame);
+            }
             Err(ControlError::Desktop(DesktopError::Preflight(code))) => {
                 a.refuse(*code);
                 if sent.load(std::sync::atomic::Ordering::Relaxed) {
@@ -1115,6 +1127,14 @@ impl Work {
         } else {
             self.before().await?
         };
+        // The first direct request may arrive before any observation. Apply
+        // the same field guard once we have the actual execution frame.
+        if interaction::explorer(&before) && let Some(attempt) = &self.attempt
+            && attempt.focus.get().is_none()
+            && let Some(reason) = self.guard_keyboard(&before, &update).await?
+        {
+            return Err(attempt.prevent(reason));
+        }
         let mut id = before.observation_id;
         let started_at = Instant::now();
         let mut predicate = None;
@@ -1129,6 +1149,7 @@ impl Work {
             && matches!(&update, Update::Ready(Action::Key { chord }) if opens_window(chord));
         self.watch_popup = match &update {
             Update::Ready(Action::Click { .. } | Action::Move { .. }) => true,
+            Update::Ready(Action::Drag { .. }) => interaction::explorer(&before),
             Update::Ready(Action::Key { chord }) => {
                 chord.iter().any(|key| {
                     matches!(
@@ -1137,6 +1158,11 @@ impl Work {
                     )
                 }) || (chord.iter().any(|key| key.eq_ignore_ascii_case("alt"))
                     && chord.iter().any(|key| key.eq_ignore_ascii_case("down")))
+                    || (interaction::explorer(&before)
+                        && matches!(
+                            chord.join("+").to_ascii_lowercase().as_str(),
+                            "ctrl+v" | "control+v" | "shift+insert"
+                        ))
             }
             Update::SemanticAction { intent, .. } => {
                 intent.eq_ignore_ascii_case("click") || gate::destructive(intent)

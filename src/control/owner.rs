@@ -209,6 +209,7 @@ pub(super) struct Owner {
     unresolved: Vec<ledger::PendingReceipt>,
     reconcile_after: Option<Instant>,
     policy: Arc<Policy>,
+    interaction: interaction::Shared,
     opened: Arc<Mutex<super::opened::OpenedWindows>>,
     holding: Option<Arc<Attempt>>,
     release_retry_finished: bool,
@@ -318,6 +319,7 @@ impl Owner {
             held: HeldInputs::default(),
             held_step: None,
             policy: Arc::new(Policy::new(&config, desktop.as_ref())),
+            interaction: Default::default(),
             opened: Default::default(),
             outcomes: broadcast::channel(16).0,
             budget,
@@ -1407,10 +1409,21 @@ impl Owner {
                 if let Some(progress) = &progress {
                     self.keep_going(&reply, progress, &result);
                 }
-                let stuck = if progress.is_some_and(|progress| self.progress.record(progress)) {
+                let stall_limit = if self.model_step(&reply)
+                    && self.block.is_none()
+                    && !self.models.capabilities.brain_audio_input
+                {
+                    2
+                } else {
+                    3
+                };
+                let no_progress =
+                    progress.is_some_and(|progress| self.progress.record_limit(progress, stall_limit));
+                let unverified = self.verify_budget.exhausted(&result, stall_limit);
+                let stuck = if no_progress {
                     Some(gate::INEFFECTIVE_REASON)
-                } else if self.verify_budget.exhausted(&result) {
-                    Some("Paused after three unsuccessful verifications")
+                } else if unverified {
+                    Some("Paused after consecutive unsuccessful verifications")
                 } else {
                     None
                 };
@@ -1551,6 +1564,7 @@ impl Owner {
                 None => self.remote.semantic.clone(),
             },
             policy: self.policy.clone(),
+            interaction: self.interaction.clone(),
             opened: self.opened.clone(),
             pacing: self.config.pacing,
             post_action: PostAction::Automatic,
@@ -2271,6 +2285,10 @@ impl Owner {
             if result.is_err() && reply.tool.is_some() {
                 work.refresh_after_refusal().await;
             }
+            let result = match (result, work.attempt.as_ref().and_then(|a| a.prevented.get())) {
+                (Err(_), Some(reason)) => Ok(ResultMsg::Failed((*reason).into())),
+                (result, _) => result,
+            };
             if reply.external
                 && let Some(frame) = reply.post_frame.take()
             {

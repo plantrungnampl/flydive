@@ -85,6 +85,10 @@ impl ProgressGuard {
     }
 
     pub fn record(&mut self, sample: ActionProgress) -> bool {
+        self.record_limit(sample, 3)
+    }
+
+    pub fn record_limit(&mut self, sample: ActionProgress, limit: u8) -> bool {
         let progress = match sample {
             ActionProgress::Compared(value) => value,
             ActionProgress::AwaitingCapture { is_move, before } => {
@@ -104,7 +108,7 @@ impl ProgressGuard {
         } else {
             self.ineffective.saturating_add(1)
         };
-        self.ineffective >= 3
+        self.ineffective >= limit
     }
 }
 
@@ -447,7 +451,7 @@ fn declines(label: &str) -> bool {
 }
 
 /// Cancel backs out. No can discard work in a save prompt.
-fn cancels(label: &str) -> bool {
+pub(super) fn cancels(label: &str) -> bool {
     let name = label
         .lines()
         .next()

@@ -326,7 +326,7 @@ fn live_context(live: &LiveContext, item: &BrainInput) -> Option<String> {
                 }
             };
             lines.push(format!(
-                "The current objective was already started, then interrupted {cause}. Actions carried out so far: {done}. The user may have changed the screen since. Continue from what it shows now and do not repeat finished steps."
+                "The current objective was already started, then interrupted {cause}. Actions carried out so far: {done}. The user may have changed the screen since. Inspect the new screenshot and verify the exact control or item name before clicking; never reuse pre-pause coordinates. Continue from what it shows now and do not repeat finished steps."
             ));
             if request.prompted {
                 lines.push("If what the prompt guarded did not open or change, the user declined it. Do not start it again. Tell the user instead.".into());
@@ -357,7 +357,7 @@ fn live_context(live: &LiveContext, item: &BrainInput) -> Option<String> {
         }
     }
     if live.stalled {
-        lines.push("Your last actions changed nothing that can be seen, or it is unknown whether they worked. Do not repeat them. Work out from the current screen why, and reach the goal another way. If you see no other way, stop and tell the user what is in the way.".into());
+        lines.push("Your last two actions changed nothing that can be seen, or it is unknown whether they worked. Stop and re-evaluate the current screen, diagnose why they failed, and switch to a different strategy to reach the goal another way. Do not repeat similar clicks or inputs. If you see no other way, stop and tell the user what is in the way.".into());
     }
     for (kind, text) in live.pins.entries() {
         lines.push(format!("{kind:?}: {}", json!(text)));

@@ -113,6 +113,11 @@ pub(super) struct Attempt {
     pub progress: Mutex<Progress>,
     pub bound: OnceLock<BoundDecision>,
     pub resolved: OnceLock<ResolvedAction>,
+    /// Per-step evidence. May only narrow the original admission.
+    pub label: OnceLock<Option<String>>,
+    pub focus: OnceLock<crate::desktop::FocusKind>,
+    pub press: OnceLock<interaction::Press>,
+    pub prevented: OnceLock<&'static str>,
     /// The name of the risky control at the point, for the card. Never log it.
     pub control: OnceLock<String>,
     /// The Run box that the step presses, and what it held then. Never log it.
@@ -143,6 +148,10 @@ impl Attempt {
             reconciled: Default::default(),
             bound: OnceLock::new(),
             resolved: OnceLock::new(),
+            label: OnceLock::new(),
+            focus: OnceLock::new(),
+            press: OnceLock::new(),
+            prevented: OnceLock::new(),
             control: OnceLock::new(),
             run: OnceLock::new(),
             rule: OnceLock::new(),
@@ -159,6 +168,11 @@ impl Attempt {
                 held: None,
             }),
         }
+    }
+
+    pub fn prevent(&self, why: &'static str) -> ControlError {
+        let _ = self.prevented.set(why);
+        ControlError::InvalidRequest(why.into())
     }
 
     pub fn refuse(&self, code: RefusalCode) -> ControlError {
@@ -555,6 +569,7 @@ impl Work {
         {
             return Err(a.refuse(RefusalCode::StaleTarget));
         }
+        self.check_keyboard_pin().await?;
         a.sending.store(true, std::sync::atomic::Ordering::Relaxed);
         Ok(target)
     }

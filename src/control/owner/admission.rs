@@ -219,6 +219,9 @@ impl SafetyAdmission {
             }
             Err(error) => return Err(error),
         };
+        if let Some(a) = &work.attempt {
+            let _ = a.label.set(label.clone());
+        }
         let review = (middle && label.as_deref().is_some_and(gate::on_tab))
             || work.review_button(label.as_deref(), Some(pixel)).await?;
         if review
@@ -266,6 +269,11 @@ impl SafetyAdmission {
     ) -> Result<bool, ControlError> {
         if work.binding.kind != crate::surface::SurfaceKind::Native {
             return Ok(false);
+        }
+        if let Some(&kind) = work.attempt.as_ref().and_then(|a| a.focus.get()) {
+            return Ok(lines.is_none() && matches!(kind,
+                FocusKind::ExplorerFolder | FocusKind::ExplorerRename |
+                FocusKind::ExplorerSearch | FocusKind::Search));
         }
         let code = match work.wait(work.desktop.focus_kind()).await {
             // The menu of a browser takes the key before the page does.
@@ -365,6 +373,28 @@ impl SafetyAdmission {
         if self.repeated {
             return Ok(AdmissionDecision::RepeatBlocked);
         }
+        // A proposal without a source gets its normal capture during review
+        // or execution. Never take a second snapshot just to identify the app.
+        if let Some(frame) = &work.last
+            && let Some(reason) = work.guard_keyboard(frame, update).await?
+        {
+            if let Some(attempt) = &work.attempt {
+                attempt.prevent(reason);
+            }
+            return Ok(AdmissionDecision::Block(reason.into()));
+        }
+        if work.binding.kind == crate::surface::SurfaceKind::Native
+            && !matches!(update, Update::Ready(Action::Drag { .. }))
+            && let Some(target) = end_point(update)
+            && let Some(frame) = work.last.as_ref()
+            && let Some((point, _)) = resolve_explicit(&target, frame.bounds)?
+            && let Some(reason) = work.guard_click(frame, point.to_pixel(frame.bounds)?).await?
+        {
+            if let Some(attempt) = &work.attempt {
+                attempt.prevent(reason);
+            }
+            return Ok(AdmissionDecision::Block(reason.into()));
+        }
         // A menu may have appeared after the model chose these coordinates.
         // Keep the source for dispatch, and reuse the risk capture for comparison.
         let pointer_frame = if (self.visual_context || self.block_source.is_some())
@@ -440,7 +470,9 @@ impl SafetyAdmission {
             (!work.desktop.run_box(None).is_some_and(|open| open.field)
                 && !matches!(
                     self.focus(work).await?,
-                    Some(FocusKind::Search | FocusKind::Text | FocusKind::Field)
+                    Some(FocusKind::Search | FocusKind::Text | FocusKind::Field
+                        | FocusKind::ExplorerSearch | FocusKind::ExplorerRename
+                        | FocusKind::ExplorerAddress | FocusKind::ExplorerFolder)
                 ))
             .then_some("delete")
         } else if gate::plain_space(update) && self.focus(work).await? == Some(FocusKind::Risky) {

@@ -70,6 +70,7 @@ pub struct Harness {
     pub motor_events: Mutex<Option<Vec<MotorEvent>>>,
     pub locations: Mutex<VecDeque<HudTarget>>,
     pub checks: Mutex<Vec<Check>>,
+    pub verdict: Mutex<Option<Verdict>>,
     pub capabilities: ModelCapabilities,
     pub microphones: Mutex<Vec<UnboundedSender<Pcm>>>,
     pub speech_tokens: Mutex<Vec<CancellationToken>>,
@@ -102,6 +103,9 @@ pub struct Harness {
     /// The app that the next click brings to the front, and the one there now.
     pub opens: Mutex<Option<String>>,
     pub front: Mutex<Option<String>>,
+    pub title: Mutex<Option<String>>,
+    pub document_control: AtomicBool,
+    pub focus_samples: Mutex<VecDeque<FocusKind>>,
     /// A prompt that only the user can answer is on screen.
     pub prompt: AtomicBool,
     /// The target runs as administrator.
@@ -271,6 +275,10 @@ impl DesktopBackend for Harness {
         }))
     }
 
+    fn document_control(&self, _: (i32, i32)) -> BoxFuture<'_, Result<Option<bool>, DesktopError>> {
+        Box::pin(std::future::ready(Ok(Some(self.document_control.load(Ordering::Relaxed)))))
+    }
+
     fn label_at(&self, point: (i32, i32)) -> BoxFuture<'_, Result<Option<String>, DesktopError>> {
         self.labelled.lock().unwrap().push(point);
         let label = self.label.lock().unwrap().clone();
@@ -310,7 +318,7 @@ impl DesktopBackend for Harness {
     }
 
     fn focus_kind(&self) -> BoxFuture<'_, Result<FocusKind, DesktopError>> {
-        let kind = *self.focus.lock().unwrap();
+        let kind = self.focus_samples.lock().unwrap().pop_front().or(*self.focus.lock().unwrap());
         Box::pin(async move { kind.ok_or_else(|| DesktopError::Backend("focus".into())) })
     }
 
@@ -429,7 +437,7 @@ impl DesktopBackend for Harness {
                 active_window: front.then(|| WindowInfo {
                     editable: Some(true),
                     id: self.window.load(Ordering::Relaxed).to_string(),
-                    title: "Draft".into(),
+                    title: self.title.lock().unwrap().clone().unwrap_or_else(|| "Draft".into()),
                     app: Some(
                         self.front
                             .lock()
@@ -781,11 +789,10 @@ impl Verify for Harness {
     fn assess(&self, _: Ctx, check: Check) -> BoxFuture<'static, Result<Verdict, ModelError>> {
         self.log("verify");
         self.checks.lock().unwrap().push(check);
-        Box::pin(async {
-            Ok(Verdict::Confirmed {
-                reason: "matched".into(),
-            })
-        })
+        let verdict = self.verdict.lock().unwrap().clone().unwrap_or(Verdict::Confirmed {
+            reason: "matched".into(),
+        });
+        Box::pin(async move { Ok(verdict) })
     }
 }
 

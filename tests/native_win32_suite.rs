@@ -2743,6 +2743,10 @@ mod native_contract {
         });
         let (x, y) = center.recv_timeout(Duration::from_secs(5)).unwrap();
         let reply = uia_query(HelperKind::SemanticEntry, json!({"DialogAt": [x, y]})).await;
+        // The button and text are in the same window. Their appearance
+        // cannot establish which one accepts a press.
+        let live = uia_query(HelperKind::SemanticEntry, json!({"DocumentControl": [x,y]})).await;
+        let caption = uia_query(HelperKind::SemanticEntry, json!({"DocumentControl": [x,y-38]})).await;
         drop(close);
         thread.join().unwrap();
         let dialog = &reply["Dialog"];
@@ -2751,6 +2755,8 @@ mod native_contract {
                 .as_str()
                 .is_some_and(|text| text.contains("Ghi đè tệp thử nghiệm?"))
         );
+        assert_eq!(live, json!({"DocumentControl":true}));
+        assert_eq!(caption, json!({"DocumentControl":false}));
         assert_eq!(dialog["focus"], "Có");
         assert_eq!(dialog["field"], false);
     }

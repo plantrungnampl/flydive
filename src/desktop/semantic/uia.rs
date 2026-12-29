@@ -59,6 +59,7 @@ enum Query {
     FocusedDialog,
     DialogAt(i32, i32),
     LabelAt(i32, i32),
+    DocumentControl(i32, i32),
     ElementBox {
         drawn: Rect,
         name: Option<String>,
@@ -86,6 +87,7 @@ enum Reply {
     Focus(FocusKind),
     Dialog(Option<FocusedDialog>),
     Label(Option<String>),
+    DocumentControl(bool),
     ElementBox(Option<(Rect, bool)>),
     /// None when the control may or may not have acted.
     Pressed(Option<bool>),
@@ -165,6 +167,7 @@ impl Client {
             Query::FocusedInput
             | Query::FocusedDialog
             | Query::DialogAt(..)
+            | Query::DocumentControl(..)
             | Query::LabelAt(..) => (HelperKind::SemanticEntry, 2 * STATELESS_TIMEOUT),
             Query::FocusKind => (HelperKind::SemanticEntry, FOCUS_TIMEOUT),
             Query::ElementBox { .. } => (HelperKind::SemanticEntry, PLACE_TIMEOUT),
@@ -234,6 +237,16 @@ impl SemanticProvider for Client {
             match self.query(Query::FocusedInput).await? {
                 (_, Reply::Input(field)) => Ok(field),
                 (_, Reply::Unavailable(_)) => Ok(None),
+                _ => Err(transport_error(HelperError::Io)),
+            }
+        })
+    }
+
+    fn document_control(&self, (x, y): (i32, i32)) -> BoxFuture<'_, Result<bool, DesktopError>> {
+        Box::pin(async move {
+            match self.query(Query::DocumentControl(x, y)).await? {
+                (_, Reply::DocumentControl(live)) => Ok(live),
+                (_, Reply::Unavailable(_)) => Ok(false),
                 _ => Err(transport_error(HelperError::Io)),
             }
         })
@@ -478,6 +491,7 @@ mod native {
                 dialog_at(&uia, point)
             }
             Query::LabelAt(x, y) => label_at(&uia, POINT { x, y }),
+            Query::DocumentControl(x, y) => document_control(&uia, POINT { x, y }),
             Query::ElementBox { drawn, name } => element_box(&uia, drawn, name.as_deref()),
             Query::PressAt {
                 point: (x, y),
@@ -655,6 +669,9 @@ mod native {
             kind,
             FocusKind::Page
                 | FocusKind::Search
+                | FocusKind::ExplorerSearch
+                | FocusKind::ExplorerRename
+                | FocusKind::ExplorerFolder
                 | FocusKind::Text
                 | FocusKind::Cell
                 | FocusKind::Item
@@ -715,6 +732,9 @@ mod native {
         }
         let web_focus = web(focus)?;
         if kind == UIA_EditControlTypeId || kind == UIA_ComboBoxControlTypeId {
+            if win32::explorer_folder_window() {
+                return explorer_edit(uia, focus);
+            }
             return Ok(if searches(uia, focus, &class, web_focus)? {
                 FocusKind::Search
             } else if web_focus {
@@ -827,6 +847,121 @@ mod native {
         } else {
             FocusKind::Page
         })
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(super) enum ExplorerRole {
+        Rename,
+        Search,
+        Address,
+    }
+
+    pub(super) fn explorer_meta_role(meta: &str) -> Option<ExplorerRole> {
+        if meta.contains("rename")
+            || meta.contains("itemsview")
+            || meta.contains("syslistview32")
+            || meta.contains("itemnamedisplay")
+        {
+            Some(ExplorerRole::Rename)
+        } else if meta.contains("search") {
+            Some(ExplorerRole::Search)
+        } else if meta.contains("address")
+            || meta.contains("breadcrumb")
+            || meta.contains("bandproxy")
+        {
+            Some(ExplorerRole::Address)
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn explorer_address_label(name: &str) -> bool {
+        let lower = name.trim().to_lowercase();
+        [
+            "address bar",
+            "thanh địa chỉ",
+            "地址栏",
+            "位址列",
+            "アドレス バー",
+            "adressleiste",
+            "barre d'adresse",
+            "barra de direcciones",
+            "адресная строка",
+        ]
+        .iter()
+        .any(|s| lower.contains(s))
+            || [
+                "address",
+                "địa chỉ",
+                "地址",
+                "位址",
+                "アドレス",
+                "adresse",
+                "dirección",
+                "адрес",
+            ]
+            .iter()
+            .any(|s| {
+                lower == *s
+                    || lower
+                        .strip_prefix(s)
+                        .is_some_and(|r| r.starts_with([':', '：', ' ']))
+            })
+    }
+
+    pub(super) fn is_dialog_class(class: &str) -> bool {
+        matches!(class, "#32770" | "OperationStatusWindow")
+    }
+
+    // Explorer's three editors often have the same class ("Edit"). Walk
+    // from the focused field outward. Never return the value over the wire.
+    fn explorer_edit(uia: &IUIAutomation, field: &IUIAutomationElement) -> Result<FocusKind, EntryReason> {
+        let walker = unsafe { uia.RawViewWalker() }.map_err(reason)?;
+        let mut node = field.clone();
+        for depth in 0..12 {
+            let role = unsafe { node.CurrentControlType() }.map_err(reason)?;
+            if role == UIA_WindowControlTypeId { break }
+            let id = unsafe { node.CurrentAutomationId() }.map_err(reason)?.to_string();
+            let class = unsafe { node.CurrentClassName() }.map_err(reason)?.to_string();
+            let meta = format!("{id} {class}").to_ascii_lowercase();
+            if [UIA_ListItemControlTypeId, UIA_DataItemControlTypeId, UIA_TreeItemControlTypeId].contains(&role) {
+                return Ok(FocusKind::ExplorerRename);
+            }
+            if let Some(found) = explorer_meta_role(&meta) {
+                return Ok(match found {
+                    ExplorerRole::Rename => FocusKind::ExplorerRename,
+                    ExplorerRole::Search => FocusKind::ExplorerSearch,
+                    ExplorerRole::Address => address_kind(field),
+                });
+            }
+            if depth <= 2 {
+                let name = unsafe { node.CurrentName() }.map_err(reason)?.to_string();
+                if crate::control::names_a_search(&name) {
+                    return Ok(FocusKind::ExplorerSearch);
+                }
+                if explorer_address_label(&name) {
+                    return Ok(address_kind(field));
+                }
+            }
+            let Ok(parent) = (unsafe { walker.GetParentElement(&node) }) else { break };
+            node = parent;
+        }
+        Ok(FocusKind::Unknown)
+    }
+
+    fn address_kind(field: &IUIAutomationElement) -> FocusKind {
+        let pattern: Result<IUIAutomationValuePattern, _> = unsafe { field.GetCurrentPatternAs(UIA_ValuePatternId) };
+        let Ok(value) = pattern.and_then(|v| unsafe { v.CurrentValue() }) else {
+            return FocusKind::ExplorerAddress;
+        };
+        let text = value.to_string();
+        // Never probe a share merely to classify a text field. A final separator
+        // makes the folder intent explicit and excludes a runnable file.
+        if crate::control::folder_path(&text) && text.ends_with('\\') {
+            FocusKind::ExplorerFolder
+        } else {
+            FocusKind::ExplorerAddress
+        }
     }
 
     /// An address bar or a search box, by what it says about itself.
@@ -1132,10 +1267,11 @@ mod native {
         if unsafe { element.CurrentControlType() }.map_err(reason)? != UIA_WindowControlTypeId {
             return Ok(false);
         }
-        // Office draws its own dialogs. Like any message box, they have an owner.
+        // Office draws its own dialogs. Windows Explorer copy/interrupted-action
+        // errors use unowned OperationStatusWindow.
         let window = unsafe { element.CurrentNativeWindowHandle() }.map_err(reason)?;
         Ok(
-            unsafe { element.CurrentClassName() }.is_ok_and(|name| name == "#32770")
+            unsafe { element.CurrentClassName() }.is_ok_and(|name| is_dialog_class(&name.to_string()))
                 || (!window.is_invalid() && !unsafe { GetWindow(window.0, GW_OWNER) }.is_null()),
         )
     }
@@ -1223,6 +1359,35 @@ mod native {
 
     /// The name of the element at the point and of the button that contains it:
     /// the point often hits the icon or the text inside a button.
+    /// A caption or a picture inside a document can look exactly like a button.
+    /// Only a live, enabled widget (including an actual PDF link) is actionable.
+    fn document_control(uia: &IUIAutomation, point: POINT) -> Result<Reply, EntryReason> {
+        use windows::Win32::UI::Accessibility::{UIA_ScrollBarControlTypeId, UIA_ThumbControlTypeId};
+        let _pixels = win32::gdi::PhysicalPixels::enter().map_err(|_| EntryReason::QueryFailed)?;
+        let mut node = unsafe { uia.ElementFromPoint(point) }.map_err(reason)?;
+        let walker = unsafe { uia.RawViewWalker() }.map_err(reason)?;
+        for _ in 0..8 {
+            let kind = unsafe { node.CurrentControlType() }.map_err(reason)?;
+            if [UIA_DocumentControlTypeId, UIA_WindowControlTypeId].contains(&kind) {
+                break;
+            }
+            if [UIA_ButtonControlTypeId, UIA_SplitButtonControlTypeId,
+                UIA_EditControlTypeId, UIA_ComboBoxControlTypeId, UIA_CheckBoxControlTypeId,
+                UIA_RadioButtonControlTypeId, UIA_HyperlinkControlTypeId, UIA_MenuItemControlTypeId,
+                UIA_TabItemControlTypeId, UIA_ListItemControlTypeId, UIA_TreeItemControlTypeId,
+                UIA_SliderControlTypeId, UIA_ScrollBarControlTypeId, UIA_ThumbControlTypeId,
+            ].contains(&kind) {
+                let enabled = unsafe { node.CurrentIsEnabled() }.map_err(reason)?.as_bool();
+                let visible = !unsafe { node.CurrentIsOffscreen() }.map_err(reason)?.as_bool();
+                let inside = visible_bounds(&node).is_some_and(|b| b.contains(point.x, point.y));
+                return Ok(Reply::DocumentControl(enabled && visible && inside));
+            }
+            let Ok(parent) = (unsafe { walker.GetParentElement(&node) }) else { break };
+            node = parent;
+        }
+        Ok(Reply::DocumentControl(false))
+    }
+
     fn label_at(uia: &IUIAutomation, point: POINT) -> Result<Reply, EntryReason> {
         const PARENTS: usize = 4;
         /// Longer text is content, such as a paragraph or a row of a mail list.
@@ -1795,6 +1960,42 @@ mod tests {
         assert!(sample.nodes[1..3].iter().all(|node| node.name.is_none()));
         assert_eq!(sample.nodes[3].name.as_deref(), Some("中"));
         assert!(Reply::Snapshot(sample).into_entry(1).is_err());
+    }
+
+    #[test]
+    fn explorer_uia_classifies_win11_address_rename_and_operation_status_dialogs() {
+        assert!(native::is_dialog_class("#32770"));
+        assert!(native::is_dialog_class("OperationStatusWindow"));
+        assert!(!native::is_dialog_class("CabinetWClass"));
+
+        assert_eq!(
+            native::explorer_meta_role("system.itemnamedisplay edit"),
+            Some(native::ExplorerRole::Rename)
+        );
+        assert_eq!(
+            native::explorer_meta_role("searcheditbox textbox"),
+            Some(native::ExplorerRole::Search)
+        );
+        assert_eq!(
+            native::explorer_meta_role("breadcrumbbar toolbar"),
+            Some(native::ExplorerRole::Address)
+        );
+
+        for label in [
+            "Address",
+            "Address: D:\\Work",
+            "Address Bar",
+            "Thanh địa chỉ",
+            "Địa chỉ: D:\\",
+            "地址栏",
+            "アドレス バー",
+            "Adressleiste",
+        ] {
+            assert!(native::explorer_address_label(label), "{label}");
+        }
+        for other in ["Search Local Disk (D:)", "New folder (2)", "SmartFactory"] {
+            assert!(!native::explorer_address_label(other), "{other}");
+        }
     }
 
     /// Open a menu by hand, then run this alone. It only reads.

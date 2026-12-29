@@ -277,6 +277,12 @@ fn window_class(hwnd: HWND) -> Option<String> {
     (len > 0).then(|| String::from_utf16_lossy(&class[..len as usize]))
 }
 
+pub(super) fn explorer_folder_window() -> bool {
+    let Some((hwnd, identity)) = foreground_identity() else { return false };
+    identity.app.as_deref().is_some_and(|name| name.eq_ignore_ascii_case("explorer.exe"))
+        && matches!(window_class(hwnd).as_deref(), Some("CabinetWClass" | "ExploreWClass"))
+}
+
 fn focused_editable(hwnd: HWND) -> Option<bool> {
     let mut gui = GUITHREADINFO {
         cbSize: size_of::<GUITHREADINFO>() as u32,
@@ -503,6 +509,14 @@ impl Driver for Win32Desktop {
                 TextEntryEvidence::Unavailable
             }
         })
+    }
+
+    async fn document_control(&self, point: (i32, i32)) -> Result<Option<bool>, DesktopError> {
+        use semantic::SemanticProvider;
+        match &self.semantics {
+            Some(provider) => provider.document_control(point).await.map(Some),
+            None => Ok(Some(false)),
+        }
     }
 
     async fn label_at(&self, point: (i32, i32)) -> Result<Option<String>, DesktopError> {
