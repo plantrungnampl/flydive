@@ -56,7 +56,7 @@ cargo install --locked --git https://github.com/plantrungnampl/flydive
 irm https://raw.githubusercontent.com/plantrungnampl/flydive/main/scripts/install.ps1 | iex
 ```
 
-FlyDive는 아직 사전 빌드 릴리스가 없습니다. [GitHub Releases](https://github.com/plantrungnampl/flydive/releases)에 게시되기 전까지 설치 스크립트와 아래 다운로드 링크는 동작하지 않으므로 소스에서 빌드하세요. 게시된 뒤에는 `SHA256SUMS`로 검증하세요.
+스크립트는 [GitHub Releases](https://github.com/plantrungnampl/flydive/releases)에서 최신 빌드를 내려받아 `SHA256SUMS`로 검증합니다. 설치 후 `flydive ui`를 실행하면 첫 실행 마법사에서 모델 제공자를 설정할 수 있습니다. 각 릴리스는 Windows 압축 파일부터 게시되며, Linux와 macOS 압축 파일은 빌드가 끝나면 추가됩니다. 아직 없다면 소스에서 빌드하세요.
 
 <details>
 <summary>릴리스 직접 다운로드 및 플랫폼별 첫 실행 안내</summary>

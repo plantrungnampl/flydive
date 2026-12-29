@@ -56,7 +56,7 @@ cargo install --locked --git https://github.com/plantrungnampl/flydive
 irm https://raw.githubusercontent.com/plantrungnampl/flydive/main/scripts/install.ps1 | iex
 ```
 
-FlyDive のビルド済みバイナリはまだ公開されていません。[GitHub Releases](https://github.com/plantrungnampl/flydive/releases) で公開されるまで、インストールスクリプトと以下のダウンロードリンクは使えないため、ソースからビルドしてください。公開後は `SHA256SUMS` で検証してください。
+スクリプトは [GitHub Releases](https://github.com/plantrungnampl/flydive/releases) から最新版をダウンロードし、`SHA256SUMS` で検証します。インストール後に `flydive ui` を実行すると、初回ウィザードでモデルプロバイダーを設定できます。各リリースは Windows 版から公開され、Linux 版と macOS 版はビルドが終わり次第追加されます。お使いの環境のものがまだない場合は、ソースからビルドしてください。
 
 <details>
 <summary>バイナリ直リンクと各プラットフォームの初回設定</summary>

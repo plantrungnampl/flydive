@@ -186,6 +186,10 @@ jobs:
               if ($key.GetValueNames() -like "FLYDIVE_*") { throw "A temporary variable is left over after $attempt" }
             }
             if ([Environment]::GetEnvironmentVariable("Path", "Machine") -cne $machinePath) { throw "The machine PATH changed" }
+            # Captures the screen and shows the HUD, with no config file and no model, as on a new PC.
+            $check = & $installed self-check --json
+            $check
+            if ($LASTEXITCODE -ne 0 -or -not ($check | ConvertFrom-Json).captured) { throw "flydive self-check failed" }
           } finally {
             Stop-Process -Id $server.Id
           }

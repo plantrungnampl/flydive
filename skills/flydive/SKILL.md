@@ -11,7 +11,7 @@ Install the single-binary `flydive` runtime (`~10-14 MB`, Linux/macOS/Windows), 
 
 Ask the user for confirmation before downloading or installing binaries. When an agent assists with installation, never pipe unverified remote scripts directly into a shell or PowerShell.
 
-Download the archive matching the user's platform along with `SHA256SUMS` from the latest release at `https://github.com/plantrungnampl/flydive/releases/latest`. If no release exists yet, build from source with the Cargo command below:
+Download the archive matching the user's platform along with `SHA256SUMS` from the latest release at `https://github.com/plantrungnampl/flydive/releases/latest`. If the platform's archive is not in the release yet, build from source with the Cargo command below:
 
 - `flydive-x86_64-unknown-linux-gnu.tar.gz` (Linux x86_64, includes `--features wayland`)
 - `flydive-aarch64-unknown-linux-gnu.tar.gz` (Linux ARM64, includes `--features wayland`)
