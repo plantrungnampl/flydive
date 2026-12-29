@@ -178,8 +178,6 @@ impl Work {
             {
                 return Err(StaleTarget);
             }
-            let label = self.wait(self.desktop.label_at(point)).await;
-            review |= matches!(label, Ok(Some(label)) if gate::changes_setting(&label));
             review |= self.runs(update, Some(point)) == Some(true);
         }
         let live = self
@@ -208,33 +206,63 @@ impl Work {
             if matches!(
                 update,
                 Update::Ready(Action::Click { .. } | Action::Drag { .. })
-            ) && let Some(source) = source
-            {
-                Self::check_press_source(source, frame, point)?;
+            ) {
+                if let Some(source) = source {
+                    Self::check_press_source(source, frame, point)?;
+                }
+                if let Ok(Some(label)) = self.wait(self.desktop.label_at(point)).await {
+                    if gate::conflicting_hit(node.name.as_deref(), &label) {
+                        return Err(StaleTarget);
+                    }
+                    review |= gate::changes_setting(&label)
+                        || (matches!(
+                            update,
+                            Update::Ready(Action::Click {
+                                button: MouseButton::Middle,
+                                ..
+                            })
+                        ) && gate::on_tab(&label));
+                }
             }
-            if let Some(name) = node.name.as_deref() {
-                review |= gate::destructive(name)
-                    || gate::closes(name)
-                    || self
-                        .answer_loses(name, Some(point))
-                        .await
-                        .map_err(|_| StaleContext)?;
-            }
+            review |= self
+                .review_button(node.name.as_deref(), Some(point))
+                .await
+                .map_err(|_| StaleContext)?;
         }
         Ok(review)
     }
 
-    /// Whether pressing this button deletes or discards something.
-    pub(super) async fn answer_loses(
+    /// Keep a failed accessibility query distinct from a successful lookup
+    /// with no dialog. Only the latter can clear an unknown icon for a click.
+    pub(super) async fn review_button(
         &self,
-        label: &str,
+        label: Option<&str>,
         point: Option<(i32, i32)>,
     ) -> Result<bool, ControlError> {
-        Ok(gate::needs_dialog(label)
-            && self
-                .dialog(point)
-                .await?
-                .is_some_and(|dialog| gate::answer_loses(label, &dialog)))
+        let label = label.unwrap_or_default();
+        if gate::destructive(label) || gate::closes(label) || gate::changes_setting(label) {
+            return Ok(true);
+        }
+        if self.binding.kind != crate::surface::SurfaceKind::Native {
+            return Ok(false);
+        }
+        match self.probe_dialog(point).await {
+            Ok(Some(dialog)) => Ok(gate::answer_loses(label, &dialog)),
+            // A bare Yes or OK does not identify what it will accept.
+            // The Run box has a separate check tied to its exact command.
+            Ok(None) => {
+                Ok(gate::accepts(label)
+                    && (point.is_some() || self.desktop.run_box(None).is_none()))
+            }
+            Err(ControlError::Desktop(DesktopError::Cancelled)) => {
+                Err(DesktopError::Cancelled.into())
+            }
+            Err(ControlError::Desktop(_)) => {
+                tracing::info!(target: "flydive::control", "dialog_unknown");
+                Ok(true)
+            }
+            Err(error) => Err(error),
+        }
     }
 
     /// Whether to ask before this step runs what the Run box holds. None when it
@@ -255,22 +283,23 @@ impl Work {
         Some(asks)
     }
 
-    /// The dialog around this point, or else the one in front. A failed lookup
-    /// changes nothing. Never log what it
-    /// says.
-    pub(super) async fn dialog(
+    async fn probe_dialog(
         &self,
         point: Option<(i32, i32)>,
     ) -> Result<Option<FocusedDialog>, ControlError> {
-        if self.binding.kind != crate::surface::SurfaceKind::Native {
-            return Ok(None);
-        }
         let probe = match point {
             Some(point) => self.desktop.dialog_at(point),
             None => self.desktop.focused_dialog(),
         };
-        match self.wait(probe).await {
-            Ok(dialog) => Ok(dialog),
+        self.wait(probe).await
+    }
+
+    /// Advisory keyboard context. Clicks use the stricter review above.
+    pub(super) async fn dialog(&self) -> Result<Option<FocusedDialog>, ControlError> {
+        if self.binding.kind != crate::surface::SurfaceKind::Native {
+            return Ok(None);
+        }
+        match self.probe_dialog(None).await {
             Err(ControlError::Desktop(DesktopError::Cancelled)) => {
                 Err(DesktopError::Cancelled.into())
             }
@@ -278,7 +307,7 @@ impl Work {
                 tracing::info!(target: "flydive::control", "dialog_unknown");
                 Ok(None)
             }
-            Err(error) => Err(error),
+            other => other,
         }
     }
 
@@ -425,7 +454,9 @@ impl Work {
         } else {
             0
         };
-        let mut watch = before.filter(|_| std::mem::take(&mut self.watch_popup));
+        let mut watch = std::mem::take(&mut self.watch_popup)
+            .then_some(before)
+            .flatten();
         loop {
             let capture = self.capture_request.clone();
             let frame = if let Some(before) = watch.take() {
@@ -457,6 +488,8 @@ impl Work {
             {
                 return Ok(frame);
             }
+            // Do not reuse an intermediate frame if the next capture fails.
+            self.last = None;
             tries -= 1;
         }
     }

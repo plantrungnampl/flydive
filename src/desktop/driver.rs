@@ -711,7 +711,7 @@ impl<D: Driver> Action<'_, D> {
                     return None;
                 }
                 let pixels = driver.capture(area).ok()?;
-                covered().then(|| press::covered(&before, area, &pixels))
+                covered().then(|| press::covered(&before, at, &pixels))
             });
             let result = tokio::time::timeout_at(deadline, probe).await;
             self.check()?;

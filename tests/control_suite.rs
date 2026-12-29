@@ -10961,14 +10961,21 @@ async fn declining_or_another_dialog_does_not_ask() {
 #[tokio::test]
 async fn unclear_buttons_and_data_loss_require_review() {
     let update = || by_point().into_iter().next().unwrap();
-    // Nothing says that something gets lost here, so there is no card.
-    for label in ["Yes", "OK", "Có", "Vâng", "Button1"] {
-        assert!(!asks(label, None, update()).await, "{label}");
+    // Require context for a bare acceptance. A readable harmless prompt
+    // stays routine, as does an ordinary icon outside a dialog.
+    for label in ["Yes", "OK", "Có", "Vâng"] {
+        assert!(asks(label, None, update()).await, "{label}");
         assert!(
-            !asks(label, dialog("", label, false), update()).await,
+            asks(label, dialog("", label, false), update()).await,
+            "{label}"
+        );
+        assert!(
+            !asks(label, dialog("Show preview?", label, false), update()).await,
             "{label}"
         );
     }
+    assert!(!asks("Button1", None, update()).await);
+    assert!(asks("Button1", dialog("", "", false), update()).await);
     // Yes keeps the work here.
     let save = dialog("Save changes? Unsaved changes will be lost.", "", false);
     assert!(!asks("Yes", save, update()).await);
@@ -10998,6 +11005,47 @@ async fn unclear_buttons_and_data_loss_require_review() {
         );
     }
     assert!(asks("", dialog(LOSS, "", false), query_click("Button1")).await);
+}
+
+#[tokio::test]
+async fn popup_guard_failed_hit_test_is_not_evidence_that_the_dialog_is_gone() {
+    for label in [Some("OK"), Some("Có"), Some("Button1"), Some(""), None] {
+        let io = Arc::new(Harness::default());
+        *io.label.lock().unwrap() = label.map(Into::into);
+        // A successful focus lookup would report a harmless, unrelated dialog.
+        *io.dialog.lock().unwrap() = dialog("Save your changes?", "Save", false);
+        io.fail_dialog.store(true, Ordering::Relaxed);
+        let control = io.start().await;
+        control.observe(CaptureRequest::default()).await.unwrap();
+        review(&control, by_point().into_iter().next().unwrap()).await;
+        assert!(io.applied.lock().unwrap().is_empty(), "{label:?}");
+        let _ = control.stop().await;
+    }
+}
+
+#[tokio::test]
+async fn popup_guard_unknown_answer_cannot_discard_work() {
+    let update = || by_point().into_iter().next().unwrap();
+    for (label, question) in [
+        ("", "Save your changes?"),
+        ("Button1", "Lưu thay đổi?"),
+        ("✓", "Save changes?"),
+        ("Tiến hành", LOSS),
+        ("Do it", "Replace this file?"),
+    ] {
+        assert!(
+            asks(label, dialog(question, "", false), update()).await,
+            "{label:?} {question}"
+        );
+    }
+    for label in ["Cancel", "Hủy", "Huỷ bỏ", "取消", "&No", "Không"] {
+        assert!(
+            !asks(label, dialog(LOSS, "", false), update()).await,
+            "{label}"
+        );
+    }
+    assert!(asks("No", dialog("Save your changes?", "", false), update()).await);
+    assert!(!asks("Yes", dialog("Save your changes?", "", false), update()).await);
 }
 
 #[tokio::test]

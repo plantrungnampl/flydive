@@ -5,13 +5,18 @@ use crate::frame::{FrameGate, RoiComparison, frame_roi};
 use image::RgbaImage;
 
 pub(crate) fn region(screen: Rect, at: (i32, i32)) -> Option<Rect> {
+    neighborhood(screen, at, 48)
+}
+
+fn neighborhood(screen: Rect, at: (i32, i32), radius: i32) -> Option<Rect> {
     if !screen.contains(at.0, at.1) {
         return None;
     }
     // Intersect in signed desktop coordinates, including a negative origin.
     let axis = |start: i32, size: u32, point: i32| {
-        let left = point.saturating_sub(48).max(start);
-        let end = (i64::from(point) + 49).min(i64::from(start) + i64::from(size));
+        let left = point.saturating_sub(radius).max(start);
+        let end =
+            (i64::from(point) + i64::from(radius) + 1).min(i64::from(start) + i64::from(size));
         (left, (end - i64::from(left)) as u32)
     };
     let (x, width) = axis(screen.x, screen.width, at.0);
@@ -60,7 +65,7 @@ pub(crate) fn check(before: &Observation, now: &Observation, point: (i32, i32)) 
     // loading, an animation, a counter. A stricter rule refused a third of all
     // clicks in real use.
     let grid = PixelGrid::new(now.frame.dimensions(), &before.frame, (0, 0));
-    covers(before, roi, &grid, &now.frame, "screenshot")
+    covers(before, roi, point, &grid, &now.frame, Probe::Screenshot)
 }
 
 /// Compare the probe on the original screenshot's pixel grid. Resizing just
@@ -127,7 +132,10 @@ impl PixelGrid {
 /// A real hover or the first click may highlight a row. A new surface normally
 /// covers more than the row under the pointer. Compare the surrounding pixels
 /// too, so a normal selection does not break double-click.
-pub(super) fn covered(before: &Observation, area: Rect, live: &RgbaImage) -> CheckResult {
+pub(super) fn covered(before: &Observation, point: (i32, i32), live: &RgbaImage) -> CheckResult {
+    let Some(area) = region(before.bounds, point) else {
+        return CheckResult::Unavailable;
+    };
     if live.dimensions() != (area.width, area.height) {
         return CheckResult::Unavailable;
     }
@@ -139,25 +147,40 @@ pub(super) fn covered(before: &Observation, area: Rect, live: &RgbaImage) -> Che
             area.y.abs_diff(before.bounds.y),
         ),
     );
-    covers(before, area, &grid, live, "press")
+    covers(before, area, point, &grid, live, Probe::Press)
+}
+
+enum Probe {
+    Screenshot,
+    Press,
 }
 
 fn covers(
     before: &Observation,
     area: Rect,
+    point: (i32, i32),
     grid: &PixelGrid,
     live: &RgbaImage,
-    at: &'static str,
+    probe: Probe,
 ) -> CheckResult {
     let Some((x, y, width, height)) = frame_roi(before, area) else {
         return CheckResult::Unavailable;
     };
+    // A compact overlay can cover the exact click with no change around it.
+    // Map the physical point independently of the crop center near screen edges.
+    let Some((cx, cy, cw, ch)) =
+        neighborhood(before.bounds, point, 7).and_then(|r| frame_roi(before, r))
+    else {
+        return CheckResult::Unavailable;
+    };
+    let mut center = 0;
     let mut compared = 0;
     let mut changed = 0;
     let mut rows = 0;
     let mut compact_rows = 0;
     let mut ink_rows = 0;
     for j in 0..height {
+        let mut central = 0;
         let mut different = 0;
         let mut strong = 0;
         let mut edges = 0;
@@ -175,6 +198,9 @@ fn covers(
             if delta > 96 {
                 strong += 1;
             }
+            if delta > 32 && (cx..cx + cw).contains(&(x + i)) && (cy..cy + ch).contains(&(y + j)) {
+                central += 1;
+            }
             // Several new edges in a row can be text on a same-color popup.
             if i != 0 && (i16::from(delta) - last_delta).abs() > 72 {
                 edges += 1;
@@ -185,7 +211,13 @@ fn covers(
         if different * 16 >= width {
             rows += 1;
         }
-        if strong * 6 >= width && different * 4 < width * 3 {
+        // Only during a gesture can our own hover or first click explain
+        // a full-width highlight. Before moving, it can be a dropdown row.
+        let narrow = different * 4 < width * 3;
+        if narrow || matches!(probe, Probe::Screenshot) {
+            center += central;
+        }
+        if narrow && strong * 6 >= width {
             compact_rows += 1;
         }
         if edges >= 6 {
@@ -195,10 +227,15 @@ fn covers(
     if compared * 2 < width * height {
         return CheckResult::Unavailable;
     }
-    if (rows * 2 >= height && changed * 12 >= width * height)
+    if center * 3 >= cw * ch * 2
+        || (rows * 2 >= height && changed * 12 >= width * height)
         || compact_rows * 5 >= height
         || (ink_rows * 10 >= height && changed * 40 >= width * height)
     {
+        let at = match probe {
+            Probe::Screenshot => "screenshot",
+            Probe::Press => "press",
+        };
         tracing::warn!(target: "flydive::control",
             what = "pixels", at, changed, compared, "press_refused");
         CheckResult::Changed
@@ -293,13 +330,13 @@ mod tests {
             assert!(area.contains(point.0, point.1));
             let mut image =
                 RgbaImage::from_pixel(area.width, area.height, Rgba([240, 240, 240, 255]));
-            assert_eq!(covered(&before, area, &image), CheckResult::Matched);
+            assert_eq!(covered(&before, point, &image), CheckResult::Matched);
             for pixel in image.pixels_mut() {
                 *pixel = Rgba([20, 30, 40, 255]);
             }
-            assert_eq!(covered(&before, area, &image), CheckResult::Changed);
+            assert_eq!(covered(&before, point, &image), CheckResult::Changed);
             assert_eq!(
-                covered(&before, area, &RgbaImage::new(1, 1)),
+                covered(&before, point, &RgbaImage::new(1, 1)),
                 CheckResult::Unavailable
             );
         }
@@ -340,14 +377,14 @@ mod tests {
                 )
                 .to_image();
                 assert_eq!(
-                    covered(&before, area, &patch),
+                    covered(&before, point, &patch),
                     CheckResult::Matched,
                     "{point:?} {w}"
                 );
                 for pixel in patch.pixels_mut() {
                     *pixel = Rgba([15, 85, 135, 255]);
                 }
-                assert_eq!(covered(&before, area, &patch), CheckResult::Changed);
+                assert_eq!(covered(&before, point, &patch), CheckResult::Changed);
             }
         }
     }
@@ -382,6 +419,27 @@ mod tests {
             check(&before, &after, (-640, 260)),
             CheckResult::Unavailable
         );
+    }
+
+    #[test]
+    fn compact_cover_follows_the_point_on_scaled_and_clipped_probes() {
+        let before = sample();
+        for point in [(-640, 260), (-1280, -100), (-1, 619)] {
+            let area = region(before.bounds, point).unwrap();
+            let mut image =
+                RgbaImage::from_pixel(area.width, area.height, Rgba([240, 240, 240, 255]));
+            let (x, y) = (point.0.abs_diff(area.x), point.1.abs_diff(area.y));
+            for (i, j, pixel) in image.enumerate_pixels_mut() {
+                if i.abs_diff(x) <= 12 && j.abs_diff(y) <= 10 {
+                    *pixel = Rgba([165, 165, 165, 255]);
+                }
+            }
+            assert_eq!(
+                covered(&before, point, &image),
+                CheckResult::Changed,
+                "{point:?}"
+            );
+        }
     }
 
     #[test]
