@@ -139,7 +139,8 @@ async fn attached_failures_preserve_resident_and_report_exactly_once() {
     let display = Display::start().await;
     let peer = fault::listen().await;
     let home = Home::new();
-    home.configure(&http::config(&peer));
+    // Two lines for each failure: one log and its backup must hold all of them.
+    home.configure(&http::config(&peer).replace("max_file_bytes=4096", "max_file_bytes=6144"));
     let mut daemon = Resident::start(&home, &display).await;
     let mut expected = Vec::new();
     for fault in http::matrix() {
