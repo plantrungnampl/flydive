@@ -11671,6 +11671,8 @@ async fn routine_words_do_not_ask_and_risky_steps_still_do() {
     for update in [
         text("please send the format and reset the password"),
         text("rm -rf build"),
+        // Elsewhere this would open a real browser.
+        #[cfg(windows)]
         semantic("open_url", "https://example.org/search?q=delete+a+file"),
     ] {
         assert!(!asks("", None, update.clone()).await, "{update:?}");
