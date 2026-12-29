@@ -1319,10 +1319,9 @@ fn shutdown_is_bounded() {
             .stderr(Stdio::null())
             .spawn()
             .unwrap();
-        child
-            .stdin
-            .as_mut()
-            .unwrap()
+        // `wait` would close it, and the end of the input also ends the program.
+        let mut stdin = child.stdin.take().unwrap();
+        stdin
             .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}\n")
             .unwrap();
         let mut line = String::new();
@@ -1338,6 +1337,7 @@ fn shutdown_is_bounded() {
                 .success()
         );
         assert_eq!(child.wait().unwrap().code(), Some(130));
+        drop(stdin);
         assert!(fs::read_to_string(log).unwrap().contains("MCP ready"));
     }
 }
