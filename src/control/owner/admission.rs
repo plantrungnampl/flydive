@@ -179,9 +179,8 @@ impl SafetyAdmission {
         }
     }
 
-    /// Coordinates say nothing about the control they hit, so ask the system
-    /// for its name. A failed lookup asks only while a menu with a risky item is
-    /// open. Never log the name.
+    /// Check the dialog at the actual hit point, even for unnamed icons.
+    /// The focused window may be unrelated. Never log the label.
     async fn risky_label(&self, update: &Update, work: &mut Work) -> Result<bool, ControlError> {
         let Some(target) = end_point(update) else {
             return Ok(false);
@@ -207,35 +206,32 @@ impl SafetyAdmission {
         let Ok(pixel) = point.to_pixel(screen) else {
             return Ok(false);
         };
-        let code = match work.wait(work.desktop.label_at(pixel)).await {
-            Ok(Some(label)) => {
-                let closes = gate::closes(&label)
-                    || (middle && gate::on_tab(&label))
-                    || gate::changes_setting(&label);
-                if !closes
-                    && !gate::destructive(&label)
-                    && !work.answer_loses(&label, Some(pixel)).await?
-                {
-                    return Ok(false);
-                }
-                if let (Some(attempt), Some(name)) = (&work.attempt, label.lines().next()) {
-                    let _ = attempt.control.set(name.to_owned());
-                }
-                return Ok(true);
+        let label = match work.wait(work.desktop.label_at(pixel)).await {
+            Ok(Some(label)) => Some(label),
+            Ok(None) => {
+                tracing::info!(target: "flydive::control", code="no_name", "click_label_unknown");
+                None
             }
-            Ok(None) => "no_name",
             Err(ControlError::Desktop(DesktopError::Cancelled)) => {
                 return Err(DesktopError::Cancelled.into());
             }
-            Err(ControlError::Desktop(_)) => "lookup_failed",
+            Err(ControlError::Desktop(_)) => {
+                tracing::info!(target: "flydive::control", code="lookup_failed", "click_label_unknown");
+                None
+            }
             Err(error) => return Err(error),
         };
-        tracing::info!(target: "flydive::control", code, "click_label_unknown");
-        // An icon without a name can be the button that deletes something.
-        Ok(work
-            .dialog(Some(pixel))
-            .await?
-            .is_some_and(|open| open.menu.iter().any(gate::risky_item) || gate::loses(&open.text)))
+        let review = (middle && label.as_deref().is_some_and(gate::on_tab))
+            || work.review_button(label.as_deref(), Some(pixel)).await?;
+        if review
+            && let (Some(attempt), Some(name)) = (
+                &work.attempt,
+                label.as_deref().and_then(|s| s.lines().next()),
+            )
+        {
+            let _ = attempt.control.set(name.to_owned());
+        }
+        Ok(review)
     }
 
     /// Whether this step runs what the Run box holds, and has to ask first.
@@ -276,11 +272,9 @@ impl SafetyAdmission {
         let code = match work.wait(work.desktop.focus_kind()).await {
             // The menu of a browser takes the key before the page does.
             Ok(FocusKind::Page) => {
-                return Ok(lines.is_none()
-                    && work
-                        .dialog(None)
-                        .await?
-                        .is_none_or(|open| open.menu.is_empty()));
+                return Ok(
+                    lines.is_none() && work.dialog().await?.is_none_or(|open| open.menu.is_empty())
+                );
             }
             Ok(
                 kind @ (FocusKind::Search | FocusKind::Text | FocusKind::Cell | FocusKind::Item),
@@ -291,7 +285,7 @@ impl SafetyAdmission {
                     FocusKind::Item => false,
                     FocusKind::Search => gate::searches_once(text),
                     _ => true,
-                }) && work.dialog(None).await?.is_none_or(|open| {
+                }) && work.dialog().await?.is_none_or(|open| {
                     !gate::at_risk(&open) && (kind != FocusKind::Item || open.text.is_empty())
                 }));
             }
@@ -409,7 +403,7 @@ impl SafetyAdmission {
             // within its short limit, and a second lookup would slow it down.
             work.entry = Some(work.wait(work.desktop.text_entry_evidence()).await?);
             if gate::typed(update).is_some()
-                && let Some(dialog) = work.dialog(None).await?
+                && let Some(dialog) = work.dialog().await?
             {
                 accepts_loss = gate::typing_accepts(update, &dialog);
                 if let (Some(attempt), Some(name)) =
@@ -418,8 +412,10 @@ impl SafetyAdmission {
                     let _ = attempt.control.set(name.to_owned());
                 }
             }
-        } else if let Some(name) = gate::clicked_name(update) {
-            accepts_loss = work.answer_loses(name, None).await?;
+        } else if let Some(name) = gate::clicked_name(update)
+            && !is_explicit_query(name)
+        {
+            accepts_loss = work.review_button(Some(name), None).await?;
         }
         let entry = &work.entry;
         let floor = if node_review {

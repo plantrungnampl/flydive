@@ -446,9 +446,33 @@ fn declines(label: &str) -> bool {
     })
 }
 
-/// Whether this button can lose something, depending on the dialog it is in.
-pub(super) fn needs_dialog(label: &str) -> bool {
-    accepts(label) || declines(label) || unclear(label)
+/// Cancel backs out. No can discard work in a save prompt.
+fn cancels(label: &str) -> bool {
+    let name = label
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .replace('&', "");
+    let button = name
+        .strip_suffix([')', '）'])
+        .and_then(|s| s.rsplit_once(['(', '（']))
+        .filter(|(_, key)| key.chars().count() == 1)
+        .map_or(name.as_str(), |(text, _)| text);
+    matches!(
+        spaced(button).trim(),
+        "cancel"
+            | "hủy"
+            | "huỷ"
+            | "hủy bỏ"
+            | "huỷ bỏ"
+            | "取消"
+            | "キャンセル"
+            | "annuler"
+            | "отмена"
+            | "abbrechen"
+            | "cancelar"
+    )
 }
 
 /// A name that says nothing, such as "Button1" or an icon.
@@ -459,10 +483,21 @@ fn unclear(label: &str) -> bool {
         || (word != name && word.trim_end().chars().all(char::is_alphabetic))
 }
 
-/// Whether this button loses something in this dialog.
+/// Custom affirmative labels need the question too. Only a definite refusal
+/// is safe in a loss prompt, and refusing to save can itself discard work.
 pub(super) fn answer_loses(label: &str, dialog: &FocusedDialog) -> bool {
-    ((accepts(label) || unclear(label)) && loses(&dialog.text))
-        || (declines(label) && asks_to_save(&dialog.text))
+    if cancels(label) {
+        return false;
+    }
+    if declines(label) {
+        return asks_to_save(&dialog.text);
+    }
+    if !dialog.menu.is_empty() && dialog.text.trim().is_empty() {
+        return unclear(label) && dialog.menu.iter().any(risky_item);
+    }
+    loses(&dialog.text)
+        || (unclear(label) && at_risk(dialog))
+        || (dialog.text.trim().is_empty() && (accepts(label) || unclear(label)))
 }
 
 /// A control that turns the computer off or ends the session of the user, which
@@ -616,7 +651,7 @@ pub(super) fn on_tab(label: &str) -> bool {
 }
 
 /// A dialog that says this asks whether to delete or discard something.
-pub(super) fn loses(text: &str) -> bool {
+fn loses(text: &str) -> bool {
     // "Save your changes, or they will be lost?" loses nothing with Yes.
     let unsaved = !asks_to_save(text)
         && (["未儲存", "未保存"].iter().any(|word| text.contains(word))
@@ -934,6 +969,18 @@ pub(crate) fn risky_press(name: &str, row: bool) -> bool {
 /// The name says what the control does. "Yes" and "No" need their question.
 pub(crate) fn routine_press(name: &str) -> bool {
     !name.trim().is_empty() && !accepts(name) && !declines(name)
+}
+
+/// An overlay can leave the old semantic node intact. A different button
+/// that can confirm a dialog or perform a risky action invalidates the aim.
+/// Ignore accelerator markers and the metadata lines appended by Windows.
+pub(super) fn conflicting_hit(expected: Option<&str>, label: &str) -> bool {
+    let hit = label.lines().next().unwrap_or_default().trim();
+    if hit.is_empty() || (routine_press(hit) && !risky_press(hit, false)) {
+        return false;
+    }
+    let name = expected.and_then(|s| s.lines().next()).unwrap_or_default();
+    spaced(&hit.replace('&', "")) != spaced(&name.replace('&', ""))
 }
 
 /// The name of a program that installs something, or of a script.

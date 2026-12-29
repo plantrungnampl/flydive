@@ -142,10 +142,40 @@ async fn a_stale_point_is_refused_without_blocking_an_unchanged_target() {
 }
 
 #[tokio::test]
+async fn popup_guard_checks_the_actual_target_not_a_nearby_icon() {
+    for (left, width, covered) in [(628, 24, true), (668, 24, false), (515, 250, true)] {
+        let (desktop, control) = prepare().await;
+        let mut frame = picture(false);
+        // Neither a floating control nor a thin dropdown row needs a new
+        // window. Both can cover the point without changing keyboard focus.
+        for y in 351..369 {
+            for x in left..left + width {
+                frame.put_pixel(x, y, Rgba([160, 165, 170, 255]));
+            }
+        }
+        desktop.set_frame(frame).unwrap();
+        let env = envelope(&control.status().await.unwrap());
+        let result = timeout(Duration::from_secs(5), control.submit(env, click(1)))
+            .await
+            .unwrap();
+        assert_eq!(
+            desktop.recorded().len(),
+            usize::from(!covered),
+            "{left} {result:?}"
+        );
+        if covered {
+            assert!(matches!(result, Ok(ResultMsg::Failed(reason)) if reason == "stale_target"));
+        }
+        assert!(desktop.held_buttons().is_empty());
+        let _ = control.stop().await;
+    }
+}
+
+#[tokio::test]
 async fn an_unchanged_accessibility_node_cannot_be_clicked_through_a_popup() {
     use flydive::host::{ExternalHost, ExternalReply, ExternalRequest, LocalHost};
 
-    for covered in [false, true] {
+    for case in ["same", "covered", "delete", "confirm"] {
         let io = Arc::new(Harness::default());
         let control = io.start().await;
         let provider = Arc::new(semantic::Provider::default());
@@ -173,7 +203,17 @@ async fn an_unchanged_accessibility_node_cannot_be_clicked_through_a_popup() {
         };
         let node = tree.nodes.iter().find(|n| n.role == "button").unwrap();
         let mut next = before.clone();
-        if covered {
+        // Even when the old node and pixels are unchanged, the native hit
+        // can now belong to a different, risky control over the same spot.
+        *io.label.lock().unwrap() = Some(
+            match case {
+                "delete" => "Delete",
+                "confirm" => "Có",
+                _ => "Format",
+            }
+            .into(),
+        );
+        if case == "covered" {
             // The same "Format" node still exists at (25,30) on the desktop.
             // Its covered center is near (4,2) in the 64x48 test raster.
             let pixels = Arc::make_mut(&mut next.frame);
@@ -197,10 +237,10 @@ async fn an_unchanged_accessibility_node_cannot_be_clicked_through_a_popup() {
             .unwrap();
         assert_eq!(
             io.applied.lock().unwrap().len(),
-            usize::from(!covered),
-            "covered={covered}: {result:?}"
+            usize::from(case == "same"),
+            "{case}: {result:?}"
         );
-        if covered {
+        if case != "same" {
             assert_eq!(result, ResultMsg::Failed("stale_target".into()));
         }
         let _ = control.stop().await;
@@ -322,13 +362,26 @@ async fn a_popup_during_pointer_travel_cancels_the_first_press() {
 
 #[tokio::test]
 async fn double_click_stops_on_a_popup_but_allows_row_selection() {
-    for case in ["same-window", "new-window", "compact", "selection"] {
+    for case in [
+        "same-window",
+        "new-window",
+        "compact",
+        "small-overlay",
+        "selection",
+    ] {
         let (d, c) = prepare().await;
         let mut next = picture(matches!(case, "same-window" | "new-window"));
         if case == "compact" {
             for y in 345..375 {
                 for x in 620..660 {
                     next.put_pixel(x, y, Rgba([40, 40, 40, 255]));
+                }
+            }
+        }
+        if case == "small-overlay" {
+            for y in 351..369 {
+                for x in 628..652 {
+                    next.put_pixel(x, y, Rgba([160, 165, 170, 255]));
                 }
             }
         }
