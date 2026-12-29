@@ -445,12 +445,21 @@ fn declines(label: &str) -> bool {
 
 /// Whether this button can lose something, depending on the dialog it is in.
 pub(super) fn needs_dialog(label: &str) -> bool {
-    accepts(label) || declines(label)
+    accepts(label) || declines(label) || unclear(label)
+}
+
+/// A name that says nothing, such as "Button1" or an icon.
+fn unclear(label: &str) -> bool {
+    let name = label.lines().next().unwrap_or_default().trim();
+    let word = name.trim_end_matches(|c: char| c.is_ascii_digit());
+    !name.chars().any(char::is_alphanumeric)
+        || (word != name && word.trim_end().chars().all(char::is_alphabetic))
 }
 
 /// Whether this button loses something in this dialog.
 pub(super) fn answer_loses(label: &str, dialog: &FocusedDialog) -> bool {
-    (accepts(label) && loses(&dialog.text)) || (declines(label) && asks_to_save(&dialog.text))
+    ((accepts(label) || unclear(label)) && loses(&dialog.text))
+        || (declines(label) && asks_to_save(&dialog.text))
 }
 
 /// A control that turns the computer off or ends the session of the user, which
@@ -604,11 +613,38 @@ pub(super) fn on_tab(label: &str) -> bool {
 }
 
 /// A dialog that says this asks whether to delete or discard something.
-fn loses(text: &str) -> bool {
-    discards(text)
-        || ["删除", "刪除", "移除", "清空"]
-            .iter()
-            .any(|word| text.contains(word))
+pub(super) fn loses(text: &str) -> bool {
+    // "Save your changes, or they will be lost?" loses nothing with Yes.
+    let unsaved = !asks_to_save(text)
+        && (["未儲存", "未保存"].iter().any(|word| text.contains(word))
+            || has_phrase(
+                &spaced(text),
+                &[
+                    "unsaved changes",
+                    "changes will be lost",
+                    "without saving",
+                    "thay đổi chưa lưu",
+                    "chưa được lưu",
+                    "sẽ bị mất",
+                    "không lưu",
+                ],
+            ));
+    unsaved
+        || discards(text)
+        || [
+            "删除",
+            "刪除",
+            "移除",
+            "清空",
+            "覆盖",
+            "覆蓋",
+            "取代",
+            "削除",
+            "上書き",
+            "삭제",
+        ]
+        .iter()
+        .any(|word| text.contains(word))
         || has_phrase(
             &spaced(text),
             &[
@@ -622,10 +658,25 @@ fn loses(text: &str) -> bool {
                 "xoá",
                 "loại bỏ",
                 "overwrite",
+                "overwritten",
                 "replace",
                 "already exists",
+                "already contains a file",
+                "empty the recycle bin",
+                "empty trash",
+                "xoa",
                 "ghi đè",
+                "ghi de",
                 "thay thế",
+                "thay the tep",
+                "đã tồn tại",
+                "da ton tai",
+                "làm trống thùng rác",
+                "dọn sạch thùng rác",
+                "löschen",
+                "supprimer",
+                "eliminar",
+                "удалить",
             ],
         )
 }
@@ -644,12 +695,29 @@ pub(super) fn accepts(label: &str) -> bool {
         matches!(
             name.trim(),
             "yes"
+                | "yes to all"
+                | "replace"
+                | "replace all"
+                | "thay thế"
+                | "thay the"
                 | "ok"
                 | "okay"
                 | "continue"
                 | "proceed"
                 | "confirm"
                 | "có"
+                | "vâng"
+                | "co"
+                | "vang"
+                | "đúng"
+                | "dong y"
+                | "tiếp"
+                | "はい"
+                | "예"
+                | "ja"
+                | "oui"
+                | "sí"
+                | "да"
                 | "đồng ý"
                 | "tiếp tục"
                 | "xác nhận"
@@ -764,6 +832,17 @@ pub(super) fn destructive(label: &str) -> bool {
     .iter()
     .any(|word| label.contains(word))
         || vietnamese_risk(label, &[])
+        || has_phrase(
+            &spaced(label),
+            &[
+                "overwrite",
+                "replace file",
+                "replace the file",
+                "don t save",
+                "không lưu",
+                "ghi de",
+            ],
+        )
         || discards(label)
     {
         return true;

@@ -172,6 +172,12 @@ pub trait SemanticProvider: Send + Sync {
     fn focused_dialog(&self) -> BoxFuture<'_, Result<Option<FocusedDialog>, DesktopError>> {
         Box::pin(async { Ok(None) })
     }
+    fn dialog_at(
+        &self,
+        _point: (i32, i32),
+    ) -> BoxFuture<'_, Result<Option<FocusedDialog>, DesktopError>> {
+        self.focused_dialog()
+    }
     /// What the keyboard focus is on. It may take `FOCUS_TIMEOUT`.
     fn focus_kind(&self) -> BoxFuture<'_, Result<FocusKind, DesktopError>> {
         Box::pin(async { Ok(FocusKind::Unknown) })
@@ -500,6 +506,15 @@ impl SemanticProvider for SemanticCoordinator {
             self.label
                 .run(2 * STATELESS_TIMEOUT, || self.provider.focused_dialog()),
         )
+    }
+
+    fn dialog_at(
+        &self,
+        point: (i32, i32),
+    ) -> BoxFuture<'_, Result<Option<FocusedDialog>, DesktopError>> {
+        Box::pin(self.label.run(2 * STATELESS_TIMEOUT, move || {
+            self.provider.dialog_at(point)
+        }))
     }
 
     fn focus_kind(&self) -> BoxFuture<'_, Result<FocusKind, DesktopError>> {

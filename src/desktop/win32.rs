@@ -36,8 +36,8 @@ use windows_sys::{
 use super::*;
 pub(super) use classic::focused_password;
 pub(super) use focus::{
-    close_corner, excluded_class, foreground_identity, is_classic_menu, is_excel, is_settings,
-    is_visible, menu_windows,
+    WindowSample, close_corner, excluded_class, foreground_identity, is_classic_menu, is_excel,
+    is_settings, is_visible, menu_windows,
 };
 use gdi::{Dib, PhysicalPixels};
 pub(crate) use input::{ReviewScrollHit, is_own_input, take_overlay_press, take_overlay_wheel};
@@ -361,6 +361,14 @@ impl Driver for Win32Desktop {
         enumerate_monitors()
     }
 
+    fn press_probe(&self) -> bool {
+        true
+    }
+
+    fn capture_windows(&self) -> Option<WindowSample> {
+        WindowSample::read()
+    }
+
     fn capture(&self, bounds: Rect) -> Result<RgbaImage, DesktopError> {
         // The blocking reader can outlive a cancelled observe() future. Nest
         // its own acknowledgement with Work/Watcher, also covering direct reads.
@@ -444,6 +452,15 @@ impl Driver for Win32Desktop {
             };
             if frame.monitors != monitors {
                 return CheckResult::Changed;
+            }
+            if target.anchor.is_some()
+                && target.evidence.hit.is_some()
+                && target.evidence.hit != target.evidence.foreground
+            {
+                let hit = self.core.check_hit_at_capture(target);
+                if hit != CheckResult::Matched {
+                    return hit;
+                }
             }
             focus::preflight(target)
         })
@@ -538,6 +555,14 @@ impl Driver for Win32Desktop {
                 }
                 result => result,
             },
+            None => Ok(None),
+        }
+    }
+
+    async fn dialog_at(&self, point: (i32, i32)) -> Result<Option<FocusedDialog>, DesktopError> {
+        use semantic::SemanticProvider;
+        match &self.semantics {
+            Some(provider) => provider.dialog_at(point).await,
             None => Ok(None),
         }
     }

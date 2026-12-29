@@ -96,6 +96,7 @@ pub struct Harness {
     pub dialog: Mutex<Option<FocusedDialog>>,
     /// Appears with the next action, such as a menu.
     pub next_dialog: Mutex<Option<FocusedDialog>>,
+    pub hit_dialog: Mutex<Option<FocusedDialog>>,
     pub fail_capture: AtomicBool,
     /// The app that the next click brings to the front, and the one there now.
     pub opens: Mutex<Option<String>>,
@@ -278,6 +279,17 @@ impl DesktopBackend for Harness {
                 label => Ok(label),
             }
         })
+    }
+
+    fn dialog_at(
+        &self,
+        _point: (i32, i32),
+    ) -> BoxFuture<'_, Result<Option<FocusedDialog>, DesktopError>> {
+        let hit = self.hit_dialog.lock().unwrap().clone();
+        match hit {
+            Some(dialog) => Box::pin(async move { Ok(Some(dialog)) }),
+            None => self.focused_dialog(),
+        }
     }
 
     fn focused_dialog(&self) -> BoxFuture<'_, Result<Option<FocusedDialog>, DesktopError>> {

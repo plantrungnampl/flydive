@@ -13,12 +13,29 @@ use std::{
 use super::{path::Path, *};
 use crate::control::ActionPacing;
 
+struct Edge {
+    target: TargetBinding,
+    source: Observation,
+    deadline: Instant,
+    dispatched: Arc<std::sync::atomic::AtomicBool>,
+}
+
+#[derive(Clone)]
+struct PopupWatch {
+    before: Observation,
+    point: Option<(i32, i32)>,
+    until: Instant,
+    stop: CancellationToken,
+}
+
 // Scope the observer to this action future, including its intermediate glide samples.
 tokio::task_local! {
     // Trajectory rows already carry their own deadlines and interpolation.
     static SAMPLED: ();
     // Carry the resolved anchor through wrappers without changing legacy Primitive wire shapes.
-    static EDGE: (TargetBinding,Instant,Arc<std::sync::atomic::AtomicBool>);
+    static EDGE: Edge;
+    // A single published observation can sample several frames after a click.
+    static POPUP_WATCH: PopupWatch;
     // Carry the native identity through DesktopBackend wrappers for one probe.
     static ENTRY_WINDOW: std::cell::OnceCell<Option<WindowIdentity>>;
     static MOTION: Box<dyn Fn((i32, i32)) + Send + Sync>;
@@ -46,11 +63,43 @@ impl TextEntryEvidence {
 impl dyn DesktopBackend {
     pub(crate) async fn with_target<T>(
         target: TargetBinding,
+        source: &Observation,
         deadline: Instant,
         dispatched: Arc<std::sync::atomic::AtomicBool>,
         action: impl Future<Output = T>,
     ) -> T {
-        EDGE.scope((target, deadline, dispatched), action).await
+        EDGE.scope(
+            Edge {
+                target,
+                source: source.clone(),
+                deadline,
+                dispatched,
+            },
+            action,
+        )
+        .await
+    }
+
+    pub(crate) async fn with_popup_watch<T>(
+        before: Observation,
+        point: Option<(i32, i32)>,
+        until: Instant,
+        capture: impl Future<Output = T>,
+    ) -> T {
+        // Dropping the outer future must also stop an outstanding blocking read.
+        let stop = CancellationToken::new();
+        let _guard = stop.clone().drop_guard();
+        POPUP_WATCH
+            .scope(
+                PopupWatch {
+                    before,
+                    point,
+                    until,
+                    stop,
+                },
+                capture,
+            )
+            .await
     }
 
     pub(crate) fn sample_timing() -> bool {
@@ -79,6 +128,8 @@ struct Slot {
     active_window: Option<WindowInfo>,
     identity: Option<WindowIdentity>,
     geometry: Option<WindowGeometry>,
+    #[cfg(windows)]
+    windows: Option<win32::WindowSample>,
     pointer: Option<PointerState>,
 }
 
@@ -90,6 +141,15 @@ pub(super) trait Driver: Clone + Send + Sync + 'static {
     }
     fn monitors(&self) -> Result<Vec<MonitorInfo>, DesktopError>;
     fn capture(&self, bounds: Rect) -> Result<RgbaImage, DesktopError>;
+    /// Opt in only if capture can read an arbitrary physical sub-rectangle
+    /// without publishing an observation or including the assistant's HUD.
+    fn press_probe(&self) -> bool {
+        false
+    }
+    #[cfg(windows)]
+    fn capture_windows(&self) -> Option<win32::WindowSample> {
+        None
+    }
     fn probe_app_exclusion(&self, _source: Rect, _excluded_apps: &[String]) -> AppCoverage {
         AppCoverage::Uncertain
     }
@@ -189,6 +249,12 @@ pub(super) trait Driver: Clone + Send + Sync + 'static {
         &self,
     ) -> impl Future<Output = Result<Option<FocusedDialog>, DesktopError>> + Send {
         async { Ok(None) }
+    }
+    fn dialog_at(
+        &self,
+        _point: (i32, i32),
+    ) -> impl Future<Output = Result<Option<FocusedDialog>, DesktopError>> + Send {
+        self.focused_dialog()
     }
     fn focused_input(&self) -> impl Future<Output = Option<FocusedInput>> + Send {
         async { None }
@@ -377,6 +443,23 @@ impl DesktopCore {
         error.map_or(Ok(()), Err)
     }
 
+    #[cfg(windows)]
+    pub(super) fn check_hit_at_capture(&self, target: &TargetBinding) -> CheckResult {
+        let id = target.observation.observation_id.get();
+        let history = self.history.lock().unwrap();
+        let Some(sample) = history
+            .iter()
+            .find(|s| s.meta.observation_id == id)
+            .and_then(|s| s.windows.as_ref())
+        else {
+            return CheckResult::Unavailable;
+        };
+        match (target.anchor, target.evidence.hit.as_ref()) {
+            (Some(point), Some(hit)) => sample.check(point, hit),
+            _ => CheckResult::Unavailable,
+        }
+    }
+
     fn resolve(&self, id: u64, monitors: &[MonitorInfo]) -> Result<Rect, DesktopError> {
         let mut history = self.history.lock().unwrap();
         history.retain(|o| o.meta.monitors == monitors);
@@ -388,14 +471,11 @@ impl DesktopCore {
     }
 }
 
-fn observe(driver: &impl Driver, request: CaptureRequest) -> Result<Observation, DesktopError> {
-    observe_inner(driver, request, true)
-}
-
 fn observe_inner(
     driver: &impl Driver,
     request: CaptureRequest,
     publish: bool,
+    watch: Option<PopupWatch>,
 ) -> Result<Observation, DesktopError> {
     let monitors = driver.monitors()?;
     let bounds = CoordinateMapper::new(monitors.clone())?.bounds(request.monitor_id.as_deref())?;
@@ -418,15 +498,70 @@ fn observe_inner(
         }
         Ok(())
     };
-    coverage()?;
-    let frame = driver.capture(bounds)?;
-    let captured_at = Instant::now();
-    let (active_window, identity) = driver
-        .active_window(apps)?
-        .filter(|(w, _)| !semantic::app_excluded(apps, || w.app.as_deref()))
-        .unzip();
-    if frame.dimensions() != (bounds.width, bounds.height) || monitors != driver.monitors()? {
-        return Err(DesktopError::Backend("capture geometry".into()));
+    // Keep the HUD hidden across the burst. Only the selected frame gets an
+    // observation ID, matching window evidence, scroll delta and history slot.
+    #[cfg(windows)]
+    let mut windows;
+    #[cfg(windows)]
+    let mut focus_retries = 2;
+    let mut retries = 9;
+    let (frame, captured_at, active_window, identity) = loop {
+        if watch.as_ref().is_some_and(|w| w.stop.is_cancelled()) {
+            return Err(DesktopError::Cancelled);
+        }
+        coverage()?;
+        #[cfg(windows)]
+        {
+            windows = publish.then(|| driver.capture_windows()).flatten();
+        }
+        let frame = driver.capture(bounds)?;
+        let captured_at = Instant::now();
+        if frame.dimensions() != (bounds.width, bounds.height) || monitors != driver.monitors()? {
+            return Err(DesktopError::Backend("capture geometry".into()));
+        }
+        let (active_window, identity) = driver
+            .active_window(apps)?
+            .filter(|(w, _)| !semantic::app_excluded(apps, || w.app.as_deref()))
+            .unzip();
+        // Never combine pixels from one foreground with metadata from another.
+        #[cfg(windows)]
+        if windows
+            .as_ref()
+            .is_some_and(|w| !w.stable(identity.as_ref()))
+        {
+            if focus_retries == 0 {
+                return Err(DesktopError::Unavailable(
+                    "Foreground changed during capture".into(),
+                ));
+            }
+            focus_retries -= 1;
+            continue;
+        }
+        let Some(watch) = &watch else {
+            break (frame, captured_at, active_window, identity);
+        };
+        coverage()?;
+        let wait = watch
+            .until
+            .saturating_duration_since(Instant::now())
+            .min(Duration::from_millis(45));
+        if retries == 0
+            || wait.is_zero()
+            || watch.before.bounds != bounds
+            || watch.before.monitors != monitors
+            || watch.before.active_window.as_ref().map(|w| &w.id)
+                != active_window.as_ref().map(|w| &w.id)
+            || press::surface_changed(&watch.before, &frame, watch.point)
+        {
+            break (frame, captured_at, active_window, identity);
+        }
+        drop(frame);
+        retries -= 1;
+        // observe_inner always runs in the blocking pool, without a history lock.
+        std::thread::sleep(wait);
+    };
+    if watch.as_ref().is_some_and(|w| w.stop.is_cancelled()) {
+        return Err(DesktopError::Cancelled);
     }
     let pointer = driver.pointer()?.and_then(|(x, y, left, right)| {
         Some(PointerState {
@@ -508,6 +643,8 @@ fn observe_inner(
         }
     }
     history.push_back(Slot {
+        #[cfg(windows)]
+        windows,
         meta: ObservationMeta {
             observation_id: obs.observation_id,
             captured_at,
@@ -551,8 +688,46 @@ impl<D: Driver> Action<'_, D> {
         }
     }
 
+    /// Probe just the point's neighborhood before the final native check.
+    /// Move samples and releases must never wait for pixel reads.
+    async fn check_press(&self) -> Result<(), DesktopError> {
+        use crate::control::RefusalCode::{PreflightUnavailable, StaleTarget};
+        self.check()?;
+        if self.driver.press_probe()
+            && let Ok((Some(at), before, deadline)) =
+                EDGE.try_with(|e| (e.target.anchor, e.source.clone(), e.deadline))
+        {
+            let driver = self.driver.clone();
+            let probe = tokio::task::spawn_blocking(move || {
+                let area = press::region(before.bounds, at)?;
+                let apps = driver
+                    .core()
+                    .exclusions
+                    .get()
+                    .map(Vec::as_slice)
+                    .unwrap_or_default();
+                let covered = || driver.app_coverage(before.bounds, apps) == AppCoverage::Covered;
+                if !covered() {
+                    return None;
+                }
+                let pixels = driver.capture(area).ok()?;
+                covered().then(|| press::covered(&before, area, &pixels))
+            });
+            let result = tokio::time::timeout_at(deadline, probe).await;
+            self.check()?;
+            match result {
+                Ok(Ok(Some(CheckResult::Matched))) => {}
+                Ok(Ok(Some(CheckResult::Changed))) => {
+                    return Err(DesktopError::Preflight(StaleTarget));
+                }
+                _ => return Err(DesktopError::Preflight(PreflightUnavailable)),
+            }
+        }
+        self.preflight().await
+    }
+
     async fn preflight(&self) -> Result<(), DesktopError> {
-        let Ok((pin, deadline, _)) = EDGE.try_with(Clone::clone) else {
+        let Ok((pin, deadline)) = EDGE.try_with(|e| (e.target.clone(), e.deadline)) else {
             return self.check();
         };
         self.check()?;
@@ -576,7 +751,7 @@ impl<D: Driver> Action<'_, D> {
     }
 
     fn dispatched(&self) {
-        let _ = EDGE.try_with(|(_, _, sent)| sent.store(true, Ordering::Relaxed));
+        let _ = EDGE.try_with(|e| e.dispatched.store(true, Ordering::Relaxed));
     }
 
     fn set(&self, input: Held, pressed: bool) -> Result<(), DesktopError> {
@@ -775,7 +950,7 @@ impl<D: Driver> Action<'_, D> {
                 }
             }
             Primitive::Press { button } => {
-                self.preflight().await?;
+                self.check_press().await?;
                 self.set(Held::Button(*button), true)?;
             }
             Primitive::Release { button } => self.set(Held::Button(*button), false)?,
@@ -807,7 +982,7 @@ impl<D: Driver> Action<'_, D> {
                     {
                         return Err(DesktopError::Cancelled);
                     }
-                    self.preflight().await?;
+                    self.check_press().await?;
                     if *count == 1
                         && *button == MouseButton::Left
                         && let Some(press) = self.driver.press_control(target)
@@ -818,7 +993,7 @@ impl<D: Driver> Action<'_, D> {
                             break;
                         }
                         self.resolve_current(id)?;
-                        self.preflight().await?;
+                        self.check_press().await?;
                     }
                     self.driver.click_count(i);
                     self.set(Held::Button(*button), true)?;
@@ -844,7 +1019,7 @@ impl<D: Driver> Action<'_, D> {
                 }
                 points.push(to);
                 self.glide_to(id, from, &monitors).await?;
-                self.preflight().await?;
+                self.check_press().await?;
                 self.set_at(Held::Button(*button), true, Some(from))?;
                 if via.is_empty() {
                     self.travel(id, from, to, &monitors).await?;
@@ -956,11 +1131,6 @@ impl<D: Driver> DesktopBackend for D {
                 } else {
                     unreachable!()
                 };
-                if driver.preflight_target(&target).await != CheckResult::Matched {
-                    return Err(DesktopError::Preflight(
-                        crate::control::RefusalCode::StaleTarget,
-                    ));
-                }
                 let action = Action {
                     driver: &driver,
                     token: token.clone(),
@@ -968,6 +1138,14 @@ impl<D: Driver> DesktopBackend for D {
                     armed: false,
                     pacing: ActionPacing::Standard,
                 };
+                if matches!(input, Held::Button(_)) && EDGE.try_with(|_| ()).is_ok() {
+                    action.check_press().await?;
+                } else if driver.preflight_target(&target).await != CheckResult::Matched {
+                    return Err(DesktopError::Preflight(
+                        crate::control::RefusalCode::StaleTarget,
+                    ));
+                }
+                action.check()?;
                 action.set_at(input, true, target.anchor)?;
             }
             Ok(())
@@ -1048,7 +1226,12 @@ impl<D: Driver> DesktopBackend for D {
     fn observe(&self, request: CaptureRequest) -> BoxFuture<'_, Result<Observation, DesktopError>> {
         let driver = self.clone();
         Box::pin(async move {
-            tokio::task::spawn_blocking(move || observe(&driver, request))
+            let watch = if driver.press_probe() {
+                POPUP_WATCH.try_with(Clone::clone).ok()
+            } else {
+                None
+            };
+            tokio::task::spawn_blocking(move || observe_inner(&driver, request, true, watch))
                 .await
                 .map_err(|e| DesktopError::Backend(e.to_string()))?
         })
@@ -1060,7 +1243,7 @@ impl<D: Driver> DesktopBackend for D {
     ) -> BoxFuture<'_, Result<Observation, DesktopError>> {
         let driver = self.clone();
         Box::pin(async move {
-            tokio::task::spawn_blocking(move || observe_inner(&driver, request, false))
+            tokio::task::spawn_blocking(move || observe_inner(&driver, request, false, None))
                 .await
                 .map_err(|e| DesktopError::Backend(e.to_string()))?
         })
@@ -1141,6 +1324,12 @@ impl<D: Driver> DesktopBackend for D {
     }
     fn focused_dialog(&self) -> BoxFuture<'_, Result<Option<FocusedDialog>, DesktopError>> {
         Box::pin(Driver::focused_dialog(self))
+    }
+    fn dialog_at(
+        &self,
+        point: (i32, i32),
+    ) -> BoxFuture<'_, Result<Option<FocusedDialog>, DesktopError>> {
+        Box::pin(Driver::dialog_at(self, point))
     }
     fn focused_input(&self) -> BoxFuture<'_, Option<FocusedInput>> {
         Box::pin(Driver::focused_input(self))

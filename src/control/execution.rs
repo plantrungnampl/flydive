@@ -220,7 +220,7 @@ impl RefusalCode {
                 "This point is on the empty desktop, outside every window, so nothing was clicked. Do not click near it again. Look at the latest screenshot, then choose another way to the same goal."
             }
             Self::StaleTarget => {
-                "FlyDive stopped this step because the screen changed after the screenshot it was based on. If a password, permission or administrator prompt has opened, leave it alone and ask the user to answer it. Otherwise look at the latest screenshot, then choose the target again or reach the same goal another way."
+                "FlyDive stopped this step because the screen changed. If a password, permission or administrator prompt has opened, leave it alone and ask the user to answer it. A first press may already have landed. Check the latest screenshot for a popup or a completed action, or inspect if no new image is available. Do not reuse the old coordinates. Choose the target again or reach the goal another way."
             }
             // These two do not come with a new screenshot.
             Self::StaleContext | Self::ObservationExpired => {

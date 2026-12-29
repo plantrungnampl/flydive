@@ -585,14 +585,16 @@ impl Owner {
                 };
                 let after = work.refresh_review(&before, &pin).await?;
                 if let Some(update) = nodes {
-                    work.check_nodes(&update, &after).await.map_err(|code| {
-                        work.attempt.as_ref().unwrap().refuse(code);
-                        ControlError::ReviewRejected(if code == RefusalCode::ProtectedEntry {
-                            ReviewRejection::EntryBlocked
-                        } else {
-                            ReviewRejection::TargetChanged
-                        })
-                    })?;
+                    work.check_nodes(&update, &after, Some(&before))
+                        .await
+                        .map_err(|code| {
+                            work.attempt.as_ref().unwrap().refuse(code);
+                            ControlError::ReviewRejected(if code == RefusalCode::ProtectedEntry {
+                                ReviewRejection::EntryBlocked
+                            } else {
+                                ReviewRejection::TargetChanged
+                            })
+                        })?;
                 }
                 work.recheck_policy_target(&after).await?;
                 work.recheck_entry(entry.as_ref()).await?;

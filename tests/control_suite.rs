@@ -3884,6 +3884,31 @@ async fn a_step_refused_for_a_changed_screen_returns_a_fresh_frame_and_is_not_re
 }
 
 #[tokio::test]
+async fn a_failed_refresh_after_stale_target_does_not_resend_the_refused_screen() {
+    let io = Arc::new(Harness::default());
+    let control = io.start().await;
+    control.command("write".into()).await.unwrap();
+    until_inputs(&io, 2).await;
+    let first = control.status().await.unwrap();
+    assert!(first.observation_id.is_some());
+    io.preflight
+        .lock()
+        .unwrap()
+        .push_back(flydive::desktop::CheckResult::Changed);
+    io.fail_capture.store(true, Ordering::Relaxed);
+    queue_brain_update(&io, &control, press(&["Tab"])).await;
+    until_inputs(&io, 3).await;
+    let status = control.status().await.unwrap();
+    assert_eq!(status.observation_id, None);
+    assert!(io.applied.lock().unwrap().is_empty());
+    let inputs = io.brain_inputs.lock().unwrap();
+    assert!(
+        matches!(&inputs[2], BrainInput::ToolResult { result: ResultMsg::Failed(reason), .. } if reason == "stale_target")
+    );
+    assert_eq!(inputs.len(), 3);
+}
+
+#[tokio::test]
 async fn a_click_that_brings_up_another_app_tells_the_model_which_one() {
     let io = Arc::new(Harness::default());
     let control = io.start().await;
@@ -10812,7 +10837,7 @@ async fn a_click_by_point_asks_when_the_control_has_a_risky_name() {
 #[tokio::test]
 async fn a_click_by_point_runs_on_a_harmless_or_unknown_control() {
     // An empty name stands for a lookup that failed.
-    let harmless = ["Mở", "Save", "", "Yes", "Hủy", "Hủy bỏ", "取消", "Cancel"].map(Some);
+    let harmless = ["Mở", "Save", "", "Hủy", "Hủy bỏ", "取消", "Cancel"].map(Some);
     for label in harmless.into_iter().chain([None]) {
         for update in by_point() {
             let io = Arc::new(Harness::default());
@@ -10912,15 +10937,81 @@ async fn accepting_a_delete_dialog_asks_in_every_language() {
 #[tokio::test]
 async fn declining_or_another_dialog_does_not_ask() {
     let update = || by_point().into_iter().next().unwrap();
-    for label in ["No", "Cancel", "Không", "Hủy", "否(N)", "取消"] {
+    for label in [
+        "No",
+        "&No",
+        "Cancel",
+        "Không",
+        "Hủy",
+        "Huỷ bỏ",
+        "否(N)",
+        "取消",
+    ] {
         assert!(
             !asks(label, dialog(LOSS, "", false), update()).await,
             "{label}"
         );
     }
-    for other in [None, dialog("Save your changes?", "", false)] {
-        assert!(!asks("Yes", other.clone(), update()).await);
-        assert!(!asks("OK", other, update()).await);
+    let other = dialog("Save your changes?", "", false);
+    assert!(!asks("Yes", other.clone(), update()).await);
+    assert!(!asks("More details", other.clone(), update()).await);
+    assert!(!asks("OK", other, update()).await);
+}
+
+#[tokio::test]
+async fn unclear_buttons_and_data_loss_require_review() {
+    let update = || by_point().into_iter().next().unwrap();
+    // Nothing says that something gets lost here, so there is no card.
+    for label in ["Yes", "OK", "Có", "Vâng", "Button1"] {
+        assert!(!asks(label, None, update()).await, "{label}");
+        assert!(
+            !asks(label, dialog("", label, false), update()).await,
+            "{label}"
+        );
+    }
+    // Yes keeps the work here.
+    let save = dialog("Save changes? Unsaved changes will be lost.", "", false);
+    assert!(!asks("Yes", save, update()).await);
+    for (label, question) in [
+        ("", LOSS),
+        ("✓", LOSS),
+        ("Button1", LOSS),
+        ("Icon 2", "Các thay đổi chưa lưu sẽ bị mất. Tiếp tục?"),
+        ("Không lưu", "Save your changes?"),
+        ("Vâng", "Bạn có muốn xóa mục này không?"),
+        ("Có", "Các thay đổi chưa lưu sẽ bị mất. Tiếp tục?"),
+        ("Có", "Tệp đã tồn tại. Bạn có muốn ghi đè không?"),
+        ("Thay thế", "Tệp đã tồn tại."),
+        ("Replace", "A file with that name already exists."),
+        ("Yes to all", "Permanently delete these files?"),
+        ("Co", "Ban co muon xoa muc nay khong?"),
+        (
+            "Yes",
+            "This file already exists. Do you want to replace it?",
+        ),
+        ("OK", "Empty the Recycle Bin?"),
+        ("はい", "このファイルを削除しますか？"),
+    ] {
+        assert!(
+            asks(label, dialog(question, "", false), update()).await,
+            "{label}: {question}"
+        );
+    }
+    assert!(asks("", dialog(LOSS, "", false), query_click("Button1")).await);
+}
+
+#[tokio::test]
+async fn the_dialog_under_the_pointer_can_differ_from_keyboard_focus() {
+    for label in [Some("Có"), None] {
+        let io = Arc::new(Harness::default());
+        *io.label.lock().unwrap() = label.map(Into::into);
+        *io.dialog.lock().unwrap() = dialog("Save your changes?", "Save", false);
+        *io.hit_dialog.lock().unwrap() = dialog(LOSS, "", false);
+        let control = io.start().await;
+        control.observe(CaptureRequest::default()).await.unwrap();
+        review(&control, by_point().into_iter().next().unwrap()).await;
+        assert!(io.applied.lock().unwrap().is_empty());
+        let _ = control.stop().await;
     }
 }
 
@@ -11286,6 +11377,8 @@ async fn keys_that_accept_a_delete_dialog_ask() {
     for (update, focus, field, expected) in [
         (press(&["space"]), "Yes", false, true),
         (press(&["space"]), "", false, true),
+        (press(&["space"]), "Button1", false, true),
+        (press(&["space"]), "Huỷ bỏ", false, false),
         (press(&["space"]), "No", false, false),
         (press(&["y"]), "No", false, true),
         (press(&["alt", "y"]), "No", false, true),

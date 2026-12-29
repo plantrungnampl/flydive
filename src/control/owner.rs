@@ -1554,6 +1554,7 @@ impl Owner {
             opened: self.opened.clone(),
             pacing: self.config.pacing,
             post_action: PostAction::Automatic,
+            watch_popup: false,
             entry: None,
             verify: self.models.verify.clone(),
             motor: self.models.motor.clone(),
@@ -1897,7 +1898,11 @@ impl Owner {
             let block_obs = envelope
                 .observation_id
                 .or_else(|| self.local_observation_id());
-            let (run, first) = block::BlockRun::start(block, block_obs);
+            let source = self
+                .work_for(&reply)
+                .last
+                .filter(|o| Some(o.observation_id) == block_obs);
+            let (run, first) = block::BlockRun::start(block, block_obs, source);
             self.block = Some(run);
             first
         } else {
@@ -2009,6 +2014,7 @@ impl Owner {
         let must_ask = asking_again
             || (self.resumed && self.approved.iter().any(|a| gate::same_step(a, &update)));
         let admission = admission::SafetyAdmission {
+            block_source: self.block.as_ref().and_then(|run| run.source.clone()),
             review_id: self.status.next_seq - 1,
             repeated: !asking_again
                 && reply.tool.is_some()
@@ -2248,6 +2254,15 @@ impl Owner {
                         }
                         let made_progress = gate::progressed_for(is_move, &before, after);
                         progress = Some(gate::ActionProgress::Compared(made_progress));
+                        if made_progress && reply.tool.is_some() && work.pointed.is_some()
+                            && work.binding.kind == crate::surface::SurfaceKind::Native
+                            && matches!(&result, ResultMsg::Verified(Evidence {
+                                verdict: Verdict::Uncertain { .. }, ..
+                            }))
+                            && crate::desktop::press::surface_changed(&before, &after.frame, work.pointed)
+                        {
+                            reply.popup_source = Some(Box::new(before));
+                        }
                     }
                 }
                 Ok(result)

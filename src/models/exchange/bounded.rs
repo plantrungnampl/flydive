@@ -1051,13 +1051,23 @@ impl<C: Codec> Brain for Client<C> {
                 if let Some((o, revision)) = screen.take() {
                     history.epoch.offer(&o, revision, &mut turn.scene);
                     let same = history.compare_screen(&o);
-                    if matches!(item, BrainInput::ToolResult { .. }) {
+                    if let BrainInput::ToolResult { ref result, .. } = item {
+                        let newer = match result {
+                            ResultMsg::Verified(ev) if ev.observation_id < o.observation_id => {
+                                Some(format!(
+                                    "Verification used observation {}. The attached screenshot is newer ({}). Check it before the next action.",
+                                    ev.observation_id, o.observation_id
+                                ))
+                            }
+                            _ => None,
+                        };
                         // Like the frame, these lines never enter replay.
                         let lines = turn
                             .live
                             .take()
                             .into_iter()
                             .chain(history.screenshot_age(o.captured_at))
+                            .chain(newer)
                             .chain(same.map(Into::into))
                             .collect::<Vec<_>>();
                         turn.live = (!lines.is_empty()).then(|| lines.join("\n"));

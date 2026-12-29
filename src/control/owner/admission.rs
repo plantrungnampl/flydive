@@ -64,6 +64,7 @@ pub(super) struct SafetyAdmission {
     pub review_id: u64,
     pub repeated: bool,
     pub visual_context: bool,
+    pub block_source: Option<super::Observation>,
 }
 
 /// Where a click or a drag given by coordinates ends.
@@ -209,7 +210,10 @@ impl SafetyAdmission {
                 let closes = gate::closes(&label)
                     || (middle && gate::on_tab(&label))
                     || gate::changes_setting(&label);
-                if !closes && !gate::destructive(&label) && !work.answer_loses(&label).await? {
+                if !closes
+                    && !gate::destructive(&label)
+                    && !work.answer_loses(&label, Some(pixel)).await?
+                {
                     return Ok(false);
                 }
                 if let (Some(attempt), Some(name)) = (&work.attempt, label.lines().next()) {
@@ -225,10 +229,11 @@ impl SafetyAdmission {
             Err(error) => return Err(error),
         };
         tracing::info!(target: "flydive::control", code, "click_label_unknown");
+        // An icon without a name can be the button that deletes something.
         Ok(work
-            .dialog()
+            .dialog(Some(pixel))
             .await?
-            .is_some_and(|open| open.menu.iter().any(gate::risky_item)))
+            .is_some_and(|open| open.menu.iter().any(gate::risky_item) || gate::loses(&open.text)))
     }
 
     /// Whether this step runs what the Run box holds, and has to ask first.
@@ -269,9 +274,11 @@ impl SafetyAdmission {
         let code = match work.wait(work.desktop.focus_kind()).await {
             // The menu of a browser takes the key before the page does.
             Ok(FocusKind::Page) => {
-                return Ok(
-                    lines.is_none() && work.dialog().await?.is_none_or(|open| open.menu.is_empty())
-                );
+                return Ok(lines.is_none()
+                    && work
+                        .dialog(None)
+                        .await?
+                        .is_none_or(|open| open.menu.is_empty()));
             }
             Ok(
                 kind @ (FocusKind::Search | FocusKind::Text | FocusKind::Cell | FocusKind::Item),
@@ -282,7 +289,7 @@ impl SafetyAdmission {
                     FocusKind::Item => false,
                     FocusKind::Search => gate::searches_once(text),
                     _ => true,
-                }) && work.dialog().await?.is_none_or(|open| {
+                }) && work.dialog(None).await?.is_none_or(|open| {
                     !gate::at_risk(&open) && (kind != FocusKind::Item || open.text.is_empty())
                 }));
             }
@@ -337,8 +344,9 @@ impl SafetyAdmission {
         let mut node_review = false;
         if nodes {
             let checked = if work.semantic.is_some() {
+                let source = self.block_source.as_ref().or(work.last.as_ref()).cloned();
                 let frame = work.capture(work.capture_request.clone()).await?;
-                work.check_nodes(update, &frame).await
+                work.check_nodes(update, &frame, source.as_ref()).await
             } else {
                 Err(super::RefusalCode::StaleContext)
             };
@@ -363,13 +371,43 @@ impl SafetyAdmission {
         if self.repeated {
             return Ok(AdmissionDecision::RepeatBlocked);
         }
+        // A menu may have appeared after the model chose these coordinates.
+        // Keep the source for dispatch, and reuse the risk capture for comparison.
+        let pointer_frame = if (self.visual_context || self.block_source.is_some())
+            && work.binding.kind == crate::surface::SurfaceKind::Native
+            && mode == ExecutionMode::Standard
+            && !matches!(update, Update::Ready(Action::Drag { .. }))
+            && let Some(target) = end_point(update)
+        {
+            let current = match risk_capture(work).await {
+                Ok(frame) => frame,
+                Err(error) => {
+                    work.last = None;
+                    return Err(error);
+                }
+            };
+            if let Some(source) = self.block_source.as_ref().or(work.last.as_ref())
+                && let Some((point, _)) = resolve_explicit(&target, source.bounds)?
+            {
+                let at = point.to_pixel(source.bounds)?;
+                if let Err(code) = Work::check_press_source(source, &current, at) {
+                    if let Some(attempt) = &work.attempt {
+                        attempt.refuse(code);
+                    }
+                    return Ok(AdmissionDecision::Block(code.label().into()));
+                }
+            }
+            Some(current.frame)
+        } else {
+            None
+        };
         let mut accepts_loss = false;
         if gate::protected_entry(update) {
             // One after the other: the program must answer the password check
             // within its short limit, and a second lookup would slow it down.
             work.entry = Some(work.wait(work.desktop.text_entry_evidence()).await?);
             if gate::typed(update).is_some()
-                && let Some(dialog) = work.dialog().await?
+                && let Some(dialog) = work.dialog(None).await?
             {
                 accepts_loss = gate::typing_accepts(update, &dialog);
                 if let (Some(attempt), Some(name)) =
@@ -379,7 +417,7 @@ impl SafetyAdmission {
                 }
             }
         } else if let Some(name) = gate::clicked_name(update) {
-            accepts_loss = work.answer_loses(name).await?;
+            accepts_loss = work.answer_loses(name, None).await?;
         }
         let entry = &work.entry;
         let floor = if node_review {
@@ -441,8 +479,10 @@ impl SafetyAdmission {
                 Update::Ready(Action::Click {
                     target: Target::Point(_),
                     ..
-                }) if self.visual_context => (None, Some(risk_capture(work).await?.frame)),
-                _ => (None, None),
+                }) if self.visual_context && pointer_frame.is_none() => {
+                    (None, Some(risk_capture(work).await?.frame))
+                }
+                _ => (None, pointer_frame),
             };
             let input = RiskInput {
                 update: update.clone(),

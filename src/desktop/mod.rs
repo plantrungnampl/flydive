@@ -20,6 +20,7 @@ pub mod kwin;
 pub(crate) mod macos;
 mod path;
 pub mod preflight;
+pub(crate) mod press;
 pub mod semantic;
 pub mod viewport;
 #[cfg(all(target_os = "linux", feature = "wayland"))]
@@ -388,6 +389,14 @@ pub trait DesktopBackend: Send + Sync {
     /// at the physical pixel. None as well when the platform has none.
     fn run_box(&self, _press: Option<(i32, i32)>) -> Option<RunBox> {
         None
+    }
+    /// A dialog containing the hit control can differ from keyboard focus.
+    /// Backends without hit-based accessibility retain their focus fallback.
+    fn dialog_at(
+        &self,
+        _point: (i32, i32),
+    ) -> BoxFuture<'_, Result<Option<FocusedDialog>, DesktopError>> {
+        self.focused_dialog()
     }
     /// Where the focused text field is, never what it holds. None when unknown.
     fn focused_input(&self) -> BoxFuture<'_, Option<FocusedInput>> {

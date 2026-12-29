@@ -57,6 +57,7 @@ enum Query {
     FocusedInput,
     FocusKind,
     FocusedDialog,
+    DialogAt(i32, i32),
     LabelAt(i32, i32),
     ElementBox {
         drawn: Rect,
@@ -142,6 +143,16 @@ fn transport_error(error: HelperError) -> DesktopError {
 }
 
 impl Client {
+    async fn dialog(&self, query: Query) -> Result<Option<FocusedDialog>, DesktopError> {
+        match self.query(query).await? {
+            (_, Reply::Dialog(dialog)) => Ok(dialog),
+            (_, Reply::Unavailable(reason)) => {
+                Err(DesktopError::Unavailable(format!("UIA dialog: {reason:?}")))
+            }
+            _ => Err(transport_error(HelperError::Io)),
+        }
+    }
+
     async fn query(&self, query: Query) -> Result<(u64, Reply), DesktopError> {
         self.exchange(query).await.map_err(transport_error)
     }
@@ -151,9 +162,10 @@ impl Client {
         let (kind, timeout) = match &query {
             Query::FocusedEntry => (HelperKind::SemanticEntry, ENTRY_TIMEOUT),
             // A slow helper start may take longer. Neither holds back a password check.
-            Query::FocusedInput | Query::FocusedDialog | Query::LabelAt(..) => {
-                (HelperKind::SemanticEntry, 2 * STATELESS_TIMEOUT)
-            }
+            Query::FocusedInput
+            | Query::FocusedDialog
+            | Query::DialogAt(..)
+            | Query::LabelAt(..) => (HelperKind::SemanticEntry, 2 * STATELESS_TIMEOUT),
             Query::FocusKind => (HelperKind::SemanticEntry, FOCUS_TIMEOUT),
             Query::ElementBox { .. } => (HelperKind::SemanticEntry, PLACE_TIMEOUT),
             Query::PressAt { .. } => (HelperKind::SemanticEntry, PRESS_TIMEOUT),
@@ -258,15 +270,14 @@ impl SemanticProvider for Client {
     }
 
     fn focused_dialog(&self) -> BoxFuture<'_, Result<Option<FocusedDialog>, DesktopError>> {
-        Box::pin(async move {
-            match self.query(Query::FocusedDialog).await? {
-                (_, Reply::Dialog(dialog)) => Ok(dialog),
-                (_, Reply::Unavailable(reason)) => {
-                    Err(DesktopError::Unavailable(format!("UIA dialog: {reason:?}")))
-                }
-                _ => Err(transport_error(HelperError::Io)),
-            }
-        })
+        Box::pin(self.dialog(Query::FocusedDialog))
+    }
+
+    fn dialog_at(
+        &self,
+        (x, y): (i32, i32),
+    ) -> BoxFuture<'_, Result<Option<FocusedDialog>, DesktopError>> {
+        Box::pin(self.dialog(Query::DialogAt(x, y)))
     }
 
     fn focus_kind(&self) -> BoxFuture<'_, Result<FocusKind, DesktopError>> {
@@ -462,6 +473,10 @@ mod native {
             Query::FocusedInput => focused_input(&uia),
             Query::FocusKind => focus_kind(&uia),
             Query::FocusedDialog => dialog_or_menu(&uia),
+            Query::DialogAt(x, y) => {
+                let point = POINT { x, y };
+                dialog_at(&uia, point)
+            }
             Query::LabelAt(x, y) => label_at(&uia, POINT { x, y }),
             Query::ElementBox { drawn, name } => element_box(&uia, drawn, name.as_deref()),
             Query::PressAt {
@@ -787,7 +802,7 @@ mod native {
             if !web(&element)? {
                 break;
             }
-            if boolean(uia, &element, UIA_IsDialogPropertyId, || true).unwrap_or_default() {
+            if is_dialog(uia, &element)? {
                 return Ok(FocusKind::Dialog);
             }
             let role = unsafe { element.CurrentAriaRole() }.map_err(reason)?;
@@ -1031,14 +1046,36 @@ mod native {
     /// What the dialog around the keyboard focus says. A main window is none,
     /// so a list of mails that mentions deleting something does not count.
     fn focused_dialog(uia: &IUIAutomation) -> Result<Reply, EntryReason> {
-        const PARENTS: usize = 64;
-        const TEXTS: i32 = 32;
-        const TEXT_UNITS: usize = 400;
         let (_, window) = win32::foreground_identity().ok_or(EntryReason::NoValue)?;
         let focus = unsafe { uia.GetFocusedElement() }.map_err(reason)?;
         if Some(unsafe { focus.CurrentProcessId() }.map_err(reason)? as u32) != window.process_id {
             return Err(EntryReason::FocusChanged);
         }
+        let result = enclosing_dialog(uia, &focus)?;
+        if !same_foreground(&window) {
+            return Err(EntryReason::FocusChanged);
+        }
+        Ok(result)
+    }
+
+    fn dialog_at(uia: &IUIAutomation, point: POINT) -> Result<Reply, EntryReason> {
+        let _pixels = win32::gdi::PhysicalPixels::enter().map_err(|_| EntryReason::QueryFailed)?;
+        let hit = unsafe { uia.ElementFromPoint(point) }.map_err(reason)?;
+        let dialog = enclosing_dialog(uia, &hit)?;
+        if matches!(dialog, Reply::Dialog(None)) {
+            // Some providers expose the button outside the dialog subtree.
+            return dialog_or_menu(uia);
+        }
+        Ok(dialog)
+    }
+
+    fn enclosing_dialog(
+        uia: &IUIAutomation,
+        focus: &IUIAutomationElement,
+    ) -> Result<Reply, EntryReason> {
+        const PARENTS: usize = 64;
+        const TEXTS: i32 = 32;
+        const TEXT_UNITS: usize = 400;
         let name = |element: &IUIAutomationElement| {
             let name = unsafe { element.CurrentName() }.map_err(reason)?;
             Ok(String::from_utf16_lossy(
@@ -1063,7 +1100,7 @@ mod native {
         ]
         .contains(&kind)
             || unsafe { focus.GetCurrentPattern(UIA_TextEditPatternId) }.is_ok()
-            || boolean(uia, &focus, UIA_IsPasswordPropertyId, || true).unwrap_or_default();
+            || boolean(uia, focus, UIA_IsPasswordPropertyId, || true).unwrap_or_default();
         let condition = unsafe {
             uia.CreatePropertyCondition(
                 UIA_ControlTypePropertyId,
@@ -1078,7 +1115,7 @@ mod native {
         }
         Ok(Reply::Dialog(Some(FocusedDialog {
             text: texts.join("\n"),
-            focus: if field { None } else { Some(name(&focus)?) },
+            focus: if field { None } else { Some(name(focus)?) },
             field,
             menu: Vec::new(),
         })))
@@ -1086,7 +1123,10 @@ mod native {
 
     fn is_dialog(uia: &IUIAutomation, element: &IUIAutomationElement) -> Result<bool, EntryReason> {
         use windows_sys::Win32::UI::WindowsAndMessaging::{GW_OWNER, GetWindow};
-        if boolean(uia, element, UIA_IsDialogPropertyId, || true).unwrap_or_default() {
+        if boolean(uia, element, UIA_IsDialogPropertyId, || true).unwrap_or_default()
+            || unsafe { element.CurrentAriaRole() }
+                .is_ok_and(|role| role == "dialog" || role == "alertdialog")
+        {
             return Ok(true);
         }
         if unsafe { element.CurrentControlType() }.map_err(reason)? != UIA_WindowControlTypeId {
@@ -1094,7 +1134,10 @@ mod native {
         }
         // Office draws its own dialogs. Like any message box, they have an owner.
         let window = unsafe { element.CurrentNativeWindowHandle() }.map_err(reason)?;
-        Ok(!window.is_invalid() && !unsafe { GetWindow(window.0, GW_OWNER) }.is_null())
+        Ok(
+            unsafe { element.CurrentClassName() }.is_ok_and(|name| name == "#32770")
+                || (!window.is_invalid() && !unsafe { GetWindow(window.0, GW_OWNER) }.is_null()),
+        )
     }
 
     fn visible_bounds(element: &IUIAutomationElement) -> Option<Rect> {

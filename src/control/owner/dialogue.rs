@@ -40,6 +40,9 @@ pub(super) struct Destination {
     pub options: SubmitOptions,
     pub still: bool,
     pub post_frame: Option<Box<Observation>>,
+    /// A model click changed the screen outside the verified target. Compare
+    /// its pre-click image with the new baseline before losing a transient.
+    pub popup_source: Option<Box<Observation>>,
     pub inline: Option<Box<crate::host::HostObservation>>,
     pub tool: Option<String>,
     pub grant: Option<GrantLease>,
@@ -59,6 +62,7 @@ impl Destination {
             options: SubmitOptions::default(),
             still: false,
             post_frame: None,
+            popup_source: None,
             inline: None,
             tool: None,
             grant: None,

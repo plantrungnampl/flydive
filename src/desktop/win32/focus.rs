@@ -104,6 +104,60 @@ fn process_start(pid: u32) -> Option<String> {
     }
 }
 
+/// Capture membership before the screenshot, not after a model has chosen
+/// a point. Menus can have no title, no focus and a distinct top-level HWND.
+/// Keep only local geometry and identity. Never use the title-filtered list.
+pub(in crate::desktop) struct WindowSample {
+    foreground: usize,
+    visible: Vec<(usize, u32, Rect)>,
+}
+
+impl WindowSample {
+    pub(super) fn read() -> Option<Self> {
+        unsafe extern "system" fn collect(hwnd: HWND, data: LPARAM) -> i32 {
+            if unsafe { IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0 }
+                || is_window_cloaked(hwnd)
+            {
+                return 1;
+            }
+            if let (Some(pid), Some(bounds)) = (process_id(hwnd), outer_bounds(hwnd)) {
+                let sample = unsafe { &mut *(data as *mut WindowSample) };
+                sample.visible.push((hwnd as usize, pid, bounds));
+            }
+            1
+        }
+        let _pixels = PhysicalPixels::enter().ok()?;
+        let mut sample = Self {
+            foreground: unsafe { GetForegroundWindow() } as usize,
+            visible: Vec::new(),
+        };
+        // EnumWindows is synchronous. No HWND is retained for dispatch.
+        (unsafe { EnumWindows(Some(collect), (&raw mut sample) as LPARAM) } != 0).then_some(sample)
+    }
+
+    pub(in crate::desktop) fn stable(&self, current: Option<&WindowIdentity>) -> bool {
+        self.foreground == unsafe { GetForegroundWindow() } as usize
+            && current.is_none_or(|window| parse_hwnd_id(&window.id) == Some(self.foreground))
+    }
+
+    pub(in crate::desktop) fn check(
+        &self,
+        (x, y): (i32, i32),
+        hit: &WindowIdentity,
+    ) -> CheckResult {
+        let Some(id) = parse_hwnd_id(&hit.id) else {
+            return CheckResult::Unavailable;
+        };
+        if self.visible.iter().any(|(handle, pid, bounds)| {
+            *handle == id && hit.process_id == Some(*pid) && bounds.contains(x, y)
+        }) {
+            CheckResult::Matched
+        } else {
+            CheckResult::Changed
+        }
+    }
+}
+
 pub(super) fn hit((x, y): (i32, i32)) -> Option<WindowIdentity> {
     let child = unsafe { WindowFromPoint(POINT { x, y }) };
     identity(unsafe { GetAncestor(child, GA_ROOT) })
@@ -350,6 +404,7 @@ pub(super) fn preflight(target: &TargetBinding) -> CheckResult {
     if result == CheckResult::Unavailable {
         // Which part was missing, never which window it was.
         tracing::warn!(target: "flydive::control",
+            observation_id = target.observation.observation_id.get(),
             reason = if original.foreground.is_none() { "no_active_window_in_screenshot" } else { "incomplete" },
             bounds_then = original.geometry.is_some(), bounds_now = live.geometry.is_some(),
             hit_then = original.hit.is_some(), hit_now = live.hit.is_some(),
@@ -627,7 +682,24 @@ mod tests {
         let own_title = format!("* FlyDiveFocusEnumTest-{pid}");
         let pill_title = format!("FlyDiveFocusPillTest-{pid}");
         let own = create_window(&own_title);
+        let before_popup = WindowSample::read().expect("sample before popup");
         let untitled = create_window("");
+        let with_popup = WindowSample::read().expect("sample including popup");
+        // A real, off-screen WS_EX_NOACTIVATE menu is valid only for frames
+        // captured while it was present. Its title and keyboard focus are irrelevant.
+        let popup = identity(untitled.0).unwrap();
+        let _pixels = PhysicalPixels::enter().unwrap();
+        let bounds = outer_bounds(untitled.0).unwrap();
+        let point = (bounds.x, bounds.y);
+        assert_eq!(before_popup.check(point, &popup), CheckResult::Changed);
+        assert_eq!(with_popup.check(point, &popup), CheckResult::Matched);
+        assert_eq!(with_popup.check((0, 0), &popup), CheckResult::Changed);
+        let replaced = WindowIdentity {
+            process_id: Some(0),
+            ..popup
+        };
+        assert_eq!(with_popup.check(point, &replaced), CheckResult::Changed);
+        drop(_pixels);
         let second = create_window(&own_title);
         let pill = create_window(&pill_title);
         unsafe {

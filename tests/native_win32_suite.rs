@@ -2679,6 +2679,82 @@ mod native_contract {
         }
     }
 
+    /// No activation or input: the helper must use the point, even while a
+    /// different window keeps keyboard focus. All controls belong to this test.
+    #[tokio::test]
+    #[ignore = "shows a non-activating test dialog on an interactive Windows desktop"]
+    async fn supervised_uia_reads_an_unfocused_dialog_at_the_button() {
+        use windows_sys::Win32::Foundation::POINT;
+        let (ready, center) = mpsc::sync_channel(1);
+        let (close, closed) = mpsc::channel::<()>();
+        let thread = std::thread::spawn(move || unsafe {
+            SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            let dialog = CreateWindowExW(
+                WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+                w!("#32770"),
+                w!("FlyDive UIA test"),
+                WS_POPUP | WS_CAPTION,
+                100,
+                100,
+                360,
+                165,
+                null_mut(),
+                null_mut(),
+                GetModuleHandleW(null()),
+                null(),
+            );
+            assert!(!dialog.is_null(), "{}", std::io::Error::last_os_error());
+            let child = |class, name, y| {
+                CreateWindowExW(
+                    0,
+                    class,
+                    name,
+                    WS_VISIBLE | WS_CHILD,
+                    15,
+                    y,
+                    300,
+                    28,
+                    dialog,
+                    null_mut(),
+                    GetModuleHandleW(null()),
+                    null(),
+                )
+            };
+            assert!(!child(w!("STATIC"), w!("Ghi đè tệp thử nghiệm?"), 10).is_null());
+            let button = child(w!("BUTTON"), w!("Có"), 48);
+            assert!(!button.is_null());
+            ShowWindow(dialog, SW_SHOWNOACTIVATE);
+            let mut r = RECT::default();
+            assert_ne!(GetWindowRect(button, &mut r), 0);
+            let (x, y) = ((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+            assert_ne!(GetForegroundWindow(), dialog);
+            assert_eq!(WindowFromPoint(POINT { x, y }), button);
+            ready.send((x, y)).unwrap();
+            let mut msg = MSG::default();
+            while closed.recv_timeout(Duration::from_millis(3))
+                == Err(mpsc::RecvTimeoutError::Timeout)
+            {
+                while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
+                    TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+            }
+            DestroyWindow(dialog);
+        });
+        let (x, y) = center.recv_timeout(Duration::from_secs(5)).unwrap();
+        let reply = uia_query(HelperKind::SemanticEntry, json!({"DialogAt": [x, y]})).await;
+        drop(close);
+        thread.join().unwrap();
+        let dialog = &reply["Dialog"];
+        assert!(
+            dialog["text"]
+                .as_str()
+                .is_some_and(|text| text.contains("Ghi đè tệp thử nghiệm?"))
+        );
+        assert_eq!(dialog["focus"], "Có");
+        assert_eq!(dialog["field"], false);
+    }
+
     #[tokio::test]
     #[ignore = "opens a message box on an interactive Windows desktop"]
     async fn supervised_uia_helper_reads_the_dialog_that_has_the_focus() {

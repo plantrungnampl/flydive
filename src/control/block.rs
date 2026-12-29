@@ -116,13 +116,20 @@ pub enum BlockOutcome {
 pub(super) struct BlockRun {
     remaining: std::vec::IntoIter<ActionBlockStep>,
     observation_id: Option<u64>,
+    /// A later capture can verify the previous step, but every coordinate
+    /// in the block was chosen from the same original screenshot.
+    pub source: Option<crate::desktop::Observation>,
     total: usize,
     completed: usize,
     previews: Vec<super::ConfirmPreview>,
 }
 
 impl BlockRun {
-    pub fn start(block: ActionBlock, observation_id: Option<u64>) -> (Self, super::Update) {
+    pub fn start(
+        block: ActionBlock,
+        observation_id: Option<u64>,
+        source: Option<crate::desktop::Observation>,
+    ) -> (Self, super::Update) {
         let mut remaining = block.into_steps().into_iter();
         let total = remaining.len();
         let first = remaining.next().expect("validated nonempty block");
@@ -130,6 +137,7 @@ impl BlockRun {
             Self {
                 remaining,
                 observation_id,
+                source,
                 total,
                 completed: 0,
                 previews: Vec::new(),
